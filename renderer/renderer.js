@@ -1,3 +1,9 @@
+// Confirm renderer.js is running
+let scriptStatusEl = document.createElement('div');
+scriptStatusEl.id = 'scriptStatus';
+scriptStatusEl.style = 'background: #ffe0e0; color: #900; font-size: 16px; padding: 8px; border-bottom: 1px solid #c00;';
+scriptStatusEl.textContent = 'renderer.js loaded and running.';
+document.body.insertBefore(scriptStatusEl, document.body.firstChild);
 
 const md = require('markdown-it')({ html:false, linkify:true, typographer:true });
 const AutosaveManager = require('../src/autosaveManager');
@@ -6,11 +12,21 @@ const noteListEl = document.getElementById('noteList');
 const editorEl = document.getElementById('editor');
 const previewEl = document.getElementById('preview');
 const searchInput = document.getElementById('searchInput');
-const newNoteBtn = document.getElementById('newNoteBtn');
+const newNoteTitleInput = document.getElementById('newNoteTitle');
+const createNoteBtn = document.getElementById('createNoteBtn');
 const rebuildBtn = document.getElementById('rebuildBtn');
 const saveBtn = document.getElementById('saveBtn');
 const autosaveStatus = document.getElementById('autosaveStatus');
 const noteTitleEl = document.getElementById('noteTitle');
+
+// Add error message area
+let errorMsgEl = document.getElementById('errorMsg');
+if (!errorMsgEl) {
+  errorMsgEl = document.createElement('div');
+  errorMsgEl.id = 'errorMsg';
+  errorMsgEl.style = 'color:red; font-size:14px; margin:8px;';
+  document.body.insertBefore(errorMsgEl, document.body.firstChild);
+}
 
 let currentPath = null;
 let currentContent = '';
@@ -19,14 +35,24 @@ let autosaveManager = null;
 let autosaveSessionId = null;
 
 async function loadNotes() {
-  const notes = await window.api.listNotes();
-  noteListEl.innerHTML = '';
-  notes.forEach(n => {
-    const btn = document.createElement('button');
-    btn.textContent = n.slug;
-    btn.onclick = () => openNote(n.path);
-    noteListEl.appendChild(btn);
-  });
+  try {
+    if (!window.api || !window.api.listNotes) {
+      errorMsgEl.textContent = 'API not available. Electron preload may be misconfigured.';
+      return;
+    }
+    const notes = await window.api.listNotes();
+    noteListEl.innerHTML = '';
+    notes.forEach(n => {
+      const btn = document.createElement('button');
+      btn.textContent = n.slug;
+      btn.onclick = () => openNote(n.path);
+      noteListEl.appendChild(btn);
+    });
+    errorMsgEl.textContent = '';
+  } catch (e) {
+    errorMsgEl.textContent = 'Error loading notes: ' + (e.message || e);
+    console.error(e);
+  }
 }
 
 async function openNote(relPath) {
@@ -92,24 +118,53 @@ searchInput.addEventListener('input', async () => {
   });
 });
 
-newNoteBtn.onclick = async () => {
-  const title = prompt('Title?');
-  if (!title) return;
-  const created = await window.api.createNote(title);
-  await window.api.rebuildIndexes();
-  await loadNotes();
-  if (created && created.path) {
-    await openNote(created.path);
+
+createNoteBtn.onclick = async () => {
+  try {
+    const title = (newNoteTitleInput.value || '').trim();
+    if (!title) {
+      errorMsgEl.textContent = 'Please enter a note title.';
+      return;
+    }
+    if (!window.api || !window.api.createNote) {
+      errorMsgEl.textContent = 'API not available. Cannot create note.';
+      return;
+    }
+    const created = await window.api.createNote(title);
+    await window.api.rebuildIndexes();
+    await loadNotes();
+    if (created && created.path) {
+      await openNote(created.path);
+    }
+    newNoteTitleInput.value = '';
+    errorMsgEl.textContent = '';
+  } catch (e) {
+    errorMsgEl.textContent = 'Error creating note: ' + (e.message || e);
+    console.error(e);
   }
 };
 
 rebuildBtn.onclick = async () => {
-  rebuildBtn.disabled = true;
-  rebuildBtn.textContent = 'Rebuilding...';
-  await window.api.rebuildIndexes();
-  await loadNotes();
-  rebuildBtn.textContent = 'Rebuild Index';
-  rebuildBtn.disabled = false;
+  try {
+    rebuildBtn.disabled = true;
+    rebuildBtn.textContent = 'Rebuilding...';
+    if (!window.api || !window.api.rebuildIndexes) {
+      errorMsgEl.textContent = 'API not available. Cannot rebuild index.';
+      rebuildBtn.disabled = false;
+      rebuildBtn.textContent = 'Rebuild Index';
+      return;
+    }
+    await window.api.rebuildIndexes();
+    await loadNotes();
+    rebuildBtn.textContent = 'Rebuild Index';
+    rebuildBtn.disabled = false;
+    errorMsgEl.textContent = '';
+  } catch (e) {
+    errorMsgEl.textContent = 'Error rebuilding index: ' + (e.message || e);
+    rebuildBtn.textContent = 'Rebuild Index';
+    rebuildBtn.disabled = false;
+    console.error(e);
+  }
 };
 
 
@@ -127,7 +182,33 @@ saveBtn.onclick = async () => {
 
 saveBtn.disabled = true;
 
-// ...existing code...
+// Debug log function
+function debugLog(msg) {
+  const debugArea = document.getElementById('debugArea');
+  if (debugArea) {
+    debugArea.textContent = 'Debug log: ' + msg;
+  }
+  console.log('[DEBUG]', msg);
+}
+
+// Confirm renderer.js is running
+scriptStatusEl.textContent = 'renderer.js loaded and running.';
+debugLog('renderer.js loaded and running.');
+
+// Example debug logs in key places:
+// Add debugLog to error handling and major events
+// (You can expand this as needed)
+
+// In loadNotes()
+// debugLog('Loading notes...');
+// In openNote()
+// debugLog('Opening note: ' + relPath);
+// In createNoteBtn.onclick
+// debugLog('Creating note: ' + title);
+// In saveBtn.onclick
+// debugLog('Saving note: ' + currentPath);
+// In searchInput.addEventListener
+// debugLog('Searching: ' + q);
 
 // Listen for external changes from main watcher
 const { ipcRenderer } = require('electron');
@@ -158,7 +239,19 @@ ipcRenderer.on('note-removed', async (e, relPath) => {
 
 // Disable editor and preview until a note is loaded
 editorEl.disabled = true;
-previewEl.innerHTML = '';
-noteTitleEl.textContent = '';
+// Confirm renderer.js is running
+let scriptStatusEl = document.createElement('div');
+scriptStatusEl.id = 'scriptStatus';
+scriptStatusEl.style = 'background: #ffe0e0; color: #900; font-size: 16px; padding: 8px; border-bottom: 1px solid #c00;';
+scriptStatusEl.textContent = 'renderer.js loaded and running.';
+document.body.insertBefore(scriptStatusEl, document.body.firstChild);
 
-loadNotes();
+// Use markdown-it from CDN for browser context
+let md;
+if (window.markdownit) {
+  md = window.markdownit({ html:false, linkify:true, typographer:true });
+} else {
+  scriptStatusEl.textContent += ' (markdown-it not loaded)';
+}
+
+// AutosaveManager logic moved to preload or main process for best practices

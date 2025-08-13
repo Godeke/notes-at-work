@@ -37,11 +37,16 @@
   - Attachments storage/retrieval not tested.
   - Task: Add integration tests for attachment handling and UI interactions.
 
+
 ## Electron Integration
 
 - [ ] **Electron Menu: Rebuild Index**  
   - Requirement: "Tools → Rebuild Index" menu item with progress bar.
   - Task: Add Electron menu integration and progress feedback.
+
+- [ ] **Deployment Security**
+  - For prototyping, `nodeIntegration` is enabled and `contextIsolation` is disabled in Electron.
+  - Task: Remove `nodeIntegration: true` and restore `contextIsolation: true` before production release. Refactor renderer to use only preload-exposed APIs.
 
 ## Data Layer
 

@@ -20,7 +20,9 @@ async function createWindow() {
     width: 1100,
     height: 800,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false, // Best practice: disable nodeIntegration
+      contextIsolation: true  // Best practice: enable contextIsolation
     }
   });
   win.loadFile('renderer/index.html');
