@@ -1,4 +1,6 @@
+
 const md = require('markdown-it')({ html:false, linkify:true, typographer:true });
+const AutosaveManager = require('../src/autosaveManager');
 
 const noteListEl = document.getElementById('noteList');
 const editorEl = document.getElementById('editor');
@@ -12,8 +14,8 @@ const autosaveStatus = document.getElementById('autosaveStatus');
 let currentPath = null;
 let currentContent = '';
 let dirty = false;
-let autosaveTimer = null;
-const AUTOSAVE_DEBOUNCE = 1200; // ms
+let autosaveManager = null;
+let autosaveSessionId = null;
 
 async function loadNotes() {
   const notes = await window.api.listNotes();
@@ -27,23 +29,46 @@ async function loadNotes() {
 }
 
 async function openNote(relPath) {
+  // Stop previous autosave session
+  if (autosaveManager && autosaveSessionId) {
+    autosaveManager.stopAutosave(autosaveSessionId);
+    autosaveSessionId = null;
+  }
   currentPath = relPath;
   const note = await window.api.readNote(relPath);
   currentContent = note.content;
   editorEl.value = note.content;
   renderPreview();
+  dirty = false;
+  saveBtn.disabled = true;
+  autosaveStatus.textContent = 'Idle';
+  // Start new autosave session
+  if (!autosaveManager) {
+    autosaveManager = new AutosaveManager({
+      updateNote: async (path, content) => {
+        await window.api.saveNote(path, content);
+      }
+    });
+  }
+  autosaveSessionId = relPath;
+  autosaveManager.startAutosave(
+    autosaveSessionId,
+    () => editorEl.value,
+    relPath
+  );
 }
 
 function renderPreview() {
   previewEl.innerHTML = md.render(editorEl.value);
 }
 
+
 editorEl.addEventListener('input', () => {
   renderPreview();
   currentContent = editorEl.value;
   dirty = true;
   saveBtn.disabled = false;
-  scheduleAutosave();
+  autosaveStatus.textContent = 'Editing...';
 });
 
 searchInput.addEventListener('input', async () => {
@@ -81,36 +106,22 @@ rebuildBtn.onclick = async () => {
   rebuildBtn.disabled = false;
 };
 
+
 saveBtn.onclick = async () => {
   if (!currentPath) return;
   await window.api.saveNote(currentPath, editorEl.value);
   dirty = false;
   saveBtn.disabled = true;
   autosaveStatus.textContent = 'Saved';
+  // Mark clean in autosaveManager
+  if (autosaveManager && autosaveSessionId) {
+    autosaveManager.markClean(autosaveSessionId, editorEl.value);
+  }
 };
 
 saveBtn.disabled = true;
 
-function scheduleAutosave() {
-  if (!currentPath) return;
-  if (autosaveTimer) clearTimeout(autosaveTimer);
-  autosaveStatus.textContent = 'Editing...';
-  autosaveTimer = setTimeout(runAutosave, AUTOSAVE_DEBOUNCE);
-}
-
-async function runAutosave() {
-  if (!dirty || !currentPath) { autosaveStatus.textContent = 'Idle'; return; }
-  autosaveStatus.textContent = 'Saving...';
-  try {
-    await window.api.saveNote(currentPath, editorEl.value);
-    dirty = false;
-    saveBtn.disabled = true;
-    autosaveStatus.textContent = 'Saved';
-  } catch (e) {
-    autosaveStatus.textContent = 'Retrying...';
-    setTimeout(runAutosave, 1000);
-  }
-}
+// ...existing code...
 
 // Listen for external changes from main watcher
 const { ipcRenderer } = require('electron');
@@ -122,6 +133,10 @@ ipcRenderer.on('note-updated', async (e, relPath) => {
     editorEl.value = note.content;
     renderPreview();
     autosaveStatus.textContent = 'Updated externally';
+    // Mark clean in autosaveManager
+    if (autosaveManager && autosaveSessionId) {
+      autosaveManager.markClean(autosaveSessionId, note.content);
+    }
   }
   await loadNotes();
 });
