@@ -1,9 +1,9 @@
-// Pure browser renderer script (no Node requires). Works with contextIsolation.
-// If this file fails early, open DevTools (Ctrl+Shift+I) to inspect errors.
+// Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
+// Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
 
 window.addEventListener('DOMContentLoaded', () => {
   const debugArea = document.getElementById('debugArea');
-  function log(msg){ if(debugArea){ debugArea.textContent = 'Debug: ' + msg; } console.log('[UI]', msg); }
+  function log(msg){ if(debugArea){ debugArea.textContent = 'Debug: ' + msg; } }
 
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
@@ -23,7 +23,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
   let mdInstance = createMdInstance();
-  if(!mdInstance){
+  if(!mdInstance){ // Lazy-load markdown-it if not already present
     const s=document.createElement('script');
     s.src='https://cdn.jsdelivr.net/npm/markdown-it/dist/markdown-it.min.js';
     s.onload=()=>{ mdInstance = createMdInstance(); renderPreview(); log('markdown-it loaded'); };
@@ -33,7 +33,7 @@ window.addEventListener('DOMContentLoaded', () => {
     log('markdown-it present inline');
   }
 
-  async function loadNotes(){
+  async function loadNotes(){ // Populate note list
     try {
       if(!window.api){ log('window.api missing'); return; }
       const notes = await window.api.listNotes();
@@ -53,7 +53,7 @@ window.addEventListener('DOMContentLoaded', () => {
     previewEl.innerHTML = mdInstance.render(editorEl.value || '');
   }
 
-  async function openNote(relPath){
+  async function openNote(relPath){ // Load a note into editor
     try {
       const note = await window.api.readNote(relPath);
       currentPath = relPath;
@@ -68,7 +68,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
-  function scheduleAutosave(){
+  function scheduleAutosave(){ // Debounced autosave timer
     if(!currentPath) return;
     if(autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(runAutosave, AUTOSAVE_MS);
@@ -94,7 +94,7 @@ window.addEventListener('DOMContentLoaded', () => {
     scheduleAutosave();
   });
 
-  searchInput.addEventListener('input', async () => {
+  searchInput.addEventListener('input', async () => { // Live search
     const q = searchInput.value.trim();
     if(!q){ loadNotes(); return; }
     try {
@@ -112,7 +112,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('search error: ' + e.message); }
   });
 
-  createNoteBtn.onclick = async () => {
+  createNoteBtn.onclick = async () => { // Create new note
     const title = (newNoteTitleInput.value||'').trim();
     if(!title){ log('No title'); return; }
     try {
@@ -125,7 +125,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('create note error: ' + e.message); }
   };
 
-  saveBtn.onclick = async () => {
+  saveBtn.onclick = async () => { // Manual save
     if(!currentPath) return;
     try {
       await window.api.saveNote(currentPath, editorEl.value);
@@ -133,7 +133,7 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('save error: ' + e.message); }
   };
 
-  rebuildBtn.onclick = async () => {
+  rebuildBtn.onclick = async () => { // Rebuild indexes
     rebuildBtn.disabled = true; rebuildBtn.textContent='Rebuilding...';
     try { await window.api.rebuildIndexes(); await loadNotes(); log('Rebuilt indexes'); }
     catch(e){ log('rebuild error: ' + e.message); }
@@ -142,12 +142,6 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Initialize
   editorEl.disabled = true;
-  if (window.api) {
-    log('window.api detected');
-    loadNotes();
-  } else {
-    log('window.api NOT detected from preload');
-  }
-  log('Renderer initialized');
+  if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
 });
 // End of file
