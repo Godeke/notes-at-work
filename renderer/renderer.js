@@ -3,7 +3,18 @@
 
 window.addEventListener('DOMContentLoaded', () => {
   const debugArea = document.getElementById('debugArea');
-  function log(msg){ if(debugArea){ debugArea.textContent = 'Debug: ' + msg; } }
+  const debugLines = document.getElementById('debugLines');
+  function log(msg){
+    if(debugLines){
+      const line = document.createElement('div');
+      const ts = new Date().toISOString().split('T')[1].replace('Z','');
+      line.textContent = `[${ts}] ${msg}`;
+      debugLines.appendChild(line);
+      // keep last 200 lines
+      while (debugLines.children.length > 200) debugLines.removeChild(debugLines.firstChild);
+      debugArea.scrollTop = debugArea.scrollHeight;
+    }
+  }
 
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
