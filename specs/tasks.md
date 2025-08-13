@@ -2,7 +2,7 @@
 
 ## Core Features
 
-- [ ] **AutosaveManager**:  
+- [X] **AutosaveManager**:  
   - Not yet wired to the UI (see README and renderer code).  
   - UI autosave is implemented via debounce in `renderer.js`, but not using `src/autosaveManager.js`.
   - Task: Integrate `AutosaveManager` class with the editor UI for robust autosave and debouncing.

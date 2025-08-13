@@ -10,6 +10,7 @@ const newNoteBtn = document.getElementById('newNoteBtn');
 const rebuildBtn = document.getElementById('rebuildBtn');
 const saveBtn = document.getElementById('saveBtn');
 const autosaveStatus = document.getElementById('autosaveStatus');
+const noteTitleEl = document.getElementById('noteTitle');
 
 let currentPath = null;
 let currentContent = '';
@@ -38,10 +39,14 @@ async function openNote(relPath) {
   const note = await window.api.readNote(relPath);
   currentContent = note.content;
   editorEl.value = note.content;
+  editorEl.disabled = false;
+  previewEl.innerHTML = '';
   renderPreview();
   dirty = false;
   saveBtn.disabled = true;
   autosaveStatus.textContent = 'Idle';
+  // Show note title
+  noteTitleEl.textContent = note.metadata && note.metadata.title ? note.metadata.title : relPath.split('/').pop().replace(/\.md$/,'');
   // Start new autosave session
   if (!autosaveManager) {
     autosaveManager = new AutosaveManager({
@@ -64,6 +69,7 @@ function renderPreview() {
 
 
 editorEl.addEventListener('input', () => {
+  if (editorEl.disabled) return;
   renderPreview();
   currentContent = editorEl.value;
   dirty = true;
@@ -108,7 +114,7 @@ rebuildBtn.onclick = async () => {
 
 
 saveBtn.onclick = async () => {
-  if (!currentPath) return;
+  if (!currentPath || editorEl.disabled) return;
   await window.api.saveNote(currentPath, editorEl.value);
   dirty = false;
   saveBtn.disabled = true;
@@ -149,5 +155,10 @@ ipcRenderer.on('note-removed', async (e, relPath) => {
   }
   await loadNotes();
 });
+
+// Disable editor and preview until a note is loaded
+editorEl.disabled = true;
+previewEl.innerHTML = '';
+noteTitleEl.textContent = '';
 
 loadNotes();

@@ -28,9 +28,14 @@
     <div id="noteList"></div>
   </div>
   <div id="main">
-  <div id="toolbar">Minimal Prototype <button id="saveBtn">Save</button> <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span></div>
+    <div id="toolbar">
+      Minimal Prototype
+      <span id="noteTitle" style="margin-left:16px;font-weight:bold;"></span>
+      <button id="saveBtn">Save</button>
+      <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
+    </div>
     <div id="contentWrap">
-      <textarea id="editor"></textarea>
+      <textarea id="editor" disabled></textarea>
       <div id="preview"></div>
     </div>
   </div>
