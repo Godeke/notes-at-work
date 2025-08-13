@@ -1,0 +1,71 @@
+# Node / Electron standard ignores
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+# Uncomment above if you don't want to lock dependencies; otherwise remove line
+
+# Logs
+*.log
+logs/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Coverage / test artifacts
+coverage/
+.nyc_output/
+
+# Build output / distribution
+build/
+dist/
+out/
+release/
+*.asar
+
+# Electron builder / packager artifacts
+*.dmg
+*.exe
+*.app
+*.AppImage
+*.snap
+*.deb
+*.rpm
+*.msi
+
+# Optional caches
+.cache/
+.eslintcache
+
+# IDE / editor
+.vscode/
+.idea/
+*.iml
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Rebuildable indexes (can be regenerated)
+data/indexes/
+
+# Temp notes or scratch files
+*.swp
+*.tmp
+~$*
+
+# Attachments (comment out to commit them)
+# data/attachments/
+
+# Notes: generally keep notes in Git. If you want private notes excluded, add a pattern like:
+# data/notes/private-*/
+
+# Jest
+jest-html-reporters-*/
+
+# Misc
+.tmp/

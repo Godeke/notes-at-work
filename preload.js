@@ -1,0 +1,10 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  listNotes: () => ipcRenderer.invoke('list-notes'),
+  readNote: (p) => ipcRenderer.invoke('read-note', p),
+  createNote: (title) => ipcRenderer.invoke('create-note', title),
+  saveNote: (p, body) => ipcRenderer.invoke('save-note', p, body),
+  search: (q) => ipcRenderer.invoke('search', q),
+  rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes')
+});

@@ -1,0 +1,92 @@
+const fs = require('fs').promises;
+const path = require('path');
+const os = require('os');
+
+class FileManager {
+  constructor(settings) {
+    this.settings = Object.assign({
+      notes_directory: path.join(process.cwd(), 'data', 'notes'),
+      attachments_directory: path.join(process.cwd(), 'data', 'attachments')
+    }, settings || {});
+  }
+
+  async ensureDirs() {
+    await fs.mkdir(this.settings.notes_directory, { recursive: true });
+    await fs.mkdir(this.settings.attachments_directory, { recursive: true });
+  }
+
+  async createNote(title, content) {
+    await this.ensureDirs();
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const filename = `${slug}.md`;
+    const filepath = path.join(this.settings.notes_directory, filename);
+    const now = new Date().toISOString();
+    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n\n`;
+    await fs.writeFile(filepath, front + content, { encoding: 'utf8' });
+    return filepath;
+  }
+
+  async createNoteWithSlug(title, slug, content='') {
+    await this.ensureDirs();
+    const filename = `${slug}.md`;
+    const filepath = path.join(this.settings.notes_directory, filename);
+    const now = new Date().toISOString();
+    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n\n`;
+    await fs.writeFile(filepath, front + content, 'utf8');
+    return filepath;
+  }
+
+  async readNote(filepath) {
+    const raw = await fs.readFile(filepath, 'utf8');
+    // naive YAML frontmatter parse (if present)
+    let metadata = {};
+    let content = raw;
+    if (raw.startsWith('---')) {
+      const end = raw.indexOf('\n---', 3);
+      if (end !== -1) {
+        const yamlText = raw.substring(3, end + 1);
+        try {
+          const yaml = require('js-yaml');
+          metadata = yaml.load(yamlText) || {};
+          content = raw.substring(end + 5);
+        } catch (e) {
+          metadata = {};
+        }
+      }
+    }
+    return { metadata, content };
+  }
+
+  async updateNote(filepath, newContent) {
+    // Expect newContent to be raw markdown body (without frontmatter)
+    // Read existing metadata and update updated_at
+    let metadata = { title: path.basename(filepath, '.md') };
+    try {
+      const existing = await this.readNote(filepath);
+      metadata = existing.metadata || metadata;
+    } catch (e) { /* file may not exist */ }
+    metadata.updated_at = new Date().toISOString();
+    const frontLines = Object.entries(metadata)
+      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
+      .join('\n');
+    const full = `---\n${frontLines}\n---\n\n${newContent}`;
+    const dir = path.dirname(filepath);
+    const tmp = path.join(dir, `.tmp-${Date.now()}`);
+    await fs.writeFile(tmp, full, 'utf8');
+    await fs.rename(tmp, filepath);
+  }
+
+  async deleteNote(filepath) {
+    await fs.unlink(filepath);
+  }
+
+  async saveAttachment(noteSlug, fileBuffer, filename) {
+    const dir = path.join(this.settings.attachments_directory, noteSlug);
+    await fs.mkdir(dir, { recursive: true });
+    const filepath = path.join(dir, filename);
+    await fs.writeFile(filepath, fileBuffer);
+    return filepath;
+  }
+}
+
+module.exports = FileManager;

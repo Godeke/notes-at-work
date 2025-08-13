@@ -1,0 +1,37 @@
+# NotesAtWorkCopilot - Prototype
+
+This repository contains a minimal prototype of core modules for a markdown-based local-first note app.
+
+What I added:
+- `src/fileManager.js` - create/read/update/delete notes and attachments
+- `src/slugManager.js` - slugify and ensure unique slugs
+- `src/indexManager.js` - build and query title/content indexes
+- `src/searchManager.js` - combined search wrapper
+- `src/linkResolver.js` - resolve [[Internal Links]] (prototype)
+- `src/autosaveManager.js` - debounced autosave logic (not yet wired to UI)
+- `src/imageHandler.js` - attachment and linked image helpers
+- `cli/rebuild-index.js` - CLI entry to rebuild indexes
+- Jest unit tests for slug and index manager
+ - Minimal Electron prototype (`main.js`, `preload.js`, `renderer/`)
+
+How to run tests:
+
+```powershell
+npm install
+npm test
+```
+
+How to rebuild indexes manually:
+
+```powershell
+npm run rebuild-index
+```
+
+Run the Electron prototype:
+
+```powershell
+npm install
+npm start
+```
+
+Notes directory will be created at `./data/notes` on first note creation.
