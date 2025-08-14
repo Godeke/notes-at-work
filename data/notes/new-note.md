@@ -1,11 +1,8 @@
 ---
 title: New Note
 created_at: Wed Aug 13 2025 16:40:45 GMT-0700 (Mountain Standard Time)
-updated_at: 2025-08-14T15:54:24.079Z
+updated_at: 2025-08-14T16:22:34.719Z
 ---
-
-
-
 
 This is a markdown based editor.
 

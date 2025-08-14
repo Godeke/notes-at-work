@@ -21,8 +21,9 @@ class FileManager {
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n\n`;
-    await fs.writeFile(filepath, front + content, { encoding: 'utf8' });
+    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n`;
+    const finalContent = content.trim() ? content.trim() : '';
+    await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), { encoding: 'utf8' });
     return filepath;
   }
 
@@ -31,8 +32,9 @@ class FileManager {
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n\n`;
-    await fs.writeFile(filepath, front + content, 'utf8');
+    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n`;
+    const finalContent = content.trim() ? content.trim() : '';
+    await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), 'utf8');
     return filepath;
   }
 
@@ -69,7 +71,8 @@ class FileManager {
     const frontLines = Object.entries(metadata)
       .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
       .join('\n');
-    const full = `---\n${frontLines}\n---\n\n${newContent}`;
+    const finalContent = newContent.trim() ? newContent.trim() : '';
+    const full = `---\n${frontLines}\n---\n${finalContent ? '\n' + finalContent : ''}`;
     const dir = path.dirname(filepath);
     const tmp = path.join(dir, `.tmp-${Date.now()}`);
     await fs.writeFile(tmp, full, 'utf8');
