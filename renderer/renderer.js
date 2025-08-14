@@ -32,6 +32,14 @@ window.addEventListener('DOMContentLoaded', () => {
   const linkSuggestEl = document.getElementById('linkSuggest');
   const backlinksBody = document.getElementById('backlinks-body');
   const toggleDebugBtn = document.getElementById('toggleDebugBtn');
+  const editorCtxMenu = document.getElementById('editorCtxMenu');
+  // Formatting buttons
+  // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
+  const fmtBold = null;
+  const fmtItalic = null;
+  const fmtHeading = null;
+  const fmtLink = null;
+  const fmtImage = null;
   let allNotesCache = [];
   let slugToPath = {};
   let linkSuggestActive = false;
@@ -121,7 +129,9 @@ window.addEventListener('DOMContentLoaded', () => {
       dirty = false;
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
-      log('Autosaved ' + currentPath);
+  const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+  const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
+  log('Autosaved ' + currentPath + ' (inbound=' + inboundCount + ')');
     } catch(e){ autosaveStatus.textContent='Autosave failed'; log('autosave error: '+e.message); }
   }
 
@@ -171,7 +181,10 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       const res = await window.api.saveNote(currentPath, editorEl.value);
       if(res && res.linkStats){ linkStats = res.linkStats; updateNoteListBadges(); refreshBacklinksPanel(); }
-      dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved'; log('Manual save');
+  dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
+  const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+  const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
+  log('Manual save (inbound=' + inboundCount + ')');
     } catch(e){ log('save error: ' + e.message); }
   };
 
@@ -272,6 +285,89 @@ window.addEventListener('DOMContentLoaded', () => {
         document.body.style.paddingBottom='0';
       }
     };
+  }
+
+  // ---- Formatting helpers ----
+  function applyWrap(prefix, suffix, placeholder){
+    if(editorEl.disabled) return;
+    const start = editorEl.selectionStart;
+    const end = editorEl.selectionEnd;
+    const val = editorEl.value;
+    const selected = val.slice(start,end) || placeholder || '';
+    const insert = prefix + selected + suffix;
+    editorEl.value = val.slice(0,start) + insert + val.slice(end);
+    const caret = start + insert.length;
+    editorEl.selectionStart = editorEl.selectionEnd = caret;
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+  }
+
+  function applyLinePrefix(prefix){
+    if(editorEl.disabled) return;
+    const start = editorEl.selectionStart;
+    const val = editorEl.value;
+    // find line start
+    const lineStart = val.lastIndexOf('\n', start-1) + 1;
+    const already = val.slice(lineStart).startsWith(prefix);
+    if(already){ // toggle off
+      editorEl.value = val.slice(0,lineStart) + val.slice(lineStart+prefix.length);
+      editorEl.selectionStart = editorEl.selectionEnd = start - prefix.length;
+    } else {
+      editorEl.value = val.slice(0,lineStart) + prefix + val.slice(lineStart);
+      editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
+    }
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+  }
+
+  // Inline functions for context menu actions (no toolbar buttons now)
+  function doBold(){ applyWrap('**','**','bold'); }
+  function doItalic(){ applyWrap('*','*','italic'); }
+  function doHeading(){ applyLinePrefix('# '); }
+  function doLink(){
+    if(editorEl.disabled) return;
+    const url = prompt('Link URL:','https://');
+    if(!url) return;
+    const start = editorEl.selectionStart;
+    const end = editorEl.selectionEnd;
+    const val = editorEl.value;
+    const selected = val.slice(start,end) || 'text';
+    const insert = `[${selected}](${url})`;
+    editorEl.value = val.slice(0,start) + insert + val.slice(end);
+    const caret = start + insert.length;
+    editorEl.selectionStart = editorEl.selectionEnd = caret;
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+  }
+  function doImage(){
+    if(editorEl.disabled) return;
+    const url = prompt('Image path or URL:','');
+    if(!url) return;
+    applyWrap('![',' ](' + url + ')','alt');
+  }
+
+  // ---- Context menu for editor ----
+  editorEl.addEventListener('contextmenu', (e)=>{
+    e.preventDefault();
+    if(!editorCtxMenu) return;
+    const x = e.clientX; const y = e.clientY;
+    editorCtxMenu.style.left = x+'px';
+    editorCtxMenu.style.top = y+'px';
+    editorCtxMenu.style.display='block';
+  });
+  document.addEventListener('click', (e)=>{
+    if(editorCtxMenu && editorCtxMenu.style.display==='block'){
+      if(!editorCtxMenu.contains(e.target)) editorCtxMenu.style.display='none';
+    }
+  });
+  if(editorCtxMenu){
+    editorCtxMenu.addEventListener('click', (e)=>{
+      const act = e.target && e.target.dataset.action;
+      if(!act) return;
+      editorCtxMenu.style.display='none';
+  if(act==='bold') doBold();
+  else if(act==='italic') doItalic();
+  else if(act==='heading') doHeading();
+  else if(act==='link') doLink();
+  else if(act==='image') doImage();
+    });
   }
 
   async function refreshAttachments(){

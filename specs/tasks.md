@@ -19,9 +19,9 @@
   - Requirement: Show indicators for notes that are linked from other notes.
   - Task: Add backlink/linked note indicator in note list UI.
 
-- [ ] **Toolbar Features**:  
-  - Toolbar should support bold, italic, heading, link, image.
-  - Task: Add formatting buttons to the editor toolbar.
+- [X] **Toolbar Features**:  
+  - Added buttons: Bold, Italic, Heading (toggle), Link (prompt), Image (prompt).  
+  - Logic inserted in `renderer.js` using selection wrap helpers.
 
 - [ ] **Broken Link Detection**:  
   - Requirement: Detect and indicate broken `[[Note Title]]` links.

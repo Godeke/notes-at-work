@@ -189,6 +189,28 @@ class IndexManager {
     });
     return stats;
   }
+
+  // Incremental update for a note without destroying inbound backlinks pointing TO this note.
+  // Rebuilds tokens + outbound edges only.
+  updateNoteTokensAndLinks(notePath, title, content) {
+    const slug = path.basename(notePath, '.md');
+    const rel = path.relative(process.cwd(), notePath).replace(/\\/g,'/');
+    // Remove any existing token references for this note (but keep inbound relationships intact)
+    for (const k of Object.keys(this.contentIndex)) {
+      const arr = this.contentIndex[k].filter(p => p !== rel);
+      if (arr.length) this.contentIndex[k] = arr; else delete this.contentIndex[k];
+    }
+    // Update title index
+    this.titleIndex[slug] = rel;
+    // Add new tokens
+    const tokens = new Set([...this.tokenize(title), ...this.tokenize(content)]);
+    for (const t of tokens) {
+      if (!this.contentIndex[t]) this.contentIndex[t] = [];
+      if (!this.contentIndex[t].includes(rel)) this.contentIndex[t].push(rel);
+    }
+    // Update outbound/inbound edges for this note only
+    this.updateLinksForNote(notePath, content);
+  }
 }
 
 module.exports = IndexManager;

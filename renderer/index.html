@@ -68,5 +68,26 @@
     <div style="font-weight:bold; margin-bottom:4px;">Debug log</div>
     <div id="debugLines"></div>
   </div>
+  <div id="editorCtxMenu" style="display:none; position:absolute; z-index:4000; background:#fff; border:1px solid #aaa; box-shadow:0 2px 6px rgba(0,0,0,.25); font-size:13px; min-width:140px; font-family:system-ui, sans-serif; border-radius:4px; overflow:hidden;">
+    <div data-action="bold" style="padding:6px 10px; cursor:pointer;">Bold</div>
+    <div data-action="italic" style="padding:6px 10px; cursor:pointer;">Italic</div>
+    <div data-action="heading" style="padding:6px 10px; cursor:pointer;">Heading</div>
+    <div data-action="link" style="padding:6px 10px; cursor:pointer;">Link…</div>
+    <div data-action="image" style="padding:6px 10px; cursor:pointer;">Image…</div>
+  </div>
+  <script>
+    // Simple hover styling for context menu (kept inline to avoid external CSS change)
+    (function(){
+      const menu=document.getElementById('editorCtxMenu');
+      if(!menu) return;
+      menu.addEventListener('mouseover', e=>{
+        if(e.target && e.target.dataset.action){
+          [...menu.children].forEach(c=>c.style.background='');
+          e.target.style.background='#e6f0ff';
+        }
+      });
+      menu.addEventListener('mouseleave', ()=>{[...menu.children].forEach(c=>c.style.background='');});
+    })();
+  </script>
 </body>
 </html>

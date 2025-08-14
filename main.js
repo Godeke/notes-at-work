@@ -61,9 +61,7 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   await fileManager.updateNote(full, bodyContent);
   // update index incrementally: re-read and add
   const { metadata, content } = await fileManager.readNote(full);
-  indexManager.removeFromIndex(full);
-  indexManager.addToIndex(full, metadata.title || path.basename(full, '.md'), content);
-  indexManager.updateLinksForNote(full, content);
+  indexManager.updateNoteTokensAndLinks(full, metadata.title || path.basename(full, '.md'), content);
   await indexManager.saveIndexes();
   recentInternalSaves.set(full, Date.now());
   return { ok: true, linkStats: indexManager.getLinkStats() };
