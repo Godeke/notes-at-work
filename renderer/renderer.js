@@ -29,6 +29,11 @@ window.addEventListener('DOMContentLoaded', () => {
   const autosaveStatus = document.getElementById('autosaveStatus');
   const noteTitleEl = document.getElementById('noteTitle');
   const attachmentsEl = document.getElementById('attachments');
+  const linkSuggestEl = document.getElementById('linkSuggest');
+  let allNotesCache = [];
+  let linkSuggestActive = false;
+  let linkTriggerPos = -1; // index in textarea value where [[ started
+  let linkQuery = '';
 
   let currentPath = null;
   let dirty = false;
@@ -65,6 +70,7 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       if(!window.api){ log('window.api missing'); return; }
       const notes = await window.api.listNotes();
+  allNotesCache = notes.map(n=>n.slug);
       noteListEl.innerHTML='';
       notes.forEach(n => {
         const btn = document.createElement('button');
@@ -122,6 +128,7 @@ window.addEventListener('DOMContentLoaded', () => {
     autosaveStatus.textContent = 'Editing...';
     renderPreview();
     scheduleAutosave();
+  handleLinkSuggestion();
   });
 
   searchInput.addEventListener('input', async () => { // Live search
@@ -283,6 +290,124 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       attachmentsEl.textContent = 'Error loading attachments';
     }
+  }
+
+  function handleLinkSuggestion(){
+    if(!linkSuggestEl) return;
+    const cursor = editorEl.selectionStart;
+    const text = editorEl.value;
+    if(!linkSuggestActive){
+      // detect opening [[ just typed
+      if(cursor >=2 && text.slice(cursor-2, cursor) === '[['){
+        linkSuggestActive = true;
+        linkTriggerPos = cursor-2;
+        linkQuery='';
+      } else return; // nothing to do
+    }
+    // If active, compute current query from trigger to cursor
+    if(cursor < linkTriggerPos+2){ // user deleted before [[
+      closeLinkSuggest();
+      return;
+    }
+    const fragment = text.slice(linkTriggerPos+2, cursor);
+    // termination conditions
+    if(/\]|\n/.test(fragment)){ // user typed closing bracket or newline
+      closeLinkSuggest();
+      return;
+    }
+    linkQuery = fragment;
+    const matches = allNotesCache
+      .filter(s => !linkQuery || s.toLowerCase().includes(linkQuery.toLowerCase()))
+      .sort((a,b)=>a.localeCompare(b))
+      .slice(0,30);
+    if(!matches.length){ closeLinkSuggest(); return; }
+    renderLinkSuggest(matches, cursor);
+  }
+
+  function renderLinkSuggest(matches, cursor){
+    const rect = textareaCaretPosition(editorEl, cursor);
+    linkSuggestEl.innerHTML='';
+    matches.forEach((m,i)=>{
+      const item=document.createElement('div');
+      item.textContent=m;
+      item.style.padding='4px 6px';
+      item.style.cursor='pointer';
+      item.dataset.idx=i;
+      item.onmouseenter=()=>highlightItem(i);
+      item.onclick=()=>applyLinkSuggestion(m);
+      linkSuggestEl.appendChild(item);
+    });
+    highlightItem(0);
+    positionSuggest(rect);
+    linkSuggestEl.style.display='block';
+  }
+
+  function highlightItem(i){
+    [...linkSuggestEl.children].forEach((c,idx)=>{
+      c.style.background = idx===i ? '#e6f0ff' : 'transparent';
+    });
+    linkSuggestEl.dataset.activeIndex = i;
+  }
+
+  function positionSuggest(caret){
+    const editorRect = editorEl.getBoundingClientRect();
+    const top = editorRect.top + caret.top + 18; // approximate line height
+    const left = editorRect.left + caret.left + 10;
+    linkSuggestEl.style.top = top + 'px';
+    linkSuggestEl.style.left = left + 'px';
+  }
+
+  function applyLinkSuggestion(slug){
+    const before = editorEl.value.slice(0, linkTriggerPos);
+    const afterCursor = editorEl.selectionStart;
+    const after = editorEl.value.slice(afterCursor);
+    const insertion = `[[${slug}]]`;
+    editorEl.value = before + insertion + after;
+    const newPos = before.length + insertion.length;
+    editorEl.selectionStart = editorEl.selectionEnd = newPos;
+    closeLinkSuggest();
+    renderPreview();
+    dirty = true; saveBtn.disabled=false; scheduleAutosave();
+  }
+
+  function closeLinkSuggest(){
+    linkSuggestActive=false; linkTriggerPos=-1; linkQuery='';
+    if(linkSuggestEl){ linkSuggestEl.style.display='none'; linkSuggestEl.innerHTML=''; }
+  }
+
+  // Keyboard navigation for suggestion list
+  editorEl.addEventListener('keydown', (e)=>{
+    if(!linkSuggestActive || linkSuggestEl.style.display==='none') return;
+    const max = linkSuggestEl.children.length;
+    if(e.key==='ArrowDown'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)+1; if(i>=max)i=0; highlightItem(i); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)-1; if(i<0)i=max-1; highlightItem(i); }
+    else if(e.key==='Enter'){ e.preventDefault(); const i=+linkSuggestEl.dataset.activeIndex||0; const slug=linkSuggestEl.children[i]?.textContent; if(slug) applyLinkSuggestion(slug); }
+    else if(e.key==='Escape'){ e.preventDefault(); closeLinkSuggest(); }
+  });
+
+  // Utility: approximate caret pixel position in textarea
+  function textareaCaretPosition(textarea, pos){
+    const div = document.createElement('div');
+    const style = window.getComputedStyle(textarea);
+    for(const prop of ['fontFamily','fontSize','lineHeight','paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','whiteSpace']){
+      div.style[prop]=style[prop];
+    }
+    div.style.position='absolute';
+    div.style.visibility='hidden';
+    div.style.whiteSpace='pre-wrap';
+    div.style.wordWrap='break-word';
+    div.style.width=textarea.offsetWidth+'px';
+    const before = textarea.value.slice(0,pos);
+    const after = textarea.value.slice(pos);
+    div.textContent = before;
+    const span = document.createElement('span');
+    span.textContent = after.length? after[0] : ' '; // placeholder
+    div.appendChild(span);
+    document.body.appendChild(div);
+    const rect = span.getBoundingClientRect();
+    const result = { top: rect.top - div.getBoundingClientRect().top + textarea.scrollTop, left: rect.left - div.getBoundingClientRect().left - textarea.scrollLeft };
+    document.body.removeChild(div);
+    return result;
   }
 });
 // End of file
