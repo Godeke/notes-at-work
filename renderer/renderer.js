@@ -31,6 +31,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const attachmentsEl = document.getElementById('attachments');
   const linkSuggestEl = document.getElementById('linkSuggest');
   let allNotesCache = [];
+  let slugToPath = {};
   let linkSuggestActive = false;
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
@@ -71,6 +72,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if(!window.api){ log('window.api missing'); return; }
       const notes = await window.api.listNotes();
   allNotesCache = notes.map(n=>n.slug);
+  slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
       noteListEl.innerHTML='';
       // Build backlink map by scanning current note contents in memory (simple approach)
       const backlinks = await computeBacklinks(notes);
@@ -89,6 +91,8 @@ window.addEventListener('DOMContentLoaded', () => {
   function renderPreview(){
     if(!mdInstance) return;
     previewEl.innerHTML = mdInstance.render(editorEl.value || '');
+  enhancePreviewLinks();
+  fixAttachmentImages();
   }
 
   async function openNote(relPath){ // Load a note into editor
@@ -294,6 +298,69 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       attachmentsEl.textContent = 'Error loading attachments';
     }
+  }
+
+  function enhancePreviewLinks(){
+    // Convert [[slug]] patterns in rendered HTML (still plain text) into anchor tags
+    // Simple regex pass: find [[...]] and wrap
+    const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, null);
+    const toTransform = [];
+    while(walker.nextNode()){
+      const node = walker.currentNode;
+      if(node.nodeValue.includes('[[') && node.nodeValue.includes(']]')) toTransform.push(node);
+    }
+    toTransform.forEach(node => {
+      const frag = document.createDocumentFragment();
+      const parts = node.nodeValue.split(/(\[\[[^\]]+\]\])/g);
+      parts.forEach(part => {
+        if(/^\[\[[^\]]+\]\]$/.test(part)){
+          const slug = part.slice(2,-2);
+            const a = document.createElement('a');
+            a.href = '#'+slug;
+            a.dataset.internalSlug = slug;
+            a.textContent = slug;
+            frag.appendChild(a);
+        } else if(part){
+          frag.appendChild(document.createTextNode(part));
+        }
+      });
+      node.parentNode.replaceChild(frag, node);
+    });
+    // Handle normal markdown links already rendered as <a>
+    previewEl.querySelectorAll('a').forEach(a => {
+      a.addEventListener('click', async (e) => {
+        const slug = a.dataset.internalSlug;
+        if(slug){
+          e.preventDefault();
+          // find slug path from cache (re-load if needed)
+          const match = allNotesCache.includes(slug);
+          if(!match){ log('Unknown note: '+slug); return; }
+          openNote(slugToPath[slug]);
+          return;
+        }
+        const href = a.getAttribute('href');
+        if(/^https?:\/\//i.test(href)){
+          e.preventDefault();
+          window.api.openExternal(href);
+        } else if(href.startsWith('file:///')){
+          // let default navigate open
+        } else if(href.startsWith('data/attachments/')){
+          e.preventDefault();
+          window.api.openAttachment(href);
+        }
+      });
+    });
+  }
+
+  function fixAttachmentImages(){
+    // Images inserted use repo-root relative paths (data/attachments/...).
+    // From index.html (in /renderer/) they need a ../ prefix to resolve.
+    previewEl.querySelectorAll('img').forEach(img => {
+      const src = img.getAttribute('src');
+      if(src && /^data\/attachments\//.test(src) && !src.startsWith('../')){
+        img.src = '../' + src;
+      }
+    });
   }
 
   function handleLinkSuggestion(){

@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('api', {
   rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data)
   , listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath)
+  , openExternal: (url) => ipcRenderer.invoke('open-external', url)
+  , openAttachment: (relPath) => ipcRenderer.invoke('open-attachment', relPath)
 });

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const FileManager = require('./src/fileManager');
 const IndexManager = require('./src/indexManager');
@@ -141,4 +141,24 @@ ipcMain.handle('list-attachments', async (e, relNotePath) => {
       return { name: f, path: rel, fileUrl };
     });
   } catch (e) { return []; }
+});
+
+// Open external (http/https) URL safely
+ipcMain.handle('open-external', async (e, url) => {
+  try {
+    if (typeof url !== 'string') return false;
+    if (!/^https?:\/\//i.test(url)) return false; // only allow http(s)
+    await shell.openExternal(url);
+    return true;
+  } catch { return false; }
+});
+
+// Open attachment relative path via shell
+ipcMain.handle('open-attachment', async (e, relPath) => {
+  try {
+    if (!relPath || relPath.includes('..')) return false; // basic traversal guard
+    const full = path.join(process.cwd(), relPath);
+    await shell.openPath(full);
+    return true;
+  } catch { return false; }
 });
