@@ -71,7 +71,7 @@ class FileManager {
     const frontLines = Object.entries(metadata)
       .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
       .join('\n');
-    const finalContent = newContent.trim() ? newContent.trim() : '';
+    const finalContent = newContent; // Don't trim trailing spaces
     const full = `---\n${frontLines}\n---\n${finalContent ? '\n' + finalContent : ''}`;
     const dir = path.dirname(filepath);
     const tmp = path.join(dir, `.tmp-${Date.now()}`);

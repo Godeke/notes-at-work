@@ -1,23 +1,15 @@
 const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
-const FileManager = require('./src/fileManager');
-const IndexManager = require('./src/indexManager');
-const SearchManager = require('./src/searchManager');
-const SlugManager = require('./src/slugManager');
+const NotesService = require('./src/notesService');
 const chokidar = require('chokidar');
 
 let win;
-const fileManager = new FileManager();
-const indexManager = new IndexManager();
-const searchManager = new SearchManager(indexManager);
-const slugManager = new SlugManager(fileManager.settings.notes_directory);
+const notesService = new NotesService();
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 
 async function createWindow() {
-  await indexManager.loadIndexes();
-  // Persist any structural repairs to link graph (inbound reconstruction)
-  await indexManager.saveIndexes();
+  await notesService.initialize();
   
   win = new BrowserWindow({
     width: 1100,
@@ -49,7 +41,7 @@ function createMenu() {
           click: async () => {
             if (win && !win.isDestroyed()) {
               // Trigger rebuild via the existing IPC mechanism
-              await indexManager.rebuildIndexes();
+              await notesService.rebuildIndexes();
               win.webContents.send('indexes-rebuilt');
             }
           }
@@ -144,37 +136,27 @@ app.on('window-all-closed', () => {
 
 // IPC handlers
 ipcMain.handle('list-notes', async () => {
-  const notes = Object.entries(indexManager.titleIndex).map(([slug, relPath]) => ({ slug, path: relPath }));
-  return { notes, linkStats: indexManager.getLinkStats() };
+  return await notesService.listNotes();
 });
 
 ipcMain.handle('read-note', async (e, relPath) => {
-  const full = path.join(process.cwd(), relPath);
-  const { metadata, content } = await fileManager.readNote(full);
-  return { metadata, content };
+  return await notesService.readNote(relPath);
 });
 
 ipcMain.handle('create-note', async (e, title) => {
-  const slug = await slugManager.ensureUniqueSlug(slugManager.slugify(title));
-  const filepath = await fileManager.createNoteWithSlug(title, slug, '');
-  await indexManager.rebuildIndexes();
-  return { slug, path: filepath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', ''), linkStats: indexManager.getLinkStats() };
+  return await notesService.createNote(title);
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
-  const full = path.join(process.cwd(), relPath);
-  await fileManager.updateNote(full, bodyContent);
-  // update index incrementally: re-read and add
-  const { metadata, content } = await fileManager.readNote(full);
-  indexManager.updateNoteTokensAndLinks(full, metadata.title || path.basename(full, '.md'), content);
-  await indexManager.saveIndexes();
-  recentInternalSaves.set(full, Date.now());
-  return { ok: true, linkStats: indexManager.getLinkStats() };
+  const result = await notesService.updateNote(relPath, bodyContent);
+  const fullPath = path.join(process.cwd(), relPath);
+  recentInternalSaves.set(fullPath, Date.now());
+  return result;
 });
 
 function setupWatcher() {
   if (watcher) return;
-  watcher = chokidar.watch(fileManager.settings.notes_directory, { ignoreInitial: true, depth: 1 });
+  watcher = chokidar.watch(notesService.settings.notes_directory, { ignoreInitial: true, depth: 1 });
   const toRel = p => p.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
   watcher.on('change', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
@@ -189,51 +171,39 @@ function setupWatcher() {
   });
   watcher.on('unlink', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
-    indexManager.removeFromIndex(filePath);
-    await indexManager.saveIndexes();
+    await notesService.handleExternalFileChange(filePath, 'unlink');
     if (win && !win.isDestroyed()) win.webContents.send('note-removed', toRel(filePath));
   });
 }
 
 async function handleFileAddOrChange(filePath, channel) {
   try {
-    const raw = await fileManager.readNote(filePath);
-    indexManager.removeFromIndex(filePath); // safe even if not present
-  indexManager.addToIndex(filePath, raw.metadata.title || path.basename(filePath, '.md'), raw.content);
-  // ensure link graph stays in sync for externally edited files
-  indexManager.updateLinksForNote(filePath, raw.content);
-  await indexManager.saveIndexes();
-    if (win && !win.isDestroyed()) win.webContents.send(channel, filePath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', ''));
+    const result = await notesService.handleExternalFileChange(filePath, 'change');
+    if (result.updated && win && !win.isDestroyed()) {
+      win.webContents.send(channel, filePath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', ''));
+    }
   } catch (e) {
     // swallow
   }
 }
 
 ipcMain.handle('search', async (e, query) => {
-  return searchManager.search(query);
+  return await notesService.search(query);
 });
 
 ipcMain.handle('rebuild-indexes', async () => {
-  await indexManager.rebuildIndexes();
-  return true;
+  return await notesService.rebuildIndexes();
 });
 
 ipcMain.handle('link-stats', async () => {
-  return indexManager.getLinkStats();
+  return notesService.getLinkStats();
 });
 
 // Save attachment (image or other) for a note
 ipcMain.handle('attach-file', async (e, relNotePath, fileName, base64Data) => {
   try {
-    if (!relNotePath || !fileName || !base64Data) return { error: 'Missing parameters' };
-    const noteSlug = path.basename(relNotePath, '.md');
     const buffer = Buffer.from(base64Data, 'base64');
-    // Basic size guard (5MB)
-    if (buffer.length > 5 * 1024 * 1024) return { error: 'File too large (max 5MB)' };
-    const storedPath = await fileManager.saveAttachment(noteSlug, buffer, fileName);
-    const rel = storedPath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
-    const fileUrl = 'file:///' + storedPath.replace(/\\/g,'/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase()+':/');
-    return { path: rel, fileUrl };
+    return await notesService.saveAttachment(relNotePath, fileName, buffer);
   } catch (err) {
     return { error: err.message || 'Failed to save attachment' };
   }
@@ -241,16 +211,10 @@ ipcMain.handle('attach-file', async (e, relNotePath, fileName, base64Data) => {
 
 ipcMain.handle('list-attachments', async (e, relNotePath) => {
   try {
-    if (!relNotePath) return [];
-    const noteSlug = path.basename(relNotePath, '.md');
-    const files = await fileManager.listAttachments(noteSlug);
-    return files.map(f => {
-      const full = path.join(fileManager.settings.attachments_directory, noteSlug, f);
-      const rel = full.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
-      const fileUrl = 'file:///' + full.replace(/\\/g,'/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase()+':/');
-      return { name: f, path: rel, fileUrl };
-    });
-  } catch (e) { return []; }
+    return await notesService.listAttachments(relNotePath);
+  } catch (e) { 
+    return []; 
+  }
 });
 
 // Open external (http/https) URL safely

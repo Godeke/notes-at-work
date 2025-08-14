@@ -5,6 +5,7 @@
   "main": "main.js",
   "scripts": {
     "test": "jest --runInBand",
+    "test:service": "node cli/test-notes-service.js",
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
     "dev": "electron .",
