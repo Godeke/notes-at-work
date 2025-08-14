@@ -72,7 +72,8 @@ class FileManager {
       .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
       .join('\n');
     const finalContent = newContent; // Don't trim trailing spaces
-    const full = `---\n${frontLines}\n---\n${finalContent ? '\n' + finalContent : ''}`;
+    // Ensure exactly one newline between frontmatter and content, regardless of whether content starts with newline
+    const full = `---\n${frontLines}\n---\n${finalContent || ''}`;
     const dir = path.dirname(filepath);
     const tmp = path.join(dir, `.tmp-${Date.now()}`);
     await fs.writeFile(tmp, full, 'utf8');
