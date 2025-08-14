@@ -22,7 +22,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const searchInput = document.getElementById('searchInput');
   const newNoteTitleInput = document.getElementById('newNoteTitle');
   const createNoteBtn = document.getElementById('createNoteBtn');
-  const rebuildBtn = document.getElementById('rebuildBtn');
   const saveBtn = document.getElementById('saveBtn');
   const attachBtn = document.getElementById('attachBtn');
   const filePicker = document.getElementById('filePicker');
@@ -266,13 +265,6 @@ window.addEventListener('DOMContentLoaded', () => {
   await refreshAttachments();
   });
 
-  rebuildBtn.onclick = async () => { // Rebuild indexes
-    rebuildBtn.disabled = true; rebuildBtn.textContent='Rebuilding...';
-    try { await window.api.rebuildIndexes(); await loadNotes(); log('Rebuilt indexes'); }
-    catch(e){ log('rebuild error: ' + e.message); }
-    rebuildBtn.textContent='Rebuild Index'; rebuildBtn.disabled=false;
-  };
-
   // Initialize
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
@@ -284,6 +276,14 @@ window.addEventListener('DOMContentLoaded', () => {
       if (command === 'toggle-debug') {
         toggleDebugWindow();
       }
+    });
+  }
+
+  // Listen for index rebuilds triggered from menu
+  if (window.api && window.api.onIndexesRebuilt) {
+    window.api.onIndexesRebuilt(() => {
+      loadNotes();
+      log('Indexes rebuilt from menu');
     });
   }
 

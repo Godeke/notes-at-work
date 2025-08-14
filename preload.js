@@ -13,4 +13,5 @@ contextBridge.exposeInMainWorld('api', {
   , openAttachment: (relPath) => ipcRenderer.invoke('open-attachment', relPath)
   , linkStats: () => ipcRenderer.invoke('link-stats')
   , onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command))
+  , onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback())
 });
