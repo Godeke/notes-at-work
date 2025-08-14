@@ -43,15 +43,15 @@
   <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
   <input type="file" id="filePicker" style="display:none;" accept="image/*" />
       <button id="toggleDebugBtn" title="Toggle debug log" style="margin-left:8px;">Debug</button>
+      <div id="attachments" style="margin-left:12px; border:1px solid #ddd; background:#fafafa; padding:2px 4px; font-size:12px; display:flex; flex-wrap:wrap; gap:6px; max-height:46px; overflow:auto; align-items:flex-start; min-width:160px;">
+          <span id="attachments-header">Attachments:</span>
+          <span id="attachments-empty" style="color:#777;">None</span>
+      </div>
       <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
     </div>
     <div id="contentWrap">
       <div style="display:flex; flex-direction:column; width:50%;">
         <textarea id="editor" disabled></textarea>
-        <div id="attachments" style="border-top:1px solid #ddd; padding:4px 6px; font-size:12px; background:#fafafa; display:flex; flex-wrap:wrap; gap:6px; min-height:34px; align-items:flex-start;">
-          <span id="attachments-header">Attachments:</span>
-          <span id="attachments-empty" style="color:#777;">None</span>
-        </div>
         <div id="backlinks" style="border-top:1px solid #ddd; padding:4px 6px; font-size:12px; background:#f5f5f5; display:flex; flex-direction:column; gap:4px; max-height:120px; overflow-y:auto;">
           <div style="font-weight:bold;">Backlinks:</div>
           <div id="backlinks-body" style="color:#777;">None</div>
