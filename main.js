@@ -16,6 +16,8 @@ const recentInternalSaves = new Map(); // path -> timestamp to filter our own sa
 
 async function createWindow() {
   await indexManager.loadIndexes();
+  // Persist any structural repairs to link graph (inbound reconstruction)
+  await indexManager.saveIndexes();
   win = new BrowserWindow({
     width: 1100,
     height: 800,
@@ -39,8 +41,8 @@ app.on('window-all-closed', () => {
 
 // IPC handlers
 ipcMain.handle('list-notes', async () => {
-  // build a list from titleIndex
-  return Object.entries(indexManager.titleIndex).map(([slug, relPath]) => ({ slug, path: relPath }));
+  const notes = Object.entries(indexManager.titleIndex).map(([slug, relPath]) => ({ slug, path: relPath }));
+  return { notes, linkStats: indexManager.getLinkStats() };
 });
 
 ipcMain.handle('read-note', async (e, relPath) => {
@@ -53,7 +55,7 @@ ipcMain.handle('create-note', async (e, title) => {
   const slug = await slugManager.ensureUniqueSlug(slugManager.slugify(title));
   const filepath = await fileManager.createNoteWithSlug(title, slug, '');
   await indexManager.rebuildIndexes();
-  return { slug, path: filepath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', '') };
+  return { slug, path: filepath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', ''), linkStats: indexManager.getLinkStats() };
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
@@ -94,8 +96,10 @@ async function handleFileAddOrChange(filePath, channel) {
   try {
     const raw = await fileManager.readNote(filePath);
     indexManager.removeFromIndex(filePath); // safe even if not present
-    indexManager.addToIndex(filePath, raw.metadata.title || path.basename(filePath, '.md'), raw.content);
-    await indexManager.saveIndexes();
+  indexManager.addToIndex(filePath, raw.metadata.title || path.basename(filePath, '.md'), raw.content);
+  // ensure link graph stays in sync for externally edited files
+  indexManager.updateLinksForNote(filePath, raw.content);
+  await indexManager.saveIndexes();
     if (win && !win.isDestroyed()) win.webContents.send(channel, filePath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', ''));
   } catch (e) {
     // swallow

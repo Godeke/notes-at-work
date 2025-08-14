@@ -81,12 +81,13 @@ window.addEventListener('DOMContentLoaded', () => {
   async function loadNotes(){ // Populate note list using linkStats
     try {
       if(!window.api){ log('window.api missing'); return; }
-      const notes = await window.api.listNotes();
-      allNotesCache = notes.map(n=>n.slug);
-      slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
-      try { linkStats = await window.api.linkStats(); } catch { linkStats = {}; }
-      renderNoteListWithBadges(notes);
-      log('Loaded notes: ' + notes.length);
+  const res = await window.api.listNotes();
+  const notes = Array.isArray(res) ? res : (res.notes || []);
+  if(res.linkStats) linkStats = res.linkStats; // initial snapshot
+  allNotesCache = notes.map(n=>n.slug);
+  slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
+  renderNoteListWithBadges(notes);
+  log('Loaded notes: ' + notes.length + ' (linkStats slugs=' + Object.keys(linkStats||{}).length + ')');
     } catch(e){ log('loadNotes error: ' + e.message); }
   }
 
@@ -111,7 +112,7 @@ window.addEventListener('DOMContentLoaded', () => {
       renderPreview();
       log('Opened note ' + relPath);
   await refreshAttachments();
-  refreshBacklinksPanel();
+  refreshBacklinksPanel(); // uses current linkStats snapshot (updated on loadNotes/save)
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -168,8 +169,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!title){ log('No title'); return; }
     try {
       const created = await window.api.createNote(title);
-      await window.api.rebuildIndexes();
-      await loadNotes();
+  if(created && created.linkStats) linkStats = created.linkStats;
+  await loadNotes(); // loadNotes will render using updated linkStats
       if(created && created.path) openNote(created.path);
       newNoteTitleInput.value='';
       log('Created note');

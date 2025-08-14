@@ -38,6 +38,8 @@ class IndexManager {
     } catch (e) {
       this.linkGraph = { outbound: {}, inbound: {} };
     }
+  // Ensure link graph consistency (rebuild inbound from outbound if mismatched)
+  this.repairLinkGraph();
   }
 
   saveIndexes() {
@@ -188,6 +190,27 @@ class IndexManager {
       };
     });
     return stats;
+  }
+
+  // Reconstruct link graph by re-scanning all notes to ensure completeness.
+  async repairLinkGraph() {
+    const fs = require('fs').promises;
+    const yaml = require('js-yaml');
+    this.linkGraph = { outbound: {}, inbound: {} };
+    for (const [slug, relPath] of Object.entries(this.titleIndex)) {
+      try {
+        const fullPath = path.join(process.cwd(), relPath);
+        const raw = await fs.readFile(fullPath, 'utf8');
+        let content = raw;
+        if (raw.startsWith('---')) {
+          const end = raw.indexOf('\n---', 3);
+          if (end !== -1) content = raw.substring(end + 5);
+        }
+        this.updateLinksForNote(fullPath, content);
+      } catch (e) {
+        // Skip files that can't be read
+      }
+    }
   }
 
   // Incremental update for a note without destroying inbound backlinks pointing TO this note.
