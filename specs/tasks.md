@@ -11,11 +11,11 @@
   - Basic UI added: Attach button with file picker, saves image and inserts markdown reference.
   - Follow-up: progress indicator, non-image file handling, size limit config, multi-file drag & drop enhancements.
 
-- [ ] **Internal Link Suggestion**:  
+- [X] **Internal Link Suggestion**:  
   - Requirement: Suggest internal links when typing `[[` in the editor.
   - Task: Implement suggestion dropdown in editor when typing `[[`.
 
-- [ ] **Linked Notes Indicator in List**:  
+- [X] **Linked Notes Indicator in List**:  
   - Requirement: Show indicators for notes that are linked from other notes.
   - Task: Add backlink/linked note indicator in note list UI.
 

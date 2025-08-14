@@ -1,8 +1,9 @@
 ---
 title: New Note
 created_at: Wed Aug 13 2025 16:40:45 GMT-0700 (Mountain Standard Time)
-updated_at: 2025-08-14T02:07:16.395Z
+updated_at: 2025-08-14T02:10:45.433Z
 ---
+
 
 
 This is a note.
@@ -19,7 +20,13 @@ This is a note.
 ```
 code section
 ```
+
+----
+
 Etc
+
+----
+
 
 [[second-note]]
 

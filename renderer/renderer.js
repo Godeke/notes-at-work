@@ -72,9 +72,13 @@ window.addEventListener('DOMContentLoaded', () => {
       const notes = await window.api.listNotes();
   allNotesCache = notes.map(n=>n.slug);
       noteListEl.innerHTML='';
+      // Build backlink map by scanning current note contents in memory (simple approach)
+      const backlinks = await computeBacklinks(notes);
       notes.forEach(n => {
         const btn = document.createElement('button');
-        btn.textContent = n.slug;
+        const slug = n.slug;
+        const count = backlinks[slug] || 0;
+        btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
         btn.onclick = () => openNote(n.path);
         noteListEl.appendChild(btn);
       });
@@ -408,6 +412,33 @@ window.addEventListener('DOMContentLoaded', () => {
     const result = { top: rect.top - div.getBoundingClientRect().top + textarea.scrollTop, left: rect.left - div.getBoundingClientRect().left - textarea.scrollLeft };
     document.body.removeChild(div);
     return result;
+  }
+
+  async function computeBacklinks(notes){
+    // naive implementation: read each note's content and look for [[slug]] patterns of other notes
+    const slugToRefs = {};
+    const slugToPath = {};
+    notes.forEach(n => slugToPath[n.slug]=n.path);
+    const patternCache = {}; // regex per slug for exact match inside [[ ]]
+    for (const n of notes) {
+      try {
+        const data = await window.api.readNote(n.path);
+        const body = data.content || '';
+        for (const target of notes) {
+          if (target.slug === n.slug) continue; // skip self
+          if (!patternCache[target.slug]) patternCache[target.slug] = new RegExp(`\\[\\[${escapeRegex(target.slug)}\\]\\]`, 'g');
+          if (patternCache[target.slug].test(body)) {
+            slugToRefs[target.slug] = (slugToRefs[target.slug]||0)+1;
+            patternCache[target.slug].lastIndex = 0; // reset for next use
+          }
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return slugToRefs; // slug -> inbound reference count
+  }
+
+  function escapeRegex(s){
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 });
 // End of file
