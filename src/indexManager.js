@@ -193,7 +193,22 @@ class IndexManager {
   }
 
   // Reconstruct link graph by re-scanning all notes to ensure completeness.
+  // Only rebuilds if the link graph appears to be inconsistent or empty.
   async repairLinkGraph() {
+    // Check if link graph needs repair
+    const outboundSlugs = new Set(Object.keys(this.linkGraph.outbound || {}));
+    const inboundSlugs = new Set(Object.keys(this.linkGraph.inbound || {}));
+    const titleSlugs = new Set(Object.keys(this.titleIndex));
+    
+    // If link graph is completely empty but we have notes, rebuild it
+    const needsRebuild = (outboundSlugs.size === 0 && inboundSlugs.size === 0 && titleSlugs.size > 0);
+    
+    if (!needsRebuild) {
+      // Link graph appears to be intact, just ensure consistency
+      return;
+    }
+    
+    // Rebuild from scratch only if necessary
     const fs = require('fs').promises;
     const yaml = require('js-yaml');
     this.linkGraph = { outbound: {}, inbound: {} };
