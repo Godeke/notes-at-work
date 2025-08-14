@@ -39,7 +39,7 @@ class IndexManager {
       this.linkGraph = { outbound: {}, inbound: {} };
     }
   // Ensure link graph consistency (rebuild inbound from outbound if mismatched)
-  this.repairLinkGraph();
+  await this.repairLinkGraph();
   }
 
   saveIndexes() {
