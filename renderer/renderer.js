@@ -30,11 +30,13 @@ window.addEventListener('DOMContentLoaded', () => {
   const noteTitleEl = document.getElementById('noteTitle');
   const attachmentsEl = document.getElementById('attachments');
   const linkSuggestEl = document.getElementById('linkSuggest');
+  const backlinksBody = document.getElementById('backlinks-body');
   let allNotesCache = [];
   let slugToPath = {};
   let linkSuggestActive = false;
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
+  let linkStats = {}; // persistent link graph snapshot
 
   let currentPath = null;
   let dirty = false;
@@ -67,23 +69,14 @@ window.addEventListener('DOMContentLoaded', () => {
     log('markdown-it present inline');
   }
 
-  async function loadNotes(){ // Populate note list
+  async function loadNotes(){ // Populate note list using linkStats
     try {
       if(!window.api){ log('window.api missing'); return; }
       const notes = await window.api.listNotes();
-  allNotesCache = notes.map(n=>n.slug);
-  slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
-      noteListEl.innerHTML='';
-      // Build backlink map by scanning current note contents in memory (simple approach)
-      const backlinks = await computeBacklinks(notes);
-      notes.forEach(n => {
-        const btn = document.createElement('button');
-        const slug = n.slug;
-        const count = backlinks[slug] || 0;
-        btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
-        btn.onclick = () => openNote(n.path);
-        noteListEl.appendChild(btn);
-      });
+      allNotesCache = notes.map(n=>n.slug);
+      slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
+      try { linkStats = await window.api.linkStats(); } catch { linkStats = {}; }
+      renderNoteListWithBadges(notes);
       log('Loaded notes: ' + notes.length);
     } catch(e){ log('loadNotes error: ' + e.message); }
   }
@@ -109,6 +102,7 @@ window.addEventListener('DOMContentLoaded', () => {
       renderPreview();
       log('Opened note ' + relPath);
   await refreshAttachments();
+  refreshBacklinksPanel();
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -121,7 +115,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!dirty || !currentPath) return;
     autosaveStatus.textContent = 'Saving...';
     try {
-      await window.api.saveNote(currentPath, editorEl.value);
+      const res = await window.api.saveNote(currentPath, editorEl.value);
+      if(res && res.linkStats){ linkStats = res.linkStats; updateNoteListBadges(); refreshBacklinksPanel(); }
       dirty = false;
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
@@ -173,7 +168,8 @@ window.addEventListener('DOMContentLoaded', () => {
   saveBtn.onclick = async () => { // Manual save
     if(!currentPath) return;
     try {
-      await window.api.saveNote(currentPath, editorEl.value);
+      const res = await window.api.saveNote(currentPath, editorEl.value);
+      if(res && res.linkStats){ linkStats = res.linkStats; updateNoteListBadges(); refreshBacklinksPanel(); }
       dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved'; log('Manual save');
     } catch(e){ log('save error: ' + e.message); }
   };
@@ -298,6 +294,45 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       attachmentsEl.textContent = 'Error loading attachments';
     }
+  }
+
+  function refreshBacklinksPanel(){
+    if(!backlinksBody || !currentPath) return;
+    const currentSlug = currentPath.split('/').pop().replace(/\.md$/,'');
+    const inbound = (linkStats[currentSlug] && linkStats[currentSlug].inboundFrom) || [];
+    backlinksBody.innerHTML='';
+    if(!inbound.length){ backlinksBody.textContent='None'; return; }
+    inbound.forEach(slug => {
+      const path = slugToPath[slug];
+      if(!path) return;
+      const a = document.createElement('a');
+      a.href='#'+slug;
+      a.textContent=slug;
+      a.style.display='inline-block';
+      a.style.marginRight='8px';
+      a.onclick=(e)=>{ e.preventDefault(); openNote(path); };
+      backlinksBody.appendChild(a);
+    });
+  }
+
+  function renderNoteListWithBadges(notes){
+    noteListEl.innerHTML='';
+    notes.forEach(n => {
+      const btn = document.createElement('button');
+      const slug = n.slug;
+      const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+      btn.onclick = () => openNote(n.path);
+      noteListEl.appendChild(btn);
+    });
+  }
+
+  function updateNoteListBadges(){
+    [...noteListEl.querySelectorAll('button')].forEach(btn => {
+      const slug = btn.textContent.trim().split(/\s/)[0];
+      const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+    });
   }
 
   function enhancePreviewLinks(){
@@ -481,28 +516,7 @@ window.addEventListener('DOMContentLoaded', () => {
     return result;
   }
 
-  async function computeBacklinks(notes){
-    // naive implementation: read each note's content and look for [[slug]] patterns of other notes
-    const slugToRefs = {};
-    const slugToPath = {};
-    notes.forEach(n => slugToPath[n.slug]=n.path);
-    const patternCache = {}; // regex per slug for exact match inside [[ ]]
-    for (const n of notes) {
-      try {
-        const data = await window.api.readNote(n.path);
-        const body = data.content || '';
-        for (const target of notes) {
-          if (target.slug === n.slug) continue; // skip self
-          if (!patternCache[target.slug]) patternCache[target.slug] = new RegExp(`\\[\\[${escapeRegex(target.slug)}\\]\\]`, 'g');
-          if (patternCache[target.slug].test(body)) {
-            slugToRefs[target.slug] = (slugToRefs[target.slug]||0)+1;
-            patternCache[target.slug].lastIndex = 0; // reset for next use
-          }
-        }
-      } catch (e) { /* ignore */ }
-    }
-    return slugToRefs; // slug -> inbound reference count
-  }
+  // computeBacklinks removed (link graph persisted in main process)
 
   function escapeRegex(s){
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

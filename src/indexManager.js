@@ -10,6 +10,7 @@ class IndexManager {
     }, settings || {});
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
+  this.linkGraph = { outbound: {}, inbound: {} }; // slug -> [slugs]
   }
 
   async ensureDirs() {
@@ -31,12 +32,19 @@ class IndexManager {
     } catch (e) {
       this.contentIndex = {};
     }
+    try {
+      const lg = await fs.readFile(path.join(this.settings.indexes_directory, 'link_graph.json'), 'utf8');
+      this.linkGraph = JSON.parse(lg);
+    } catch (e) {
+      this.linkGraph = { outbound: {}, inbound: {} };
+    }
   }
 
   saveIndexes() {
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8')
+      fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'link_graph.json'), JSON.stringify(this.linkGraph, null, 2), 'utf8')
     ]);
   }
 
@@ -67,6 +75,21 @@ class IndexManager {
       this.contentIndex[k] = this.contentIndex[k].filter(p => p !== path.relative(process.cwd(), notePath).replace(/\\/g, '/'));
       if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
     }
+    // remove link graph edges
+    if (this.linkGraph.outbound[slug]) {
+      for (const tgt of this.linkGraph.outbound[slug]) {
+        this.linkGraph.inbound[tgt] = (this.linkGraph.inbound[tgt] || []).filter(s => s !== slug);
+        if (this.linkGraph.inbound[tgt] && this.linkGraph.inbound[tgt].length === 0) delete this.linkGraph.inbound[tgt];
+      }
+      delete this.linkGraph.outbound[slug];
+    }
+    // remove inbound edges pointing to this slug
+    if (this.linkGraph.inbound[slug]) {
+      for (const src of this.linkGraph.inbound[slug]) {
+        this.linkGraph.outbound[src] = (this.linkGraph.outbound[src] || []).filter(s => s !== slug);
+      }
+      delete this.linkGraph.inbound[slug];
+    }
   }
 
   searchByTitle(query) {
@@ -90,6 +113,7 @@ class IndexManager {
     await this.ensureDirs();
     this.titleIndex = {};
     this.contentIndex = {};
+  this.linkGraph = { outbound: {}, inbound: {} };
     const files = await fs.readdir(this.settings.notes_directory);
     let processed = 0;
     for (const f of files) {
@@ -110,10 +134,60 @@ class IndexManager {
         }
       }
       this.addToIndex(full, title, content);
+      this.updateLinksForNote(full, content); // build link graph
       processed++;
       if (progressCallback) progressCallback(processed, files.length);
     }
     await this.saveIndexes();
+  }
+
+  extractLinks(content) {
+    const links = [];
+    if (!content) return links;
+    const re = /\[\[([^\]]+)\]\]/g;
+    let m;
+    while ((m = re.exec(content)) !== null) {
+      const slug = m[1].trim();
+      if (slug) links.push(slug);
+    }
+    return Array.from(new Set(links)).slice(0, 200);
+  }
+
+  updateLinksForNote(notePath, content) {
+    const slug = path.basename(notePath, '.md');
+    const newOut = this.extractLinks(content);
+    const oldOut = this.linkGraph.outbound[slug] || [];
+    // remove old outbound edges
+    for (const tgt of oldOut) {
+      this.linkGraph.inbound[tgt] = (this.linkGraph.inbound[tgt] || []).filter(s => s !== slug);
+      if (this.linkGraph.inbound[tgt] && this.linkGraph.inbound[tgt].length === 0) delete this.linkGraph.inbound[tgt];
+    }
+    this.linkGraph.outbound[slug] = newOut;
+    // add new outbound edges
+    for (const tgt of newOut) {
+      if (!this.linkGraph.inbound[tgt]) this.linkGraph.inbound[tgt] = [];
+      if (!this.linkGraph.inbound[tgt].includes(slug)) this.linkGraph.inbound[tgt].push(slug);
+    }
+  }
+
+  getLinkStats() {
+    const stats = {};
+    const allSlugs = new Set([
+      ...Object.keys(this.titleIndex),
+      ...Object.keys(this.linkGraph.outbound || {}),
+      ...Object.keys(this.linkGraph.inbound || {})
+    ]);
+    allSlugs.forEach(slug => {
+      const outbound = this.linkGraph.outbound[slug] || [];
+      const inbound = this.linkGraph.inbound[slug] || [];
+      stats[slug] = {
+        outbound: outbound.length,
+        outboundTo: outbound,
+        inbound: inbound.length,
+        inboundFrom: inbound
+      };
+    });
+    return stats;
   }
 }
 

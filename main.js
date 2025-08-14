@@ -63,9 +63,10 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   const { metadata, content } = await fileManager.readNote(full);
   indexManager.removeFromIndex(full);
   indexManager.addToIndex(full, metadata.title || path.basename(full, '.md'), content);
+  indexManager.updateLinksForNote(full, content);
   await indexManager.saveIndexes();
   recentInternalSaves.set(full, Date.now());
-  return true;
+  return { ok: true, linkStats: indexManager.getLinkStats() };
 });
 
 function setupWatcher() {
@@ -110,6 +111,10 @@ ipcMain.handle('search', async (e, query) => {
 ipcMain.handle('rebuild-indexes', async () => {
   await indexManager.rebuildIndexes();
   return true;
+});
+
+ipcMain.handle('link-stats', async () => {
+  return indexManager.getLinkStats();
 });
 
 // Save attachment (image or other) for a note

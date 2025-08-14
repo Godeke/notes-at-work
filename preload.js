@@ -11,4 +11,5 @@ contextBridge.exposeInMainWorld('api', {
   , listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath)
   , openExternal: (url) => ipcRenderer.invoke('open-external', url)
   , openAttachment: (relPath) => ipcRenderer.invoke('open-attachment', relPath)
+  , linkStats: () => ipcRenderer.invoke('link-stats')
 });
