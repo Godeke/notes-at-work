@@ -140,9 +140,12 @@ window.addEventListener('DOMContentLoaded', () => {
     dirty = true;
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
+    log('Input event: rendering preview and scheduling autosave');
     renderPreview();
     scheduleAutosave();
-  handleLinkSuggestion();
+    handleLinkSuggestion();
+    // Fix: Refresh backlinks panel immediately to prevent clearing
+    refreshBacklinksPanel();
   });
 
   searchInput.addEventListener('input', async () => { // Live search
@@ -418,6 +421,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!backlinksBody || !currentPath) return;
     const currentSlug = currentPath.split('/').pop().replace(/\.md$/,'');
     const inbound = (linkStats[currentSlug] && linkStats[currentSlug].inboundFrom) || [];
+    log(`refreshBacklinksPanel: slug=${currentSlug}, inbound=[${inbound.join(',')}], linkStatsKeys=[${Object.keys(linkStats).join(',')}]`);
     backlinksBody.innerHTML='';
     if(!inbound.length){ backlinksBody.textContent='None'; return; }
     inbound.forEach(slug => {
