@@ -24,13 +24,30 @@ window.addEventListener('DOMContentLoaded', () => {
   const createNoteBtn = document.getElementById('createNoteBtn');
   const rebuildBtn = document.getElementById('rebuildBtn');
   const saveBtn = document.getElementById('saveBtn');
+  const attachBtn = document.getElementById('attachBtn');
+  const filePicker = document.getElementById('filePicker');
   const autosaveStatus = document.getElementById('autosaveStatus');
   const noteTitleEl = document.getElementById('noteTitle');
+  const attachmentsEl = document.getElementById('attachments');
 
   let currentPath = null;
   let dirty = false;
   let autosaveTimer = null;
   const AUTOSAVE_MS = 1500;
+
+  // Helper: safe base64 encoding for arbitrary file size without spreading huge arrays
+  function fileToBase64(file){
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = reader.result || '';
+        const idx = typeof res === 'string' ? res.indexOf(',') : -1;
+        resolve(idx >= 0 ? res.slice(idx + 1) : res); // strip data: prefix
+      };
+      reader.onerror = () => reject(reader.error || new Error('File read failed'));
+      reader.readAsDataURL(file);
+    });
+  }
 
   function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
   let mdInstance = createMdInstance();
@@ -70,12 +87,14 @@ window.addEventListener('DOMContentLoaded', () => {
       currentPath = relPath;
       editorEl.value = note.content;
       editorEl.disabled = false;
+  if (attachBtn) attachBtn.disabled = false;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
       dirty = false;
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Idle';
       renderPreview();
       log('Opened note ' + relPath);
+  await refreshAttachments();
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -144,6 +163,81 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('save error: ' + e.message); }
   };
 
+  if (attachBtn) {
+    attachBtn.onclick = () => {
+      if (!currentPath) return;
+      filePicker.click();
+    };
+  }
+
+  if (filePicker) {
+    filePicker.addEventListener('change', async () => {
+      if (!filePicker.files || !filePicker.files[0] || !currentPath) return;
+      const file = filePicker.files[0];
+      try {
+  if (file.size > 5 * 1024 * 1024) { log('Attachment too large (>5MB): ' + file.name); return; }
+  const base64 = await fileToBase64(file);
+  log('Uploading attachment ' + file.name + ' (' + file.size + ' bytes)');
+        const res = await window.api.attachFile(currentPath, file.name, base64);
+    if (res && res.error) { log('Attachment error: ' + res.error); return; }
+    const relPath = res.path;
+    const fileUrl = res.fileUrl;
+  const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
+  const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+  // Append markdown reference at end
+  editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
+        renderPreview();
+        dirty = true;
+        await window.api.saveNote(currentPath, editorEl.value);
+        dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
+  log('Attachment inserted: ' + relPath);
+  await refreshAttachments();
+      } catch (e) {
+        log('Attachment failed: ' + e.message);
+      } finally {
+        filePicker.value = '';
+      }
+    });
+  }
+
+  // Drag & Drop support for attachments
+  window.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!currentPath) return; // ignore if no note open
+    document.body.classList.add('drag-over');
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (e.target === document.body) document.body.classList.remove('drag-over');
+  });
+  window.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    document.body.classList.remove('drag-over');
+    if (!currentPath || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    const files = Array.from(e.dataTransfer.files);
+    for (const file of files) {
+      try {
+  if (file.size > 5 * 1024 * 1024) { log('Attachment too large (>5MB): ' + file.name); continue; }
+  const base64 = await fileToBase64(file);
+  log('Dropping attachment ' + file.name + ' (' + file.size + ' bytes)');
+        const res = await window.api.attachFile(currentPath, file.name, base64);
+  if (res && res.error) { log('Attachment error: ' + res.error); continue; }
+  const relPath = res.path;
+  const fileUrl = res.fileUrl;
+        const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
+        const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+        editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
+        renderPreview();
+        dirty = true;
+      } catch (err) {
+        log('Drop attach failed: ' + err.message);
+      }
+    }
+    if (dirty) {
+      try { await window.api.saveNote(currentPath, editorEl.value); dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved'; log('Dropped files saved'); } catch(e){ log('Save after drop failed: ' + e.message); }
+    }
+  await refreshAttachments();
+  });
+
   rebuildBtn.onclick = async () => { // Rebuild indexes
     rebuildBtn.disabled = true; rebuildBtn.textContent='Rebuilding...';
     try { await window.api.rebuildIndexes(); await loadNotes(); log('Rebuilt indexes'); }
@@ -153,6 +247,42 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Initialize
   editorEl.disabled = true;
+  if (attachBtn) attachBtn.disabled = true;
   if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
+
+  async function refreshAttachments(){
+    if (!attachmentsEl || !currentPath || !window.api.listAttachments) return;
+    try {
+      const list = await window.api.listAttachments(currentPath);
+      // Preserve header element if present
+      attachmentsEl.innerHTML = '';
+      const header = document.createElement('span');
+      header.id = 'attachments-header';
+      header.style.fontWeight = 'bold';
+      header.style.marginRight = '8px';
+      header.textContent = 'Attachments:';
+      attachmentsEl.appendChild(header);
+      if (!list.length) {
+        const empty = document.createElement('span');
+        empty.id = 'attachments-empty';
+        empty.style.color = '#777';
+        empty.textContent = 'None';
+        attachmentsEl.appendChild(empty);
+        return;
+      }
+      list.forEach(att => {
+        const pill = document.createElement('button');
+        pill.textContent = att.name;
+        pill.style.cssText = 'border:1px solid #bbb; background:#fff; padding:2px 6px; cursor:pointer; font-size:12px; border-radius:4px;';
+        pill.title = 'Open attachment';
+        pill.onclick = () => {
+      window.open(att.fileUrl || att.path);
+        };
+        attachmentsEl.appendChild(pill);
+      });
+    } catch (e) {
+      attachmentsEl.textContent = 'Error loading attachments';
+    }
+  }
 });
 // End of file

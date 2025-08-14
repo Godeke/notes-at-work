@@ -111,3 +111,34 @@ ipcMain.handle('rebuild-indexes', async () => {
   await indexManager.rebuildIndexes();
   return true;
 });
+
+// Save attachment (image or other) for a note
+ipcMain.handle('attach-file', async (e, relNotePath, fileName, base64Data) => {
+  try {
+    if (!relNotePath || !fileName || !base64Data) return { error: 'Missing parameters' };
+    const noteSlug = path.basename(relNotePath, '.md');
+    const buffer = Buffer.from(base64Data, 'base64');
+    // Basic size guard (5MB)
+    if (buffer.length > 5 * 1024 * 1024) return { error: 'File too large (max 5MB)' };
+    const storedPath = await fileManager.saveAttachment(noteSlug, buffer, fileName);
+    const rel = storedPath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
+    const fileUrl = 'file:///' + storedPath.replace(/\\/g,'/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase()+':/');
+    return { path: rel, fileUrl };
+  } catch (err) {
+    return { error: err.message || 'Failed to save attachment' };
+  }
+});
+
+ipcMain.handle('list-attachments', async (e, relNotePath) => {
+  try {
+    if (!relNotePath) return [];
+    const noteSlug = path.basename(relNotePath, '.md');
+    const files = await fileManager.listAttachments(noteSlug);
+    return files.map(f => {
+      const full = path.join(fileManager.settings.attachments_directory, noteSlug, f);
+      const rel = full.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
+      const fileUrl = 'file:///' + full.replace(/\\/g,'/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase()+':/');
+      return { name: f, path: rel, fileUrl };
+    });
+  } catch (e) { return []; }
+});

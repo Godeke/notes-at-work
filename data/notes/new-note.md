@@ -1,10 +1,8 @@
 ---
 title: New Note
 created_at: Wed Aug 13 2025 16:40:45 GMT-0700 (Mountain Standard Time)
-updated_at: 2025-08-14T00:03:40.038Z
+updated_at: 2025-08-14T00:13:32.387Z
 ---
-
-
 
 This is a note.
 
@@ -23,3 +21,5 @@ code section
 Etc
 
 [[second-note]]
+
+[RPG strategy hybrids.txt](data/attachments/new-note/RPG strategy hybrids.txt)

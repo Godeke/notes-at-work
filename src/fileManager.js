@@ -87,6 +87,16 @@ class FileManager {
     await fs.writeFile(filepath, fileBuffer);
     return filepath;
   }
+
+  async listAttachments(noteSlug) {
+    const dir = path.join(this.settings.attachments_directory, noteSlug);
+    try {
+      const entries = await fs.readdir(dir, { withFileTypes: true });
+      return entries.filter(e => e.isFile()).map(e => e.name);
+    } catch (e) {
+      return [];
+    }
+  }
 }
 
 module.exports = FileManager;

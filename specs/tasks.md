@@ -7,9 +7,9 @@
   - UI autosave is implemented via debounce in `renderer.js`, but not using `src/autosaveManager.js`.
   - Task: Integrate `AutosaveManager` class with the editor UI for robust autosave and debouncing.
 
-- [ ] **Attachment Management in UI**:  
-  - No UI for uploading or inserting attachments/images.
-  - Task: Add UI controls for image/attachment upload and insertion.
+- [X] **Attachment Management in UI**:  
+  - Basic UI added: Attach button with file picker, saves image and inserts markdown reference.
+  - Follow-up: progress indicator, non-image file handling, size limit config, multi-file drag & drop enhancements.
 
 - [ ] **Internal Link Suggestion**:  
   - Requirement: Suggest internal links when typing `[[` in the editor.
@@ -45,8 +45,8 @@
   - Task: Add Electron menu integration and progress feedback.
 
 - [ ] **Deployment Security**
-  - For prototyping, `nodeIntegration` is enabled and `contextIsolation` is disabled in Electron.
-  - Task: Remove `nodeIntegration: true` and restore `contextIsolation: true` before production release. Refactor renderer to use only preload-exposed APIs.
+  - Status: `nodeIntegration` is disabled and `contextIsolation` is enabled; preload APIs in use.
+  - Follow-up: Audit exposed APIs for least privilege; document security posture in README.
 
 ## Data Layer
 

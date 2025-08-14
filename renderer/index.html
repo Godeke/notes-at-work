@@ -5,6 +5,7 @@
   <title>Notes Prototype</title>
   <style>
     body { font-family: system-ui, sans-serif; margin:0; display:flex; height:100vh; }
+  body.drag-over { outline: 3px dashed #4a90e2; outline-offset:-3px; }
     #sidebar { width:280px; border-right:1px solid #ccc; display:flex; flex-direction:column; }
     #search { padding:8px; }
     #noteList { flex:1; overflow:auto; }
@@ -16,6 +17,8 @@
     textarea { flex:1; font-family: monospace; font-size:14px; padding:8px; border:none; outline:none; }
     #preview { flex:1; overflow:auto; padding:8px; border-left:1px solid #ddd; width:50%; }
     #contentWrap { flex:1; display:flex; }
+  #preview a { color:#0645ad; text-decoration:underline; cursor:pointer; }
+  #attachments-header { font-weight:bold; margin-right:8px; }
   </style>
 </head>
 <body>
@@ -32,13 +35,21 @@
   </div>
   <div id="main">
     <div id="toolbar">
-      Minimal Prototype
+  Minimal Prototype
       <span id="noteTitle" style="margin-left:16px;font-weight:bold;"></span>
       <button id="saveBtn">Save</button>
+  <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
+  <input type="file" id="filePicker" style="display:none;" accept="image/*" />
       <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
     </div>
     <div id="contentWrap">
-      <textarea id="editor" disabled></textarea>
+      <div style="display:flex; flex-direction:column; width:50%;">
+        <textarea id="editor" disabled></textarea>
+        <div id="attachments" style="border-top:1px solid #ddd; padding:4px 6px; font-size:12px; background:#fafafa; display:flex; flex-wrap:wrap; gap:6px; min-height:34px; align-items:flex-start;">
+          <span id="attachments-header">Attachments:</span>
+          <span id="attachments-empty" style="color:#777;">None</span>
+        </div>
+      </div>
       <div id="preview"></div>
     </div>
   </div>
