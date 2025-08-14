@@ -31,6 +31,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const attachmentsEl = document.getElementById('attachments');
   const linkSuggestEl = document.getElementById('linkSuggest');
   const backlinksBody = document.getElementById('backlinks-body');
+  const toggleDebugBtn = document.getElementById('toggleDebugBtn');
   let allNotesCache = [];
   let slugToPath = {};
   let linkSuggestActive = false;
@@ -261,6 +262,18 @@ window.addEventListener('DOMContentLoaded', () => {
   if (attachBtn) attachBtn.disabled = true;
   if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
 
+  if(toggleDebugBtn){
+    toggleDebugBtn.onclick = () => {
+      if(debugArea.style.display==='none'){
+        debugArea.style.display='block';
+        document.body.style.paddingBottom='170px';
+      } else {
+        debugArea.style.display='none';
+        document.body.style.paddingBottom='0';
+      }
+    };
+  }
+
   async function refreshAttachments(){
     if (!attachmentsEl || !currentPath || !window.api.listAttachments) return;
     try {
@@ -321,7 +334,8 @@ window.addEventListener('DOMContentLoaded', () => {
       const btn = document.createElement('button');
       const slug = n.slug;
       const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
-      btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+      btn.dataset.slug = slug;
+      btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
       btn.onclick = () => openNote(n.path);
       noteListEl.appendChild(btn);
     });
@@ -329,9 +343,10 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function updateNoteListBadges(){
     [...noteListEl.querySelectorAll('button')].forEach(btn => {
-      const slug = btn.textContent.trim().split(/\s/)[0];
+      const slug = btn.dataset.slug;
+      if(!slug) return;
       const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
-      btn.innerHTML = count > 0 ? `${slug} <span style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+      btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
     });
   }
 
@@ -349,11 +364,12 @@ window.addEventListener('DOMContentLoaded', () => {
       const parts = node.nodeValue.split(/(\[\[[^\]]+\]\])/g);
       parts.forEach(part => {
         if(/^\[\[[^\]]+\]\]$/.test(part)){
-          const slug = part.slice(2,-2);
+          const slug = part.slice(2,-2).trim();
             const a = document.createElement('a');
             a.href = '#'+slug;
             a.dataset.internalSlug = slug;
             a.textContent = slug;
+            if(!slugToPath[slug]) a.classList.add('missing-link');
             frag.appendChild(a);
         } else if(part){
           frag.appendChild(document.createTextNode(part));
@@ -365,7 +381,7 @@ window.addEventListener('DOMContentLoaded', () => {
     previewEl.querySelectorAll('a').forEach(a => {
       a.addEventListener('click', async (e) => {
         const slug = a.dataset.internalSlug;
-        if(slug){
+  if(slug){
           e.preventDefault();
           // find slug path from cache (re-load if needed)
           const match = allNotesCache.includes(slug);
@@ -518,8 +534,6 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // computeBacklinks removed (link graph persisted in main process)
 
-  function escapeRegex(s){
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
+  // escapeRegex no longer needed after refactor
 });
 // End of file

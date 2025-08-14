@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <title>Notes Prototype</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin:0; display:flex; height:100vh; }
+  body { font-family: system-ui, sans-serif; margin:0; display:flex; height:100vh; padding-bottom:170px; box-sizing:border-box; }
   body.drag-over { outline: 3px dashed #4a90e2; outline-offset:-3px; }
     #sidebar { width:280px; border-right:1px solid #ccc; display:flex; flex-direction:column; }
     #search { padding:8px; }
@@ -18,6 +18,8 @@
     #preview { flex:1; overflow:auto; padding:8px; border-left:1px solid #ddd; width:50%; }
     #contentWrap { flex:1; display:flex; }
   #preview a { color:#0645ad; text-decoration:underline; cursor:pointer; }
+  #preview a.missing-link { color:#b00; position:relative; }
+  #preview a.missing-link::after { content:'?'; font-size:10px; margin-left:4px; color:#b00; }
   #attachments-header { font-weight:bold; margin-right:8px; }
   </style>
 </head>
@@ -40,6 +42,7 @@
       <button id="saveBtn">Save</button>
   <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
   <input type="file" id="filePicker" style="display:none;" accept="image/*" />
+      <button id="toggleDebugBtn" title="Toggle debug log" style="margin-left:8px;">Debug</button>
       <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
     </div>
     <div id="contentWrap">
