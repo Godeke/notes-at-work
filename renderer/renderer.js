@@ -31,7 +31,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const attachmentsEl = document.getElementById('attachments');
   const linkSuggestEl = document.getElementById('linkSuggest');
   const backlinksBody = document.getElementById('backlinks-body');
-  const toggleDebugBtn = document.getElementById('toggleDebugBtn');
   const editorCtxMenu = document.getElementById('editorCtxMenu');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
@@ -276,16 +275,25 @@ window.addEventListener('DOMContentLoaded', () => {
   if (attachBtn) attachBtn.disabled = true;
   if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
 
-  if(toggleDebugBtn){
-    toggleDebugBtn.onclick = () => {
-      if(debugArea.style.display==='none'){
-        debugArea.style.display='block';
-        document.body.style.paddingBottom='170px';
-      } else {
-        debugArea.style.display='none';
-        document.body.style.paddingBottom='0';
+  // Listen for menu commands from main process
+  if (window.api && window.api.onMenuCommand) {
+    window.api.onMenuCommand((command) => {
+      if (command === 'toggle-debug') {
+        toggleDebugWindow();
       }
-    };
+    });
+  }
+
+  function toggleDebugWindow() {
+    if(debugArea.style.display==='none'){
+      debugArea.style.display='block';
+      document.body.style.paddingBottom='170px';
+      log('Debug window shown');
+    } else {
+      debugArea.style.display='none';
+      document.body.style.paddingBottom='0';
+      log('Debug window hidden');
+    }
   }
 
   // ---- Formatting helpers ----

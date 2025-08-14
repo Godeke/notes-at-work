@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
 const FileManager = require('./src/fileManager');
 const IndexManager = require('./src/indexManager');
@@ -18,6 +18,7 @@ async function createWindow() {
   await indexManager.loadIndexes();
   // Persist any structural repairs to link graph (inbound reconstruction)
   await indexManager.saveIndexes();
+  
   win = new BrowserWindow({
     width: 1100,
     height: 800,
@@ -27,10 +28,112 @@ async function createWindow() {
       contextIsolation: true  // Best practice: enable contextIsolation
     }
   });
+  
+  // Create application menu
+  createMenu();
+  
   win.loadFile('renderer/index.html');
 
   // set up file watcher for external changes
   setupWatcher();
+}
+
+function createMenu() {
+  const template = [
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Rebuild Index',
+          accelerator: 'CmdOrCtrl+R',
+          click: async () => {
+            if (win && !win.isDestroyed()) {
+              // Trigger rebuild via the existing IPC mechanism
+              await indexManager.rebuildIndexes();
+              win.webContents.send('indexes-rebuilt');
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          role: 'quit'
+        }
+      ]
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectall' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'forceReload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        {
+          label: 'Toggle Debug Log',
+          accelerator: 'CmdOrCtrl+D',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'toggle-debug');
+            }
+          }
+        },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Window',
+      submenu: [
+        { role: 'minimize' },
+        { role: 'close' }
+      ]
+    }
+  ];
+
+  // macOS specific menu adjustments
+  if (process.platform === 'darwin') {
+    template.unshift({
+      label: app.getName(),
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    });
+
+    // Window menu
+    template[4].submenu = [
+      { role: 'close' },
+      { role: 'minimize' },
+      { role: 'zoom' },
+      { type: 'separator' },
+      { role: 'front' }
+    ];
+  }
+
+  const menu = Menu.buildFromTemplate(template);
+  Menu.setApplicationMenu(menu);
 }
 
 app.whenReady().then(createWindow);
