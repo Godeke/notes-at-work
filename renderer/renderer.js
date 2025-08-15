@@ -143,8 +143,6 @@ window.addEventListener('DOMContentLoaded', () => {
     renderPreview();
     scheduleAutosave();
     handleLinkSuggestion();
-    // Fix: Refresh backlinks panel immediately to prevent clearing
-    refreshBacklinksPanel();
   });
 
   searchInput.addEventListener('input', async () => { // Live search
