@@ -81,9 +81,24 @@ window.addEventListener('DOMContentLoaded', () => {
       if(!window.api){ log('window.api missing'); return; }
   const res = await window.api.listNotes();
   const notes = Array.isArray(res) ? res : (res.notes || []);
-  if(res.linkStats) linkStats = res.linkStats; // initial snapshot
+  log(`loadNotes: received ${notes.length} notes, has linkStats: ${!!res.linkStats}`);
+  
+  if(res.linkStats) {
+    linkStats = res.linkStats; // initial snapshot
+    log(`loadNotes: linkStats loaded with ${Object.keys(linkStats).length} entries`);
+    // Log a few sample entries for debugging
+    Object.keys(linkStats).slice(0, 3).forEach(slug => {
+      const stats = linkStats[slug];
+      log(`  ${slug}: inbound=${stats.inbound}, inboundFrom=[${(stats.inboundFrom || []).join(',')}]`);
+    });
+  } else {
+    log('loadNotes: no linkStats in response');
+  }
+  
   allNotesCache = notes.map(n=>n.slug);
   slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
+  log(`loadNotes: slugToPath mapping: ${JSON.stringify(slugToPath)}`);
+  
   renderNoteListWithBadges(notes);
   log('Loaded notes: ' + notes.length + ' (linkStats slugs=' + Object.keys(linkStats||{}).length + ')');
     } catch(e){ log('loadNotes error: ' + e.message); }
@@ -98,6 +113,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function openNote(relPath){ // Load a note into editor
     try {
+      log(`openNote: loading ${relPath}`);
       const note = await window.api.readNote(relPath);
       currentPath = relPath;
       editorEl.value = note.content;
@@ -109,6 +125,11 @@ window.addEventListener('DOMContentLoaded', () => {
       autosaveStatus.textContent = 'Idle';
       renderPreview();
       log('Opened note ' + relPath);
+      
+      const slug = relPath.split('/').pop().replace(/\.md$/,'');
+      const currentStats = linkStats[slug];
+      log(`openNote: current note (${slug}) linkStats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
+      
   await refreshAttachments();
   refreshBacklinksPanel(); // uses current linkStats snapshot (updated on loadNotes/save)
     } catch(e){ log('openNote error: ' + e.message); }
@@ -123,15 +144,37 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!dirty || !currentPath) return;
     autosaveStatus.textContent = 'Saving...';
     try {
+      log(`runAutosave: saving ${currentPath}`);
       const res = await window.api.saveNote(currentPath, editorEl.value);
-      if(res && res.linkStats){ linkStats = res.linkStats; updateNoteListBadges(); refreshBacklinksPanel(); }
+      log(`runAutosave: save response received, has linkStats: ${!!(res && res.linkStats)}`);
+      
+      if(res && res.linkStats){ 
+        const oldLinkStatsKeys = Object.keys(linkStats);
+        linkStats = res.linkStats; 
+        const newLinkStatsKeys = Object.keys(linkStats);
+        log(`runAutosave: linkStats updated - old keys: [${oldLinkStatsKeys.join(',')}], new keys: [${newLinkStatsKeys.join(',')}]`);
+        
+        const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+        const currentStats = linkStats[slug];
+        log(`runAutosave: current note (${slug}) stats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
+        
+        updateNoteListBadges(); 
+        refreshBacklinksPanel(); 
+      } else {
+        log('runAutosave: no linkStats in response');
+      }
+      
       dirty = false;
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
-  const slug = currentPath.split('/').pop().replace(/\.md$/,'');
-  const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
-  log('Autosaved ' + currentPath + ' (inbound=' + inboundCount + ')');
-    } catch(e){ autosaveStatus.textContent='Autosave failed'; log('autosave error: '+e.message); }
+      
+      const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+      const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      log('Autosaved ' + currentPath + ' (inbound=' + inboundCount + ')');
+    } catch(e){ 
+      autosaveStatus.textContent='Autosave failed'; 
+      log('autosave error: '+e.message); 
+    }
   }
 
   editorEl.addEventListener('input', () => {
@@ -416,14 +459,35 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function refreshBacklinksPanel(){
-    if(!backlinksBody || !currentPath) return;
+    if(!backlinksBody || !currentPath) {
+      log('refreshBacklinksPanel: EARLY EXIT - missing backlinksBody or currentPath');
+      return;
+    }
     const currentSlug = currentPath.split('/').pop().replace(/\.md$/,'');
-    const inbound = (linkStats[currentSlug] && linkStats[currentSlug].inboundFrom) || [];
-    log(`refreshBacklinksPanel: slug=${currentSlug}, inbound=[${inbound.join(',')}], linkStatsKeys=[${Object.keys(linkStats).join(',')}]`);
+    const currentLinkStat = linkStats[currentSlug];
+    const inbound = (currentLinkStat && currentLinkStat.inboundFrom) || [];
+    
+    log(`refreshBacklinksPanel: slug=${currentSlug}`);
+    log(`  currentPath=${currentPath}`);
+    log(`  linkStats[${currentSlug}] exists: ${!!currentLinkStat}`);
+    if (currentLinkStat) {
+      log(`  linkStats[${currentSlug}].inboundFrom: [${(currentLinkStat.inboundFrom || []).join(',')}]`);
+      log(`  linkStats[${currentSlug}].inbound: ${currentLinkStat.inbound}`);
+    }
+    log(`  slugToPath keys: [${Object.keys(slugToPath).join(',')}]`);
+    log(`  linkStats keys: [${Object.keys(linkStats).join(',')}]`);
+    
     backlinksBody.innerHTML='';
-    if(!inbound.length){ backlinksBody.textContent='None'; return; }
+    if(!inbound.length){ 
+      log('  Setting backlinks to "None" (no inbound links)');
+      backlinksBody.textContent='None'; 
+      return; 
+    }
+    
+    log(`  Processing ${inbound.length} inbound links`);
     inbound.forEach(slug => {
       const path = slugToPath[slug];
+      log(`    ${slug} -> ${path} (${path ? 'FOUND' : 'MISSING PATH'})`);
       if(!path) return;
       const a = document.createElement('a');
       a.href='#'+slug;
@@ -433,6 +497,7 @@ window.addEventListener('DOMContentLoaded', () => {
       a.onclick=(e)=>{ e.preventDefault(); openNote(path); };
       backlinksBody.appendChild(a);
     });
+    log(`  Backlinks panel updated with ${backlinksBody.children.length} links`);
   }
 
   function renderNoteListWithBadges(notes){
