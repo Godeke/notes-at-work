@@ -150,9 +150,17 @@ window.addEventListener('DOMContentLoaded', () => {
       
       if(res && res.linkStats){ 
         const oldLinkStatsKeys = Object.keys(linkStats);
-        linkStats = res.linkStats; 
-        const newLinkStatsKeys = Object.keys(linkStats);
-        log(`runAutosave: linkStats updated - old keys: [${oldLinkStatsKeys.join(',')}], new keys: [${newLinkStatsKeys.join(',')}]`);
+        const newLinkStatsKeys = Object.keys(res.linkStats);
+        log(`runAutosave: linkStats keys - old: [${oldLinkStatsKeys.join(',')}], new: [${newLinkStatsKeys.join(',')}]`);
+        
+        // Safety check: only update linkStats if the new one looks complete
+        const totalKnownNotes = Object.keys(slugToPath).length;
+        if (newLinkStatsKeys.length >= Math.max(1, totalKnownNotes * 0.5)) {
+          linkStats = res.linkStats; 
+          log(`runAutosave: linkStats updated successfully`);
+        } else {
+          log(`runAutosave: WARNING - received incomplete linkStats (${newLinkStatsKeys.length}/${totalKnownNotes} notes), preserving old linkStats`);
+        }
         
         const slug = currentPath.split('/').pop().replace(/\.md$/,'');
         const currentStats = linkStats[slug];
@@ -211,8 +219,18 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!title){ log('No title'); return; }
     try {
       const created = await window.api.createNote(title);
-  if(created && created.linkStats) linkStats = created.linkStats;
-  await loadNotes(); // loadNotes will render using updated linkStats
+      if(created && created.linkStats) {
+        // Safety check: only update linkStats if the new one looks complete
+        const totalKnownNotes = Object.keys(slugToPath).length;
+        const newLinkStatsKeys = Object.keys(created.linkStats);
+        if (newLinkStatsKeys.length >= Math.max(1, totalKnownNotes * 0.5)) {
+          linkStats = created.linkStats;
+          log(`Create note: linkStats updated successfully`);
+        } else {
+          log(`Create note: WARNING - received incomplete linkStats (${newLinkStatsKeys.length}/${totalKnownNotes} notes), preserving old linkStats`);
+        }
+      }
+      await loadNotes(); // loadNotes will render using updated linkStats
       if(created && created.path) openNote(created.path);
       newNoteTitleInput.value='';
       log('Created note');
@@ -223,11 +241,23 @@ window.addEventListener('DOMContentLoaded', () => {
     if(!currentPath) return;
     try {
       const res = await window.api.saveNote(currentPath, editorEl.value);
-      if(res && res.linkStats){ linkStats = res.linkStats; updateNoteListBadges(); refreshBacklinksPanel(); }
-  dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
-  const slug = currentPath.split('/').pop().replace(/\.md$/,'');
-  const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
-  log('Manual save (inbound=' + inboundCount + ')');
+      if(res && res.linkStats){ 
+        // Safety check: only update linkStats if the new one looks complete
+        const totalKnownNotes = Object.keys(slugToPath).length;
+        const newLinkStatsKeys = Object.keys(res.linkStats);
+        if (newLinkStatsKeys.length >= Math.max(1, totalKnownNotes * 0.5)) {
+          linkStats = res.linkStats; 
+          log(`Manual save: linkStats updated successfully`);
+        } else {
+          log(`Manual save: WARNING - received incomplete linkStats (${newLinkStatsKeys.length}/${totalKnownNotes} notes), preserving old linkStats`);
+        }
+        updateNoteListBadges(); 
+        refreshBacklinksPanel(); 
+      }
+      dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
+      const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+      const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      log('Manual save (inbound=' + inboundCount + ')');
     } catch(e){ log('save error: ' + e.message); }
   };
 
@@ -476,6 +506,15 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     log(`  slugToPath keys: [${Object.keys(slugToPath).join(',')}]`);
     log(`  linkStats keys: [${Object.keys(linkStats).join(',')}]`);
+    
+    // Safety check: If linkStats appears incomplete (missing entries for known notes), 
+    // don't clear backlinks immediately - preserve existing UI state
+    const totalNotesInSlugToPath = Object.keys(slugToPath).length;
+    const totalNotesInLinkStats = Object.keys(linkStats).length;
+    if (totalNotesInSlugToPath > 0 && totalNotesInLinkStats < totalNotesInSlugToPath * 0.5) {
+      log(`  WARNING: linkStats appears incomplete (${totalNotesInLinkStats}/${totalNotesInSlugToPath} notes), preserving backlinks UI`);
+      return;
+    }
     
     backlinksBody.innerHTML='';
     if(!inbound.length){ 
