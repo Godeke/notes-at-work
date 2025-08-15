@@ -236,3 +236,174 @@ ipcMain.handle('open-attachment', async (e, relPath) => {
     return true;
   } catch { return false; }
 });
+
+// ========== UI AUTOMATION HANDLERS FOR TESTING ==========
+
+// Get current UI state
+ipcMain.handle('ui-get-state', async () => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const state = await win.webContents.executeJavaScript(`
+      (function() {
+        return {
+          currentPath: window.currentPath || null,
+          currentSlug: window.currentPath ? window.currentPath.split('/').pop().replace(/\\.md$/, '') : null,
+          editorContent: document.getElementById('editor').value,
+          editorDisabled: document.getElementById('editor').disabled,
+          noteTitle: document.getElementById('noteTitle').textContent,
+          backlinksContent: document.getElementById('backlinks-body').textContent,
+          backlinksHTML: document.getElementById('backlinks-body').innerHTML,
+          linkStatsKeys: Object.keys(window.linkStats || {}),
+          linkStatsForCurrentNote: window.currentPath && window.linkStats ? 
+            window.linkStats[window.currentPath.split('/').pop().replace(/\\.md$/, '')] : null,
+          debugLogCount: document.querySelectorAll('#debugLines > div').length
+        };
+      })()
+    `);
+    return state;
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Open a specific note
+ipcMain.handle('ui-open-note', async (e, slug) => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const result = await win.webContents.executeJavaScript(`
+      (function() {
+        const slugToPath = window.slugToPath || {};
+        const path = slugToPath['${slug}'];
+        if (!path) return { error: 'Note not found: ${slug}' };
+        
+        // Find the button for this note and click it
+        const buttons = Array.from(document.querySelectorAll('#noteList button'));
+        const targetButton = buttons.find(btn => btn.dataset.slug === '${slug}');
+        if (targetButton) {
+          targetButton.click();
+          return { success: true, path: path };
+        } else {
+          return { error: 'Button not found for note: ${slug}' };
+        }
+      })()
+    `);
+    return result;
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Simulate typing in the editor
+ipcMain.handle('ui-type-in-editor', async (e, text, append = true) => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const result = await win.webContents.executeJavaScript(`
+      (function() {
+        const editor = document.getElementById('editor');
+        if (editor.disabled) return { error: 'Editor is disabled' };
+        
+        const originalContent = editor.value;
+        const newContent = ${append} ? originalContent + '${text}' : '${text}';
+        
+        editor.value = newContent;
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        
+        return { 
+          success: true, 
+          originalLength: originalContent.length,
+          newLength: newContent.length,
+          addedText: '${text}'
+        };
+      })()
+    `);
+    return result;
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Wait for autosave to complete
+ipcMain.handle('ui-wait-for-autosave', async (e, timeoutMs = 5000) => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const result = await win.webContents.executeJavaScript(`
+      (function() {
+        return new Promise((resolve) => {
+          const timeout = setTimeout(() => {
+            resolve({ error: 'Autosave timeout after ${timeoutMs}ms' });
+          }, ${timeoutMs});
+          
+          // Check if autosave is already complete
+          const checkComplete = () => {
+            const status = document.getElementById('autosaveStatus').textContent;
+            if (status === 'Saved' || status === 'Idle') {
+              clearTimeout(timeout);
+              resolve({ success: true, finalStatus: status });
+              return true;
+            }
+            return false;
+          };
+          
+          if (checkComplete()) return;
+          
+          // Watch for status changes
+          const observer = new MutationObserver(() => {
+            if (checkComplete()) {
+              observer.disconnect();
+            }
+          });
+          
+          const statusEl = document.getElementById('autosaveStatus');
+          if (statusEl) {
+            observer.observe(statusEl, { childList: true, characterData: true, subtree: true });
+          }
+        });
+      })()
+    `);
+    return result;
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Click the debug button
+ipcMain.handle('ui-click-debug-button', async () => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const result = await win.webContents.executeJavaScript(`
+      (function() {
+        const debugBtn = document.getElementById('debugBtn');
+        if (!debugBtn) return { error: 'Debug button not found' };
+        
+        debugBtn.click();
+        return { success: true };
+      })()
+    `);
+    return result;
+  } catch (error) {
+    return { error: error.message };
+  }
+});
+
+// Get recent debug log entries
+ipcMain.handle('ui-get-debug-logs', async (e, lastN = 10) => {
+  if (!win || win.isDestroyed()) return { error: 'Window not available' };
+  
+  try {
+    const result = await win.webContents.executeJavaScript(`
+      (function() {
+        const debugLines = document.querySelectorAll('#debugLines > div');
+        const logs = Array.from(debugLines).slice(-${lastN}).map(line => line.textContent);
+        return { logs: logs, totalCount: debugLines.length };
+      })()
+    `);
+    return result;
+  } catch (error) {
+    return { error: error.message };
+  }
+});

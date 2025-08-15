@@ -24,6 +24,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const createNoteBtn = document.getElementById('createNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
   const attachBtn = document.getElementById('attachBtn');
+  const debugBtn = document.getElementById('debugBtn');
   const filePicker = document.getElementById('filePicker');
   const autosaveStatus = document.getElementById('autosaveStatus');
   const noteTitleEl = document.getElementById('noteTitle');
@@ -44,6 +45,34 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
   let linkStats = {}; // persistent link graph snapshot
+  let linkStatsBackup = {}; // backup copy for recovery
+  
+  // Expose some globals for UI automation
+  window.linkStats = linkStats;
+  window.currentPath = null;
+  window.slugToPath = {};
+  window.dirty = false;
+  
+  // Helper functions to update global state for automation
+  function updateGlobalLinkStats(newStats) {
+    linkStats = newStats;
+    window.linkStats = linkStats;
+  }
+  
+  function updateGlobalCurrentPath(path) {
+    currentPath = path;
+    window.currentPath = currentPath;
+  }
+  
+  function updateGlobalSlugToPath(mapping) {
+    slugToPath = mapping;
+    window.slugToPath = slugToPath;
+  }
+  
+  function updateGlobalDirty(isDirty) {
+    dirty = isDirty;
+    window.dirty = dirty;
+  }
 
   let currentPath = null;
   let dirty = false;
@@ -84,7 +113,8 @@ window.addEventListener('DOMContentLoaded', () => {
   log(`loadNotes: received ${notes.length} notes, has linkStats: ${!!res.linkStats}`);
   
   if(res.linkStats) {
-    linkStats = res.linkStats; // initial snapshot
+    updateGlobalLinkStats(res.linkStats); // initial snapshot
+    linkStatsBackup = JSON.parse(JSON.stringify(res.linkStats)); // deep copy backup
     log(`loadNotes: linkStats loaded with ${Object.keys(linkStats).length} entries`);
     // Log a few sample entries for debugging
     Object.keys(linkStats).slice(0, 3).forEach(slug => {
@@ -96,7 +126,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   
   allNotesCache = notes.map(n=>n.slug);
-  slugToPath = Object.fromEntries(notes.map(n=>[n.slug,n.path]));
+  updateGlobalSlugToPath(Object.fromEntries(notes.map(n=>[n.slug,n.path])));
   log(`loadNotes: slugToPath mapping: ${JSON.stringify(slugToPath)}`);
   
   renderNoteListWithBadges(notes);
@@ -115,12 +145,12 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       log(`openNote: loading ${relPath}`);
       const note = await window.api.readNote(relPath);
-      currentPath = relPath;
+      updateGlobalCurrentPath(relPath);
       editorEl.value = note.content;
       editorEl.disabled = false;
   if (attachBtn) attachBtn.disabled = false;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
-      dirty = false;
+      updateGlobalDirty(false);
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Idle';
       renderPreview();
@@ -153,16 +183,30 @@ window.addEventListener('DOMContentLoaded', () => {
         const newLinkStatsKeys = Object.keys(res.linkStats);
         log(`runAutosave: linkStats keys - old: [${oldLinkStatsKeys.join(',')}], new: [${newLinkStatsKeys.join(',')}]`);
         
-        // Safety check: only update linkStats if the new one looks complete
-        const totalKnownNotes = Object.keys(slugToPath).length;
-        if (newLinkStatsKeys.length >= Math.max(1, totalKnownNotes * 0.5)) {
-          linkStats = res.linkStats; 
+        // DIAGNOSTIC: Log the actual linkStats content before update
+        const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+        log(`runAutosave: BEFORE update - res.linkStats[${slug}]: ${JSON.stringify(res.linkStats[slug])}`);
+        log(`runAutosave: BEFORE update - current linkStats[${slug}]: ${JSON.stringify(linkStats[slug])}`);
+        
+        // Validate the new linkStats before using it
+        if (validateLinkStats(res.linkStats, 'autosave response')) {
+          updateGlobalLinkStats(res.linkStats); 
+          linkStatsBackup = JSON.parse(JSON.stringify(res.linkStats)); // update backup
           log(`runAutosave: linkStats updated successfully`);
+          
+          // DIAGNOSTIC: Log the linkStats content immediately after update
+          log(`runAutosave: AFTER update - linkStats[${slug}]: ${JSON.stringify(linkStats[slug])}`);
+          log(`runAutosave: AFTER update - linkStats object identity: ${linkStats === res.linkStats}`);
         } else {
-          log(`runAutosave: WARNING - received incomplete linkStats (${newLinkStatsKeys.length}/${totalKnownNotes} notes), preserving old linkStats`);
+          log(`runAutosave: WARNING - received invalid linkStats, using backup instead`);
+          if (validateLinkStats(linkStatsBackup, 'backup')) {
+            updateGlobalLinkStats(JSON.parse(JSON.stringify(linkStatsBackup))); // restore from backup
+            log(`runAutosave: restored linkStats from backup`);
+          } else {
+            log(`runAutosave: ERROR - backup linkStats also invalid, keeping current`);
+          }
         }
         
-        const slug = currentPath.split('/').pop().replace(/\.md$/,'');
         const currentStats = linkStats[slug];
         log(`runAutosave: current note (${slug}) stats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
         
@@ -172,7 +216,7 @@ window.addEventListener('DOMContentLoaded', () => {
         log('runAutosave: no linkStats in response');
       }
       
-      dirty = false;
+      updateGlobalDirty(false);
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
       
@@ -185,9 +229,42 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // Validation function to check if linkStats looks reasonable
+  function validateLinkStats(stats, context = '') {
+    if (!stats || typeof stats !== 'object') {
+      log(`validateLinkStats FAIL (${context}): not an object`);
+      return false;
+    }
+    
+    const keys = Object.keys(stats);
+    const expectedNotes = Object.keys(slugToPath);
+    
+    // Check if we have stats for most of the known notes
+    const missingNotes = expectedNotes.filter(slug => !stats[slug]);
+    if (missingNotes.length > expectedNotes.length * 0.5) {
+      log(`validateLinkStats FAIL (${context}): too many missing notes - missing: [${missingNotes.join(',')}]`);
+      return false;
+    }
+    
+    // Check if any note has invalid structure
+    for (const [slug, noteStats] of Object.entries(stats)) {
+      if (!noteStats || typeof noteStats !== 'object') {
+        log(`validateLinkStats FAIL (${context}): ${slug} has invalid stats structure`);
+        return false;
+      }
+      if (typeof noteStats.inbound !== 'number' || !Array.isArray(noteStats.inboundFrom)) {
+        log(`validateLinkStats FAIL (${context}): ${slug} has invalid inbound data - inbound: ${noteStats.inbound}, inboundFrom: ${noteStats.inboundFrom}`);
+        return false;
+      }
+    }
+    
+    log(`validateLinkStats PASS (${context}): looks good with ${keys.length} notes`);
+    return true;
+  }
+
   editorEl.addEventListener('input', () => {
     if(editorEl.disabled) return;
-    dirty = true;
+    updateGlobalDirty(true);
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
     log('Input event: rendering preview and scheduling autosave');
@@ -265,6 +342,18 @@ window.addEventListener('DOMContentLoaded', () => {
     attachBtn.onclick = () => {
       if (!currentPath) return;
       filePicker.click();
+    };
+  }
+
+  if (debugBtn) {
+    debugBtn.onclick = async () => {
+      log('Debug button clicked - triggering emergency linkStats refresh...');
+      const success = await emergencyRefreshLinkStats();
+      if (success) {
+        log('Emergency refresh completed successfully!');
+      } else {
+        log('Emergency refresh failed!');
+      }
     };
   }
 
@@ -507,6 +596,34 @@ window.addEventListener('DOMContentLoaded', () => {
     log(`  slugToPath keys: [${Object.keys(slugToPath).join(',')}]`);
     log(`  linkStats keys: [${Object.keys(linkStats).join(',')}]`);
     
+    // If linkStats appears corrupted or empty for this note, try backup
+    if (!currentLinkStat && linkStatsBackup[currentSlug]) {
+      log(`  WARNING: no linkStats for current note, checking backup...`);
+      const backupStats = linkStatsBackup[currentSlug];
+      if (backupStats && backupStats.inboundFrom) {
+        log(`  Using backup linkStats: inbound=${backupStats.inbound}, inboundFrom=[${backupStats.inboundFrom.join(',')}]`);
+        // Temporarily use backup data for this display
+        const backupInbound = backupStats.inboundFrom || [];
+        if (backupInbound.length > 0) {
+          backlinksBody.innerHTML='';
+          backupInbound.forEach(slug => {
+            const path = slugToPath[slug];
+            if(!path) return;
+            const a = document.createElement('a');
+            a.href='#'+slug;
+            a.textContent=slug + ' (from backup)';
+            a.style.display='inline-block';
+            a.style.marginRight='8px';
+            a.style.fontStyle='italic';
+            a.onclick=(e)=>{ e.preventDefault(); openNote(path); };
+            backlinksBody.appendChild(a);
+          });
+          log(`  Backlinks panel updated with ${backupInbound.length} backup links`);
+          return;
+        }
+      }
+    }
+    
     // Safety check: If linkStats appears incomplete (missing entries for known notes), 
     // don't clear backlinks immediately - preserve existing UI state
     const totalNotesInSlugToPath = Object.keys(slugToPath).length;
@@ -537,6 +654,28 @@ window.addEventListener('DOMContentLoaded', () => {
       backlinksBody.appendChild(a);
     });
     log(`  Backlinks panel updated with ${backlinksBody.children.length} links`);
+  }
+  
+  // Emergency function to reload linkStats from backend if they get corrupted
+  async function emergencyRefreshLinkStats() {
+    try {
+      log('emergencyRefreshLinkStats: attempting to reload linkStats from backend...');
+      const res = await window.api.listNotes();
+      if (res && res.linkStats && validateLinkStats(res.linkStats, 'emergency refresh')) {
+        linkStats = res.linkStats;
+        linkStatsBackup = JSON.parse(JSON.stringify(res.linkStats));
+        log('emergencyRefreshLinkStats: successfully reloaded linkStats');
+        updateNoteListBadges();
+        refreshBacklinksPanel();
+        return true;
+      } else {
+        log('emergencyRefreshLinkStats: failed to get valid linkStats from backend');
+        return false;
+      }
+    } catch (error) {
+      log('emergencyRefreshLinkStats: error - ' + error.message);
+      return false;
+    }
   }
 
   function renderNoteListWithBadges(notes){
