@@ -16,6 +16,38 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // Override console methods to echo and send to main process
+  const origLog = console.log;
+  const origError = console.error;
+  const origWarn = console.warn;
+  const origInfo = console.info;
+  function sendLog(level, ...args) {
+    const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : String(a))).join(' ');
+    if (window.api && window.api.logMessage) {
+      window.api.logMessage(level, msg);
+    }
+  }
+  console.log = (...args) => {
+    origLog(...args);
+    log(args.join(' '));
+    sendLog('log', ...args);
+  };
+  console.error = (...args) => {
+    origError(...args);
+    log('[ERROR] ' + args.join(' '));
+    sendLog('error', ...args);
+  };
+  console.warn = (...args) => {
+    origWarn(...args);
+    log('[WARN] ' + args.join(' '));
+    sendLog('warn', ...args);
+  };
+  console.info = (...args) => {
+    origInfo(...args);
+    log('[INFO] ' + args.join(' '));
+    sendLog('info', ...args);
+  };
+
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
   const previewEl = document.getElementById('preview');

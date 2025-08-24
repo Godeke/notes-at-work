@@ -22,4 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   uiWaitForAutosave: (timeoutMs = 5000) => ipcRenderer.invoke('ui-wait-for-autosave', timeoutMs),
   uiClickDebugButton: () => ipcRenderer.invoke('ui-click-debug-button'),
   uiGetDebugLogs: (lastN = 10) => ipcRenderer.invoke('ui-get-debug-logs', lastN)
+  ,
+  // Logging API: send log messages to main process
+  logMessage: (level, message) => ipcRenderer.send('renderer-log-message', { level, message })
 });
