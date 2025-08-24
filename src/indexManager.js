@@ -10,9 +10,8 @@ class IndexManager {
     }, settings || {});
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
-    this.linkGraph = { outbound: {}, inbound: {} }; // slug -> [slugs]
     
-    // NEW: Fast and reliable backlinks data structures
+    // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
     this.backLinks = {}; // page_name -> array of names of pages that link to it
   }
@@ -36,14 +35,8 @@ class IndexManager {
     } catch (e) {
       this.contentIndex = {};
     }
-    try {
-      const lg = await fs.readFile(path.join(this.settings.indexes_directory, 'link_graph.json'), 'utf8');
-      this.linkGraph = JSON.parse(lg);
-    } catch (e) {
-      this.linkGraph = { outbound: {}, inbound: {} };
-    }
     
-    // NEW: Load the new fast backlinks structures
+    // Load the fast backlinks structures
     try {
       const fl = await fs.readFile(path.join(this.settings.indexes_directory, 'forward_links.json'), 'utf8');
       this.forwardLinks = JSON.parse(fl);
@@ -57,16 +50,15 @@ class IndexManager {
       this.backLinks = {};
     }
     
-    // Ensure link graph consistency (rebuild inbound from outbound if mismatched)
-    await this.repairLinkGraph();
+    // Ensure fast backlinks consistency (rebuild if empty but we have notes)
+    await this.repairFastBacklinks();
   }
 
   saveIndexes() {
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'link_graph.json'), JSON.stringify(this.linkGraph, null, 2), 'utf8'),
-      // NEW: Save the new fast backlinks structures
+      // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8')
     ]);
@@ -100,23 +92,7 @@ class IndexManager {
       if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
     }
     
-    // Remove from old link graph system
-    if (this.linkGraph.outbound[slug]) {
-      for (const tgt of this.linkGraph.outbound[slug]) {
-        this.linkGraph.inbound[tgt] = (this.linkGraph.inbound[tgt] || []).filter(s => s !== slug);
-        if (this.linkGraph.inbound[tgt] && this.linkGraph.inbound[tgt].length === 0) delete this.linkGraph.inbound[tgt];
-      }
-      delete this.linkGraph.outbound[slug];
-    }
-    // remove inbound edges pointing to this slug
-    if (this.linkGraph.inbound[slug]) {
-      for (const src of this.linkGraph.inbound[slug]) {
-        this.linkGraph.outbound[src] = (this.linkGraph.outbound[src] || []).filter(s => s !== slug);
-      }
-      delete this.linkGraph.inbound[slug];
-    }
-    
-    // NEW: Remove from fast backlinks structures
+    // Remove from fast backlinks structures
     this.removePageFromFastBacklinks(slug);
   }
 
@@ -141,8 +117,7 @@ class IndexManager {
     await this.ensureDirs();
     this.titleIndex = {};
     this.contentIndex = {};
-    this.linkGraph = { outbound: {}, inbound: {} };
-    // NEW: Initialize fast backlinks structures
+    // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};
     
@@ -166,8 +141,7 @@ class IndexManager {
         }
       }
       this.addToIndex(full, title, content);
-      this.updateLinksForNote(full, content); // build old link graph
-      this.updateFastBacklinksForNote(full, content); // NEW: build new fast backlinks
+      this.updateLinksForNote(full, content); // Build fast backlinks
       processed++;
       if (progressCallback) progressCallback(processed, files.length);
     }
@@ -186,26 +160,9 @@ class IndexManager {
     return Array.from(new Set(links)).slice(0, 200);
   }
 
-  updateLinksForNote(notePath, content) {
-    const slug = path.basename(notePath, '.md');
-    const newOut = this.extractLinks(content);
-    const oldOut = this.linkGraph.outbound[slug] || [];
-    // remove old outbound edges
-    for (const tgt of oldOut) {
-      this.linkGraph.inbound[tgt] = (this.linkGraph.inbound[tgt] || []).filter(s => s !== slug);
-      if (this.linkGraph.inbound[tgt] && this.linkGraph.inbound[tgt].length === 0) delete this.linkGraph.inbound[tgt];
-    }
-    this.linkGraph.outbound[slug] = newOut;
-    // add new outbound edges
-    for (const tgt of newOut) {
-      if (!this.linkGraph.inbound[tgt]) this.linkGraph.inbound[tgt] = [];
-      if (!this.linkGraph.inbound[tgt].includes(slug)) this.linkGraph.inbound[tgt].push(slug);
-    }
-  }
-
-  // NEW: Fast and reliable backlinks management
+  // Fast and reliable backlinks management
   // When saving a page, scan the forward links as compared to the current set of links being saved.
-  updateFastBacklinksForNote(notePath, content) {
+  updateLinksForNote(notePath, content) {
     const pageName = path.basename(notePath, '.md');
     const newForwardLinks = this.extractLinks(content);
     const currentForwardLinks = this.forwardLinks[pageName] || [];
@@ -270,42 +227,6 @@ class IndexManager {
     const stats = {};
     const allSlugs = new Set([
       ...Object.keys(this.titleIndex),
-      ...Object.keys(this.linkGraph.outbound || {}),
-      ...Object.keys(this.linkGraph.inbound || {}),
-      // NEW: Include slugs from fast backlinks structures
-      ...Object.keys(this.forwardLinks || {}),
-      ...Object.keys(this.backLinks || {})
-    ]);
-    allSlugs.forEach(slug => {
-      const outbound = this.linkGraph.outbound[slug] || [];
-      const inbound = this.linkGraph.inbound[slug] || [];
-      
-      // NEW: Fast backlinks data
-      const fastForward = this.forwardLinks[slug] || [];
-      const fastBack = this.backLinks[slug] || [];
-      
-      stats[slug] = {
-        // Old system
-        outbound: outbound.length,
-        outboundTo: outbound,
-        inbound: inbound.length,
-        inboundFrom: inbound,
-        
-        // NEW: Fast backlinks system (for comparison and testing)
-        fastOutbound: fastForward.length,
-        fastOutboundTo: fastForward,
-        fastInbound: fastBack.length,
-        fastInboundFrom: fastBack
-      };
-    });
-    return stats;
-  }
-
-  // NEW: Get link stats using only the fast backlinks system
-  getFastLinkStats() {
-    const stats = {};
-    const allSlugs = new Set([
-      ...Object.keys(this.titleIndex),
       ...Object.keys(this.forwardLinks || {}),
       ...Object.keys(this.backLinks || {})
     ]);
@@ -323,24 +244,19 @@ class IndexManager {
     return stats;
   }
 
-  // Reconstruct link graph by re-scanning all notes to ensure completeness.
-  // Only rebuilds if the link graph appears to be inconsistent or empty.
-  async repairLinkGraph() {
-    // Check if link graph needs repair
-    const outboundSlugs = new Set(Object.keys(this.linkGraph.outbound || {}));
-    const inboundSlugs = new Set(Object.keys(this.linkGraph.inbound || {}));
-    const titleSlugs = new Set(Object.keys(this.titleIndex));
-    
+  // Reconstruct fast backlinks by re-scanning all notes to ensure completeness.
+  // Only rebuilds if the fast backlinks appear to be inconsistent or empty.
+  async repairFastBacklinks() {
     // Check if fast backlinks need repair
     const forwardSlugs = new Set(Object.keys(this.forwardLinks || {}));
     const backSlugs = new Set(Object.keys(this.backLinks || {}));
+    const titleSlugs = new Set(Object.keys(this.titleIndex));
     
-    // If link graph is completely empty but we have notes, rebuild it
-    const needsRebuild = (outboundSlugs.size === 0 && inboundSlugs.size === 0 && titleSlugs.size > 0);
-    const needsFastRebuild = (forwardSlugs.size === 0 && backSlugs.size === 0 && titleSlugs.size > 0);
+    // If fast backlinks are completely empty but we have notes, rebuild them
+    const needsRebuild = (forwardSlugs.size === 0 && backSlugs.size === 0 && titleSlugs.size > 0);
     
-    if (!needsRebuild && !needsFastRebuild) {
-      // Both systems appear to be intact, just ensure consistency
+    if (!needsRebuild) {
+      // Fast backlinks appear to be intact
       return;
     }
     
@@ -348,13 +264,8 @@ class IndexManager {
     const fs = require('fs').promises;
     const yaml = require('js-yaml');
     
-    if (needsRebuild) {
-      this.linkGraph = { outbound: {}, inbound: {} };
-    }
-    if (needsFastRebuild) {
-      this.forwardLinks = {};
-      this.backLinks = {};
-    }
+    this.forwardLinks = {};
+    this.backLinks = {};
     
     for (const [slug, relPath] of Object.entries(this.titleIndex)) {
       try {
@@ -365,12 +276,7 @@ class IndexManager {
           const end = raw.indexOf('\n---', 3);
           if (end !== -1) content = raw.substring(end + 5);
         }
-        if (needsRebuild) {
-          this.updateLinksForNote(fullPath, content);
-        }
-        if (needsFastRebuild) {
-          this.updateFastBacklinksForNote(fullPath, content);
-        }
+        this.updateLinksForNote(fullPath, content);
       } catch (e) {
         // Skip files that can't be read
       }
@@ -395,10 +301,8 @@ class IndexManager {
       if (!this.contentIndex[t]) this.contentIndex[t] = [];
       if (!this.contentIndex[t].includes(rel)) this.contentIndex[t].push(rel);
     }
-    // Update outbound/inbound edges for this note only (old system)
+    // Update outbound/inbound edges for this note using fast backlinks
     this.updateLinksForNote(notePath, content);
-    // NEW: Update fast backlinks for this note
-    this.updateFastBacklinksForNote(notePath, content);
   }
 }
 
