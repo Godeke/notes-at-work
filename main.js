@@ -3,6 +3,45 @@ const path = require('path');
 const NotesService = require('./src/notesService');
 const chokidar = require('chokidar');
 
+const fs = require('fs');
+const logDir = path.join(__dirname, 'logs');
+const logFile = path.join(logDir, 'app.log');
+
+function writeLog(level, message) {
+  const ts = new Date().toISOString();
+  const line = `[${ts}] [${level}] ${message}\n`;
+  fs.appendFile(logFile, line, err => {
+    if (err) console.error('Failed to write log:', err);
+  });
+}
+
+// Override main process console methods
+const origLog = console.log;
+const origError = console.error;
+const origWarn = console.warn;
+const origInfo = console.info;
+console.log = (...args) => {
+  origLog(...args);
+  writeLog('log', args.join(' '));
+};
+console.error = (...args) => {
+  origError(...args);
+  writeLog('error', args.join(' '));
+};
+console.warn = (...args) => {
+  origWarn(...args);
+  writeLog('warn', args.join(' '));
+};
+console.info = (...args) => {
+  origInfo(...args);
+  writeLog('info', args.join(' '));
+};
+
+// Handle renderer log messages
+ipcMain.on('renderer-log-message', (event, { level, message }) => {
+  writeLog(`renderer:${level}`, message);
+});
+
 let win;
 const notesService = new NotesService();
 let watcher; // chokidar watcher for external changes
