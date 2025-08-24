@@ -95,14 +95,10 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
   let mdInstance = createMdInstance();
-  if(!mdInstance){ // Lazy-load markdown-it if not already present
-    const s=document.createElement('script');
-    s.src='https://cdn.jsdelivr.net/npm/markdown-it/dist/markdown-it.min.js';
-    s.onload=()=>{ mdInstance = createMdInstance(); renderPreview(); log('markdown-it loaded'); };
-    s.onerror=()=>log('Failed to load markdown-it CDN');
-    document.head.appendChild(s);
+  if (!mdInstance) {
+    log('ERROR: markdown-it not loaded!');
   } else {
-    log('markdown-it present inline');
+    log('markdown-it loaded successfully');
   }
 
   async function loadNotes(){ // Populate note list using linkStats
