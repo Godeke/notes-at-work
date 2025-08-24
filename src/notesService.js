@@ -113,12 +113,19 @@ class NotesService {
    */
   async updateNote(relPath, bodyContent) {
     const fullPath = path.join(process.cwd(), relPath);
+    const slug = path.basename(fullPath, '.md');
+    
+    console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
+    console.log(`NOTES-SERVICE: BEFORE update - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
+    console.log(`NOTES-SERVICE: BEFORE update - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     // Update the file
     await this.fileManager.updateNote(fullPath, bodyContent);
     
     // Read back to get the updated metadata and content
     const { metadata, content } = await this.fileManager.readNote(fullPath);
+    
+    console.log(`NOTES-SERVICE: About to call updateNoteTokensAndLinks for ${slug}`);
     
     // Update indexes incrementally
     this.indexManager.updateNoteTokensAndLinks(
@@ -127,11 +134,17 @@ class NotesService {
       content
     );
     
+    console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
+    console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
+    
     await this.indexManager.saveIndexes();
+    
+    const finalLinkStats = this.indexManager.getLinkStats();
+    console.log(`NOTES-SERVICE: FINAL - ${slug} linkStats:`, finalLinkStats[slug]);
     
     return {
       ok: true,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats: finalLinkStats
     };
   }
 

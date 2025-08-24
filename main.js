@@ -47,8 +47,23 @@ const notesService = new NotesService();
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 
+// TEST: Main process startup logging
+console.log('MAIN: Main process starting up');
+console.log('MAIN: Log file path:', logFile);
+
 async function createWindow() {
+  console.log('MAIN: createWindow called');
   await notesService.initialize();
+  console.log('MAIN: NotesService initialized');
+  
+  // DIAGNOSTIC: Check what IndexManager loaded
+  const linkStats = notesService.indexManager.getLinkStats();
+  console.log('MAIN: IndexManager loaded linkStats for:', Object.keys(linkStats));
+  if (linkStats.target) {
+    console.log(`MAIN: Target has ${linkStats.target.inbound} inbound links from [${linkStats.target.inboundFrom.join(',')}]`);
+  } else {
+    console.log('MAIN: WARNING - Target not found in linkStats');
+  }
   
   win = new BrowserWindow({
     width: 1100,
@@ -187,9 +202,11 @@ ipcMain.handle('create-note', async (e, title) => {
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
-  const result = await notesService.updateNote(relPath, bodyContent);
-  const fullPath = path.join(process.cwd(), relPath);
+  const fullPath = path.resolve(path.join(process.cwd(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
+  console.log('MAIN: Pre-marked internal save for:', fullPath);
+  const result = await notesService.updateNote(relPath, bodyContent);
+  console.log('MAIN: Internal save completed for:', fullPath);
   return result;
 });
 
@@ -200,8 +217,14 @@ function setupWatcher() {
   watcher.on('change', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
     // Ignore very recent internal save (within 1.5s)
-    const ts = recentInternalSaves.get(filePath);
-    if (ts && Date.now() - ts < 1500) return;
+    const resolvedPath = path.resolve(filePath);
+    const ts = recentInternalSaves.get(resolvedPath);
+    console.log('MAIN: File change detected:', resolvedPath, 'Recent save?', ts ? `${Date.now() - ts}ms ago` : 'No');
+    if (ts && Date.now() - ts < 1500) {
+      console.log('MAIN: Ignoring internal save');
+      return;
+    }
+    console.log('MAIN: Processing external file change');
     await handleFileAddOrChange(filePath, 'note-updated');
   });
   watcher.on('add', async (filePath) => {

@@ -167,6 +167,12 @@ class IndexManager {
     const newForwardLinks = this.extractLinks(content);
     const currentForwardLinks = this.forwardLinks[pageName] || [];
     
+    console.log(`INDEX-MANAGER: updateLinksForNote called for ${pageName}`);
+    console.log(`INDEX-MANAGER: CALL STACK:`, new Error().stack.split('\n').slice(1, 4).join(' | '));
+    console.log(`INDEX-MANAGER: BEFORE - ${pageName} backlinks:`, this.backLinks[pageName]);
+    console.log(`INDEX-MANAGER: newForwardLinks:`, newForwardLinks);
+    console.log(`INDEX-MANAGER: currentForwardLinks:`, currentForwardLinks);
+    
     // Ensure arrays exist
     if (!this.forwardLinks[pageName]) this.forwardLinks[pageName] = [];
     if (!this.backLinks[pageName]) this.backLinks[pageName] = [];
@@ -197,6 +203,9 @@ class IndexManager {
     
     // Update forward links
     this.forwardLinks[pageName] = newForwardLinks;
+    
+    console.log(`INDEX-MANAGER: AFTER updateLinksForNote - ${pageName} backlinks:`, this.backLinks[pageName]);
+    console.log(`INDEX-MANAGER: AFTER updateLinksForNote - ${pageName} forwardLinks:`, this.forwardLinks[pageName]);
   }
 
   // NEW: Remove a page completely from fast backlinks structures

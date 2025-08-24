@@ -2,6 +2,10 @@
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
 
 window.addEventListener('DOMContentLoaded', () => {
+  // TEST: Immediate logging to verify logging system works
+  console.log('RENDERER: DOMContentLoaded event fired');
+  console.log('RENDERER: window.api available:', !!window.api);
+  
   const debugArea = document.getElementById('debugArea');
   const debugLines = document.getElementById('debugLines');
   function log(msg){
@@ -13,6 +17,11 @@ window.addEventListener('DOMContentLoaded', () => {
       // keep last 200 lines
       while (debugLines.children.length > 200) debugLines.removeChild(debugLines.firstChild);
       debugArea.scrollTop = debugArea.scrollHeight;
+    }
+    
+    // Also send to main process log file
+    if (window.api && window.api.logMessage) {
+      window.api.logMessage('log', msg);
     }
   }
 
@@ -47,6 +56,22 @@ window.addEventListener('DOMContentLoaded', () => {
     log('[INFO] ' + args.join(' '));
     sendLog('info', ...args);
   };
+
+  // TEST: Verify console overrides are working
+  console.log('RENDERER: Console overrides installed, testing logging system');
+  
+  // Test API availability
+  console.log('RENDERER: window.api available:', !!(window.api));
+  console.log('RENDERER: window.api.logMessage available:', !!(window.api && window.api.logMessage));
+  
+  // Direct test of logging API
+  if (window.api && window.api.logMessage) {
+    window.api.logMessage('log', 'RENDERER: Direct API test - this should appear in logs');
+  } else {
+    console.log('RENDERER: ERROR - API not available for logging');
+  }
+  
+  log('RENDERER: Direct log function test');
 
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
@@ -201,6 +226,15 @@ window.addEventListener('DOMContentLoaded', () => {
   async function runAutosave(){
     if(!dirty || !currentPath) return;
     autosaveStatus.textContent = 'Saving...';
+    
+    // Extract slug early for consistent use throughout function
+    const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+    
+    // UI EVENT LOGGING: Track backlinks state during auto-save
+    const preAutosaveStats = linkStats[slug];
+    log(`UI-EVENT: Auto-save STARTING for ${slug}`);
+    log(`UI-STATE: Before auto-save - ${slug} has ${preAutosaveStats?.inbound || 0} backlinks`);
+    
     try {
       log(`runAutosave: saving ${currentPath}`);
       const res = await window.api.saveNote(currentPath, editorEl.value);
@@ -212,7 +246,6 @@ window.addEventListener('DOMContentLoaded', () => {
         log(`runAutosave: linkStats keys - old: [${oldLinkStatsKeys.join(',')}], new: [${newLinkStatsKeys.join(',')}]`);
         
         // DIAGNOSTIC: Log the actual linkStats content before update
-        const slug = currentPath.split('/').pop().replace(/\.md$/,'');
         log(`runAutosave: BEFORE update - res.linkStats[${slug}]: ${JSON.stringify(res.linkStats[slug])}`);
         log(`runAutosave: BEFORE update - current linkStats[${slug}]: ${JSON.stringify(linkStats[slug])}`);
         
@@ -238,8 +271,18 @@ window.addEventListener('DOMContentLoaded', () => {
         const currentStats = linkStats[slug];
         log(`runAutosave: current note (${slug}) stats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
         
+        // UI EVENT LOGGING: Before and after UI updates
+        log(`UI-EVENT: About to update UI components for ${slug}`);
         updateNoteListBadges(); 
         refreshBacklinksPanel(); 
+        
+        // Check if backlinks disappeared from UI
+        const finalBacklinkCount = document.querySelectorAll('#backlinks-body a').length;
+        log(`UI-EVENT: UI updates completed - backlinks panel shows ${finalBacklinkCount} items`);
+        if (currentStats?.inbound > 0 && finalBacklinkCount === 0) {
+          log(`UI-ERROR: BACKLINKS UI CLEARED! Expected ${currentStats.inbound} but UI shows 0`);
+        }
+        
       } else {
         log('runAutosave: no linkStats in response');
       }
@@ -248,7 +291,7 @@ window.addEventListener('DOMContentLoaded', () => {
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
       
-      const slug = currentPath.split('/').pop().replace(/\.md$/,'');
+      // slug already defined at function start, no need to redeclare
       const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
       log('Autosaved ' + currentPath + ' (inbound=' + inboundCount + ')');
     } catch(e){ 
@@ -292,6 +335,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
   editorEl.addEventListener('input', () => {
     if(editorEl.disabled) return;
+    
+    // UI EVENT LOGGING: Track user input
+    const currentSlug = currentPath ? currentPath.split('/').pop().replace(/\.md$/,'') : 'unknown';
+    const currentStats = linkStats[currentSlug];
+    log(`UI-EVENT: User input detected in ${currentSlug} (has ${currentStats?.inbound || 0} backlinks)`);
+    
     updateGlobalDirty(true);
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
