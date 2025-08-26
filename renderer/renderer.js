@@ -421,14 +421,83 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!currentPath) return;
     
     const currentTitle = noteTitleEl.textContent;
-    const newTitle = prompt('Enter new title for the note:', currentTitle);
+    showRenameModal(currentTitle);
+  };
+  
+  // Rename modal functionality
+  function showRenameModal(currentTitle) {
+    const modal = document.getElementById('renameModal');
+    const input = document.getElementById('renameInput');
+    const confirmBtn = document.getElementById('renameConfirmBtn');
+    const cancelBtn = document.getElementById('renameCancelBtn');
     
-    if (!newTitle || newTitle.trim() === '' || newTitle.trim() === currentTitle) {
-      return; // User cancelled or didn't change title
+    if (!modal || !input || !confirmBtn || !cancelBtn) {
+      log('Rename modal elements not found');
+      return;
     }
     
+    // Set up the modal
+    input.value = currentTitle;
+    modal.style.display = 'block';
+    
+    // Focus and select the input text
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    }, 100);
+    
+    // Handle confirm
+    const handleConfirm = async () => {
+      const newTitle = input.value.trim();
+      
+      if (!newTitle || newTitle === currentTitle) {
+        hideRenameModal();
+        return; // User cancelled or didn't change title
+      }
+      
+      hideRenameModal();
+      await performRename(currentTitle, newTitle);
+    };
+    
+    // Handle cancel
+    const handleCancel = () => {
+      hideRenameModal();
+    };
+    
+    // Handle escape key
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleCancel();
+      } else if (e.key === 'Enter') {
+        handleConfirm();
+      }
+    };
+    
+    // Add event listeners
+    confirmBtn.onclick = handleConfirm;
+    cancelBtn.onclick = handleCancel;
+    document.addEventListener('keydown', handleKeyDown);
+    
+    // Click outside to cancel
+    modal.onclick = (e) => {
+      if (e.target === modal) {
+        handleCancel();
+      }
+    };
+    
+    // Cleanup function
+    function hideRenameModal() {
+      modal.style.display = 'none';
+      confirmBtn.onclick = null;
+      cancelBtn.onclick = null;
+      modal.onclick = null;
+      document.removeEventListener('keydown', handleKeyDown);
+    }
+  }
+  
+  async function performRename(currentTitle, newTitle) {
     try {
-      log(`Renaming note from "${currentTitle}" to "${newTitle.trim()}"`);
+      log(`Renaming note from "${currentTitle}" to "${newTitle}"`);
       
       // Save current editor content first if dirty
       if (dirty) {
@@ -437,7 +506,7 @@ window.addEventListener('DOMContentLoaded', () => {
         saveBtn.disabled = true;
       }
       
-      const result = await window.api.renameNote(currentPath, newTitle.trim());
+      const result = await window.api.renameNote(currentPath, newTitle);
       
       if (result.error) {
         log('Rename error: ' + result.error);
@@ -456,7 +525,7 @@ window.addEventListener('DOMContentLoaded', () => {
       
       // Update current path and title
       updateGlobalCurrentPath(result.newPath);
-      noteTitleEl.textContent = newTitle.trim();
+      noteTitleEl.textContent = newTitle;
       
       // Refresh the note list to show the new name
       await loadNotes();
@@ -466,7 +535,7 @@ window.addEventListener('DOMContentLoaded', () => {
       log('Rename error: ' + e.message);
       alert('Failed to rename note: ' + e.message);
     }
-  };
+  }
 
   if (attachBtn) {
     attachBtn.onclick = () => {
