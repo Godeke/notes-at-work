@@ -80,6 +80,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const newNoteTitleInput = document.getElementById('newNoteTitle');
   const createNoteBtn = document.getElementById('createNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
+  const renameBtn = document.getElementById('renameBtn');
   const attachBtn = document.getElementById('attachBtn');
   const debugBtn = document.getElementById('debugBtn');
   const filePicker = document.getElementById('filePicker');
@@ -201,7 +202,8 @@ window.addEventListener('DOMContentLoaded', () => {
       updateGlobalCurrentPath(relPath);
       editorEl.value = note.content;
       editorEl.disabled = false;
-  if (attachBtn) attachBtn.disabled = false;
+      if (attachBtn) attachBtn.disabled = false;
+      renameBtn.disabled = false;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
       updateGlobalDirty(false);
       saveBtn.disabled = true;
@@ -213,8 +215,8 @@ window.addEventListener('DOMContentLoaded', () => {
       const currentStats = linkStats[slug];
       log(`openNote: current note (${slug}) linkStats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
       
-  await refreshAttachments();
-  refreshBacklinksPanel(); // uses current linkStats snapshot (updated on loadNotes/save)
+      await refreshAttachments();
+      refreshBacklinksPanel(); // uses current linkStats snapshot (updated on loadNotes/save)
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -415,6 +417,57 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('save error: ' + e.message); }
   };
 
+  renameBtn.onclick = async () => { // Rename note
+    if (!currentPath) return;
+    
+    const currentTitle = noteTitleEl.textContent;
+    const newTitle = prompt('Enter new title for the note:', currentTitle);
+    
+    if (!newTitle || newTitle.trim() === '' || newTitle.trim() === currentTitle) {
+      return; // User cancelled or didn't change title
+    }
+    
+    try {
+      log(`Renaming note from "${currentTitle}" to "${newTitle.trim()}"`);
+      
+      // Save current editor content first if dirty
+      if (dirty) {
+        await window.api.saveNote(currentPath, editorEl.value);
+        dirty = false;
+        saveBtn.disabled = true;
+      }
+      
+      const result = await window.api.renameNote(currentPath, newTitle.trim());
+      
+      if (result.error) {
+        log('Rename error: ' + result.error);
+        alert('Failed to rename note: ' + result.error);
+        return;
+      }
+      
+      log(`Note renamed successfully: ${result.oldSlug} → ${result.newSlug}`);
+      
+      // Update UI state
+      if (result.linkStats) {
+        updateGlobalLinkStats(result.linkStats);
+        updateNoteListBadges();
+        refreshBacklinksPanel();
+      }
+      
+      // Update current path and title
+      updateGlobalCurrentPath(result.newPath);
+      noteTitleEl.textContent = newTitle.trim();
+      
+      // Refresh the note list to show the new name
+      await loadNotes();
+      
+      log('Rename completed and UI updated');
+    } catch (e) {
+      log('Rename error: ' + e.message);
+      alert('Failed to rename note: ' + e.message);
+    }
+  };
+
   if (attachBtn) {
     attachBtn.onclick = () => {
       if (!currentPath) return;
@@ -505,6 +558,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // Initialize
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
+  renameBtn.disabled = true;
   if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
 
   // Listen for menu commands from main process

@@ -149,6 +149,104 @@ class NotesService {
   }
 
   /**
+   * Rename a note and update all backlinks
+   */
+  async renameNote(relPath, newTitle) {
+    const oldFullPath = path.join(process.cwd(), relPath);
+    const oldSlug = path.basename(oldFullPath, '.md');
+    const potentialNewSlug = this.slugManager.slugify(newTitle);
+    
+    // If the potential slug is the same as current, just update title
+    if (potentialNewSlug === oldSlug) {
+      const { metadata, content } = await this.fileManager.readNote(oldFullPath);
+      metadata.title = newTitle;
+      await this.fileManager.updateNoteMetadata(oldFullPath, metadata, content);
+      
+      // Update title index (path stays the same)
+      this.indexManager.titleIndex[oldSlug] = path.relative(process.cwd(), oldFullPath).replace(/\\/g, '/');
+      await this.indexManager.saveIndexes();
+      
+      return {
+        ok: true,
+        oldSlug,
+        newSlug: oldSlug, // Same slug
+        newPath: relPath, // Same path
+        linkStats: this.indexManager.getLinkStats()
+      };
+    }
+    
+    // Different slug needed, ensure it's unique
+    const newSlug = await this.slugManager.ensureUniqueSlug(potentialNewSlug);
+    
+    // Read the current note
+    const { metadata, content } = await this.fileManager.readNote(oldFullPath);
+    
+    // Create new file with new slug and updated title
+    const newFilename = `${newSlug}.md`;
+    const newFullPath = path.join(path.dirname(oldFullPath), newFilename);
+    const newRelPath = path.relative(process.cwd(), newFullPath).replace(/\\/g, '/');
+    
+    metadata.title = newTitle;
+    await this.fileManager.createNoteFromMetadata(newFullPath, metadata, content);
+    
+    // Update all notes that link to the old slug
+    const linkStats = this.indexManager.getLinkStats();
+    const backlinks = linkStats[oldSlug]?.inboundFrom || [];
+    
+    console.log(`NOTES-SERVICE: Renaming ${oldSlug} to ${newSlug}, updating ${backlinks.length} backlinks`);
+    
+    // Update all notes that reference the old slug
+    for (const backlinkSlug of backlinks) {
+      const backlinkPath = this.indexManager.titleIndex[backlinkSlug];
+      if (backlinkPath) {
+        const backlinkFullPath = path.join(process.cwd(), backlinkPath);
+        const { metadata: blMetadata, content: blContent } = await this.fileManager.readNote(backlinkFullPath);
+        
+        // Replace all instances of [[oldSlug]] with [[newSlug]]
+        const oldLinkPattern = new RegExp(`\\[\\[${this.escapeRegex(oldSlug)}\\]\\]`, 'g');
+        const updatedContent = blContent.replace(oldLinkPattern, `[[${newSlug}]]`);
+        
+        if (updatedContent !== blContent) {
+          console.log(`NOTES-SERVICE: Updating backlink in ${backlinkSlug}`);
+          await this.fileManager.updateNote(backlinkFullPath, updatedContent);
+          
+          // Update the backlink note's indexes
+          this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent);
+        }
+      }
+    }
+    
+    // Remove old note from indexes and file system
+    this.indexManager.removeFromIndex(oldFullPath);
+    await this.fileManager.deleteNote(oldFullPath);
+    
+    // Add new note to indexes
+    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, content);
+    this.indexManager.updateLinksForNote(newFullPath, content);
+    
+    // Move attachments if they exist
+    await this.fileManager.moveAttachments(oldSlug, newSlug);
+    
+    // Save updated indexes
+    await this.indexManager.saveIndexes();
+    
+    return {
+      ok: true,
+      oldSlug,
+      newSlug,
+      newPath: newRelPath,
+      linkStats: this.indexManager.getLinkStats()
+    };
+  }
+
+  /**
+   * Escape special regex characters
+   */
+  escapeRegex(string) {
+    return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /**
    * Delete a note and update indexes
    */
   async deleteNote(relPath) {

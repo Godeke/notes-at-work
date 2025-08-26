@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   readNote: (p) => ipcRenderer.invoke('read-note', p),
   createNote: (title) => ipcRenderer.invoke('create-note', title),
   saveNote: (p, body) => ipcRenderer.invoke('save-note', p, body),
+  renameNote: (path, newTitle) => ipcRenderer.invoke('rename-note', path, newTitle),
   search: (q) => ipcRenderer.invoke('search', q),
   rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data),

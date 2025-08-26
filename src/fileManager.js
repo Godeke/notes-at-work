@@ -80,6 +80,59 @@ class FileManager {
     await fs.rename(tmp, filepath);
   }
 
+  async updateNoteMetadata(filepath, metadata, content) {
+    metadata.updated_at = new Date().toISOString();
+    const frontLines = Object.entries(metadata)
+      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
+      .join('\n');
+    const finalContent = content || '';
+    const full = `---\n${frontLines}\n---\n${finalContent}`;
+    const dir = path.dirname(filepath);
+    const tmp = path.join(dir, `.tmp-${Date.now()}`);
+    await fs.writeFile(tmp, full, 'utf8');
+    await fs.rename(tmp, filepath);
+  }
+
+  async createNoteFromMetadata(filepath, metadata, content) {
+    await this.ensureDirs();
+    metadata.updated_at = new Date().toISOString();
+    if (!metadata.created_at) {
+      metadata.created_at = metadata.updated_at;
+    }
+    const frontLines = Object.entries(metadata)
+      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
+      .join('\n');
+    const finalContent = content || '';
+    const full = `---\n${frontLines}\n---\n${finalContent}`;
+    await fs.writeFile(filepath, full, 'utf8');
+    return filepath;
+  }
+
+  async moveAttachments(oldSlug, newSlug) {
+    const oldDir = path.join(this.settings.attachments_directory, oldSlug);
+    const newDir = path.join(this.settings.attachments_directory, newSlug);
+    
+    try {
+      // Check if old attachments directory exists
+      await fs.access(oldDir);
+      
+      // Create new directory and move files
+      await fs.mkdir(newDir, { recursive: true });
+      const files = await fs.readdir(oldDir);
+      
+      for (const file of files) {
+        const oldFile = path.join(oldDir, file);
+        const newFile = path.join(newDir, file);
+        await fs.rename(oldFile, newFile);
+      }
+      
+      // Remove old directory
+      await fs.rmdir(oldDir);
+    } catch (e) {
+      // Old directory doesn't exist or is empty, nothing to move
+    }
+  }
+
   async deleteNote(filepath) {
     await fs.unlink(filepath);
   }

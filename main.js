@@ -210,6 +210,17 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   return result;
 });
 
+ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
+  try {
+    const result = await notesService.renameNote(relPath, newTitle);
+    console.log('MAIN: Note renamed successfully:', result);
+    return result;
+  } catch (error) {
+    console.error('MAIN: Error renaming note:', error);
+    return { error: error.message };
+  }
+});
+
 function setupWatcher() {
   if (watcher) return;
   watcher = chokidar.watch(notesService.settings.notes_directory, { ignoreInitial: true, depth: 1 });
