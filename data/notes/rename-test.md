@@ -5,5 +5,5 @@ updated_at: 2025-08-26T21:35:43.055Z
 ---
 [[target]] has a new link now.
 
-![StarCitizen-Misc-Endeavor-Organics.jpg](data/attachments/fourth-note/StarCitizen-Misc-Endeavor-Organics.jpg)
+![StarCitizen-Misc-Endeavor-Organics.jpg](data/attachments/rename-test/StarCitizen-Misc-Endeavor-Organics.jpg)
 

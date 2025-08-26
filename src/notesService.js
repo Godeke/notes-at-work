@@ -216,13 +216,23 @@ class NotesService {
       }
     }
     
+    // Update attachment references in the renamed note's content
+    const updatedContent = this.updateAttachmentReferences(content, oldSlug, newSlug);
+    if (updatedContent !== content) {
+      console.log(`NOTES-SERVICE: Updating attachment references in renamed note ${newSlug}`);
+      await this.fileManager.updateNote(newFullPath, updatedContent);
+    }
+    
+    // Update attachment references in all other notes that might reference this note's attachments
+    await this.updateAllAttachmentReferences(oldSlug, newSlug);
+    
     // Remove old note from indexes and file system
     this.indexManager.removeFromIndex(oldFullPath);
     await this.fileManager.deleteNote(oldFullPath);
     
-    // Add new note to indexes
-    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, content);
-    this.indexManager.updateLinksForNote(newFullPath, content);
+    // Add new note to indexes (use updated content if it was modified)
+    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent);
+    this.indexManager.updateLinksForNote(newFullPath, updatedContent);
     
     // Move attachments if they exist
     await this.fileManager.moveAttachments(oldSlug, newSlug);
@@ -244,6 +254,50 @@ class NotesService {
    */
   escapeRegex(string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /**
+   * Update attachment references in content when a note is renamed
+   */
+  updateAttachmentReferences(content, oldSlug, newSlug) {
+    if (!content || oldSlug === newSlug) return content;
+    
+    // Pattern to match attachment references: ![alt](data/attachments/oldSlug/filename)
+    const attachmentPattern = new RegExp(
+      `(!\\[[^\\]]*\\]\\(data/attachments/)${this.escapeRegex(oldSlug)}(/[^)]+\\))`,
+      'g'
+    );
+    
+    return content.replace(attachmentPattern, `$1${newSlug}$2`);
+  }
+
+  /**
+   * Update attachment references across all notes that reference the old slug's attachments
+   */
+  async updateAllAttachmentReferences(oldSlug, newSlug) {
+    if (oldSlug === newSlug) return;
+    
+    // Get all notes to check for attachment references
+    const allNotes = Object.entries(this.indexManager.titleIndex);
+    
+    for (const [slug, notePath] of allNotes) {
+      const fullPath = path.join(process.cwd(), notePath);
+      const { metadata, content } = await this.fileManager.readNote(fullPath);
+      
+      // Check if this note has any attachment references to the old slug
+      const attachmentPattern = new RegExp(`data/attachments/${this.escapeRegex(oldSlug)}/`, 'g');
+      
+      if (attachmentPattern.test(content)) {
+        console.log(`NOTES-SERVICE: Updating attachment references in ${slug}`);
+        const updatedContent = this.updateAttachmentReferences(content, oldSlug, newSlug);
+        
+        if (updatedContent !== content) {
+          await this.fileManager.updateNote(fullPath, updatedContent);
+          // Update the note's indexes with the new content
+          this.indexManager.updateNoteTokensAndLinks(fullPath, metadata.title || slug, updatedContent);
+        }
+      }
+    }
   }
 
   /**
