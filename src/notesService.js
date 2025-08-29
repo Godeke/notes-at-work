@@ -17,6 +17,9 @@ class NotesService {
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       attachments_directory: path.join(process.cwd(), 'data', 'attachments')
     }, settings);
+    
+    // Calculate collection root from notes_directory by going up 2 levels (from data/notes to root)
+    this.collectionRoot = path.dirname(path.dirname(this.settings.notes_directory));
 
     this.fileManager = new FileManager({
       notes_directory: this.settings.notes_directory,
@@ -25,7 +28,8 @@ class NotesService {
     
     this.indexManager = new IndexManager({
       notes_directory: this.settings.notes_directory,
-      indexes_directory: this.settings.indexes_directory
+      indexes_directory: this.settings.indexes_directory,
+      collection_root: this.collectionRoot
     });
     
     this.searchManager = new SearchManager(this.indexManager);
@@ -61,7 +65,8 @@ class NotesService {
    * Read a note by its relative path
    */
   async readNote(relPath) {
-    const fullPath = path.join(process.cwd(), relPath);
+    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     return await this.fileManager.readNote(fullPath);
   }
 
@@ -75,7 +80,7 @@ class NotesService {
     // Update indexes after creating the note
     await this.rebuildIndexes();
     
-    const relPath = filepath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', '');
+    const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
     
     return {
       slug,
@@ -98,7 +103,7 @@ class NotesService {
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     await this.indexManager.saveIndexes();
     
-    const relPath = filepath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', '');
+    const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
     
     return {
       slug,
@@ -112,7 +117,8 @@ class NotesService {
    * Update an existing note's content
    */
   async updateNote(relPath, bodyContent) {
-    const fullPath = path.join(process.cwd(), relPath);
+    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const slug = path.basename(fullPath, '.md');
     
     console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
@@ -152,7 +158,8 @@ class NotesService {
    * Rename a note and update all backlinks
    */
   async renameNote(relPath, newTitle) {
-    const oldFullPath = path.join(process.cwd(), relPath);
+    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
+    const oldFullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const oldSlug = path.basename(oldFullPath, '.md');
     const potentialNewSlug = this.slugManager.slugify(newTitle);
     
@@ -199,7 +206,8 @@ class NotesService {
     for (const backlinkSlug of backlinks) {
       const backlinkPath = this.indexManager.titleIndex[backlinkSlug];
       if (backlinkPath) {
-        const backlinkFullPath = path.join(process.cwd(), backlinkPath);
+        // backlinkPath is now relative to collection root
+        const backlinkFullPath = path.join(this.collectionRoot, backlinkPath);
         const { metadata: blMetadata, content: blContent } = await this.fileManager.readNote(backlinkFullPath);
         
         // Replace all instances of [[oldSlug]] with [[newSlug]]
@@ -281,7 +289,8 @@ class NotesService {
     const allNotes = Object.entries(this.indexManager.titleIndex);
     
     for (const [slug, notePath] of allNotes) {
-      const fullPath = path.join(process.cwd(), notePath);
+      // notePath is now relative to collection root
+      const fullPath = path.join(this.collectionRoot, notePath);
       const { metadata, content } = await this.fileManager.readNote(fullPath);
       
       // Check if this note has any attachment references to the old slug
@@ -304,7 +313,8 @@ class NotesService {
    * Delete a note and update indexes
    */
   async deleteNote(relPath) {
-    const fullPath = path.join(process.cwd(), relPath);
+    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     
     // Remove from indexes first
     this.indexManager.removeFromIndex(fullPath);
@@ -359,9 +369,9 @@ class NotesService {
     }
     
     const storedPath = await this.fileManager.saveAttachment(noteSlug, fileBuffer, fileName);
-    const relPath = storedPath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', '');
+    const relPath = path.relative(this.collectionRoot, storedPath).replace(/\\/g, '/');
     const fileUrl = 'file:///' + storedPath.replace(/\\/g, '/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase() + ':/');
-    
+
     return { path: relPath, fileUrl };
   }
 
@@ -376,7 +386,7 @@ class NotesService {
     
     return files.map(f => {
       const fullPath = path.join(this.fileManager.settings.attachments_directory, noteSlug, f);
-      const relPath = fullPath.replace(/\\/g, '/').replace(process.cwd().replace(/\\/g, '/') + '/', '');
+      const relPath = path.relative(this.collectionRoot, fullPath).replace(/\\/g, '/');
       const fileUrl = 'file:///' + fullPath.replace(/\\/g, '/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase() + ':/');
       return { name: f, path: relPath, fileUrl };
     });

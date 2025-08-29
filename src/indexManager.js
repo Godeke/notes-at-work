@@ -6,7 +6,8 @@ class IndexManager {
   constructor(settings) {
     this.settings = Object.assign({
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
-      indexes_directory: path.join(process.cwd(), 'data', 'indexes')
+      indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
+      collection_root: process.cwd()
     }, settings || {});
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
@@ -75,7 +76,7 @@ class IndexManager {
 
   addToIndex(notePath, title, content) {
     const slug = path.basename(notePath, '.md');
-    this.titleIndex[slug] = path.relative(process.cwd(), notePath).replace(/\\/g, '/');
+    this.titleIndex[slug] = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
 
     const tokens = new Set([...this.tokenize(title), ...this.tokenize(content)]);
     for (const t of tokens) {
@@ -88,7 +89,7 @@ class IndexManager {
     const slug = path.basename(notePath, '.md');
     delete this.titleIndex[slug];
     for (const k of Object.keys(this.contentIndex)) {
-      this.contentIndex[k] = this.contentIndex[k].filter(p => p !== path.relative(process.cwd(), notePath).replace(/\\/g, '/'));
+      this.contentIndex[k] = this.contentIndex[k].filter(p => p !== path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/'));
       if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
     }
     
@@ -278,7 +279,7 @@ class IndexManager {
     
     for (const [slug, relPath] of Object.entries(this.titleIndex)) {
       try {
-        const fullPath = path.join(process.cwd(), relPath);
+        const fullPath = path.join(this.settings.collection_root, relPath);
         const raw = await fs.readFile(fullPath, 'utf8');
         let content = raw;
         if (raw.startsWith('---')) {
@@ -296,7 +297,7 @@ class IndexManager {
   // Rebuilds tokens + outbound edges only.
   updateNoteTokensAndLinks(notePath, title, content) {
     const slug = path.basename(notePath, '.md');
-    const rel = path.relative(process.cwd(), notePath).replace(/\\/g,'/');
+    const rel = path.relative(this.settings.collection_root, notePath).replace(/\\/g,'/');
     // Remove any existing token references for this note (but keep inbound relationships intact)
     for (const k of Object.keys(this.contentIndex)) {
       const arr = this.contentIndex[k].filter(p => p !== rel);

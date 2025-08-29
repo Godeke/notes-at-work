@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld('api', {
   linkStats: () => ipcRenderer.invoke('link-stats'),
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
   onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback()),
+  onCollectionChanged: (callback) => ipcRenderer.on('collection-changed', (event, data) => callback(data)),
+  
+  // Collection management API
+  getCurrentCollection: () => ipcRenderer.invoke('get-current-collection'),
+  openCollection: (path) => ipcRenderer.invoke('open-collection', path),
+  validateCollection: (path) => ipcRenderer.invoke('validate-collection', path),
   
   // UI Automation API for testing
   uiGetState: () => ipcRenderer.invoke('ui-get-state'),

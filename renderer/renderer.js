@@ -90,6 +90,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const linkSuggestEl = document.getElementById('linkSuggest');
   const backlinksBody = document.getElementById('backlinks-body');
   const editorCtxMenu = document.getElementById('editorCtxMenu');
+  const collectionPathEl = document.getElementById('collectionPath');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -111,10 +112,25 @@ window.addEventListener('DOMContentLoaded', () => {
   window.slugToPath = {};
   window.dirty = false;
   
-  // Helper functions to update global state for automation
-  function updateGlobalLinkStats(newStats) {
-    linkStats = newStats;
-    window.linkStats = linkStats;
+  // Function to update collection display
+  async function updateCollectionDisplay() {
+    try {
+      const collectionInfo = await window.api.getCurrentCollection();
+      if (collectionInfo.path) {
+        const displayPath = collectionInfo.path.length > 40 
+          ? '...' + collectionInfo.path.slice(-37)
+          : collectionInfo.path;
+        collectionPathEl.textContent = displayPath;
+        collectionPathEl.title = collectionInfo.path;
+      } else {
+        collectionPathEl.textContent = 'Default Collection';
+        collectionPathEl.title = 'Using default collection';
+      }
+    } catch (error) {
+      collectionPathEl.textContent = 'Collection Error';
+      collectionPathEl.title = 'Error loading collection info';
+      log('Error updating collection display: ' + error.message);
+    }
   }
   
   function updateGlobalCurrentPath(path) {
@@ -130,6 +146,11 @@ window.addEventListener('DOMContentLoaded', () => {
   function updateGlobalDirty(isDirty) {
     dirty = isDirty;
     window.dirty = dirty;
+  }
+  
+  function updateGlobalLinkStats(stats) {
+    linkStats = stats;
+    window.linkStats = linkStats;
   }
 
   let currentPath = null;
@@ -628,7 +649,13 @@ window.addEventListener('DOMContentLoaded', () => {
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
   renameBtn.disabled = true;
-  if (window.api) { loadNotes(); log('Ready'); } else { log('window.api missing'); }
+  if (window.api) { 
+    updateCollectionDisplay();
+    loadNotes(); 
+    log('Ready'); 
+  } else { 
+    log('window.api missing'); 
+  }
 
   // Listen for menu commands from main process
   if (window.api && window.api.onMenuCommand) {
@@ -644,6 +671,42 @@ window.addEventListener('DOMContentLoaded', () => {
     window.api.onIndexesRebuilt(() => {
       loadNotes();
       log('Indexes rebuilt from menu');
+    });
+  }
+
+  // Listen for collection changes
+  if (window.api && window.api.onCollectionChanged) {
+    window.api.onCollectionChanged((data) => {
+      log(`Collection changed to: ${data.collection}`);
+      if (data.validation && data.validation.message) {
+        log(`Collection info: ${data.validation.message}`);
+      }
+      
+      // Reset current state
+      currentPath = null;
+      updateGlobalCurrentPath(null);
+      dirty = false;
+      updateGlobalDirty(false);
+      
+      // Clear editor
+      editorEl.value = '';
+      editorEl.disabled = true;
+      previewEl.innerHTML = '';
+      noteTitleEl.textContent = '';
+      backlinksBody.textContent = 'None';
+      
+      // Update UI
+      saveBtn.disabled = true;
+      renameBtn.disabled = true;
+      attachBtn.disabled = true;
+      autosaveStatus.textContent = 'Idle';
+      
+      // Update collection display
+      updateCollectionDisplay();
+      
+      // Reload notes from new collection
+      loadNotes();
+      log('Collection switched successfully');
     });
   }
 

@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
 const path = require('path');
 const NotesService = require('./src/notesService');
+const ConfigManager = require('./src/configManager');
 const chokidar = require('chokidar');
 
 const fs = require('fs');
@@ -43,7 +44,8 @@ ipcMain.on('renderer-log-message', (event, { level, message }) => {
 });
 
 let win;
-const notesService = new NotesService();
+let notesService;
+const configManager = new ConfigManager();
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 
@@ -53,6 +55,32 @@ console.log('MAIN: Log file path:', logFile);
 
 async function createWindow() {
   console.log('MAIN: createWindow called');
+  
+  // Load configuration
+  await configManager.loadConfig();
+  
+  // Initialize with current collection or default
+  const currentCollection = configManager.getCurrentCollection();
+  if (currentCollection) {
+    console.log('MAIN: Using collection:', currentCollection);
+    try {
+      const validation = await configManager.validateCollection(currentCollection);
+      if (validation.valid) {
+        const collectionPaths = configManager.getCollectionPaths(currentCollection);
+        notesService = new NotesService(collectionPaths);
+      } else {
+        console.warn('MAIN: Current collection invalid:', validation.error);
+        notesService = await initializeDefaultCollection();
+      }
+    } catch (error) {
+      console.error('MAIN: Error with current collection:', error);
+      notesService = await initializeDefaultCollection();
+    }
+  } else {
+    console.log('MAIN: No current collection, using default');
+    notesService = await initializeDefaultCollection();
+  }
+  
   await notesService.initialize();
   console.log('MAIN: NotesService initialized');
   
@@ -84,11 +112,62 @@ async function createWindow() {
   setupWatcher();
 }
 
+async function initializeDefaultCollection() {
+  const defaultPath = process.cwd();
+  console.log('MAIN: Initializing default collection at:', defaultPath);
+  
+  try {
+    // Check if this is the original project structure (has data/notes already)
+    const originalNotesPath = path.join(defaultPath, 'data', 'notes');
+    const fs = require('fs').promises;
+    
+    try {
+      await fs.access(originalNotesPath);
+      // Original structure exists, use original paths
+      console.log('MAIN: Using original project structure');
+      return new NotesService({
+        notes_directory: originalNotesPath,
+        indexes_directory: path.join(defaultPath, 'data', 'indexes'),
+        attachments_directory: path.join(defaultPath, 'data', 'attachments')
+      });
+    } catch (accessError) {
+      // Original structure doesn't exist, treat as a new collection
+      console.log('MAIN: Treating as new collection');
+      await configManager.setCurrentCollection(defaultPath);
+      const collectionPaths = configManager.getCollectionPaths(defaultPath);
+      return new NotesService(collectionPaths);
+    }
+  } catch (error) {
+    console.error('MAIN: Failed to initialize default collection:', error);
+    // Fallback to original behavior
+    return new NotesService();
+  }
+}
+
 function createMenu() {
+  // Build recent collections submenu
+  const recentCollections = configManager.getRecentCollections();
+  const recentSubmenu = recentCollections.length > 0 
+    ? recentCollections.map(collectionPath => ({
+        label: path.basename(collectionPath) + ` (${collectionPath})`,
+        click: () => openCollection(collectionPath)
+      }))
+    : [{ label: 'No recent collections', enabled: false }];
+
   const template = [
     {
       label: 'File',
       submenu: [
+        {
+          label: 'Open Collection...',
+          accelerator: 'CmdOrCtrl+O',
+          click: openCollectionDialog
+        },
+        {
+          label: 'Recent Collections',
+          submenu: recentSubmenu
+        },
+        { type: 'separator' },
         {
           label: 'Rebuild Index',
           accelerator: 'CmdOrCtrl+R',
@@ -182,7 +261,103 @@ function createMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-app.whenReady().then(createWindow);
+async function openCollectionDialog() {
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Open Notes Collection',
+    properties: ['openDirectory'],
+    message: 'Select a folder to use as a notes collection'
+  });
+
+  if (!result.canceled && result.filePaths.length > 0) {
+    const selectedPath = result.filePaths[0];
+    await openCollection(selectedPath);
+  }
+}
+
+async function openCollection(collectionPath) {
+  try {
+    console.log('MAIN: Opening collection:', collectionPath);
+    
+    // Validate the collection
+    const validation = await configManager.validateCollection(collectionPath);
+    if (!validation.valid) {
+      await dialog.showErrorBox(
+        'Invalid Collection', 
+        `Cannot open collection: ${validation.error}`
+      );
+      return;
+    }
+
+    // Show validation message if needed
+    if (validation.message) {
+      const response = await dialog.showMessageBox(win, {
+        type: validation.isEmpty ? 'question' : 'info',
+        title: 'Collection Status',
+        message: validation.message,
+        buttons: validation.isEmpty ? ['Initialize Collection', 'Cancel'] : ['OK'],
+        defaultId: 0
+      });
+
+      if (validation.isEmpty && response.response !== 0) {
+        return; // User cancelled initialization
+      }
+    }
+
+    // Initialize if needed
+    if (validation.isEmpty) {
+      await configManager.initializeCollection(collectionPath);
+    }
+
+    // Set as current collection
+    await configManager.setCurrentCollection(collectionPath);
+
+    // Stop current watcher
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+
+    // Create new NotesService with the collection paths
+    const collectionPaths = configManager.getCollectionPaths(collectionPath);
+    notesService = new NotesService(collectionPaths);
+    await notesService.initialize();
+
+    // Update menu to reflect new recent collections
+    createMenu();
+
+    // Restart watcher for new collection
+    setupWatcher();
+
+    // Notify renderer to refresh
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('collection-changed', {
+        collection: collectionPath,
+        validation: validation
+      });
+    }
+
+    console.log('MAIN: Collection switched successfully');
+
+  } catch (error) {
+    console.error('MAIN: Error opening collection:', error);
+    await dialog.showErrorBox(
+      'Error Opening Collection', 
+      `Failed to open collection: ${error.message}`
+    );
+  }
+}
+
+app.whenReady().then(async () => {
+  // Ensure user data directory exists
+  try {
+    const userDataPath = app.getPath('userData');
+    console.log('MAIN: User data path:', userDataPath);
+  } catch (error) {
+    console.error('MAIN: Error setting up user data path:', error);
+  }
+  
+  await createWindow();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
@@ -202,7 +377,7 @@ ipcMain.handle('create-note', async (e, title) => {
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
-  const fullPath = path.resolve(path.join(process.cwd(), relPath));
+  const fullPath = path.resolve(path.join(notesService.settings.notes_directory, path.basename(relPath)));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal save for:', fullPath);
   const result = await notesService.updateNote(relPath, bodyContent);
@@ -223,8 +398,14 @@ ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
 
 function setupWatcher() {
   if (watcher) return;
+  if (!notesService || !notesService.settings) return;
+  
   watcher = chokidar.watch(notesService.settings.notes_directory, { ignoreInitial: true, depth: 1 });
-  const toRel = p => p.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', '');
+  const toRel = p => {
+    const notesDir = notesService.settings.notes_directory;
+    const relativePath = path.relative(notesDir, p).replace(/\\/g, '/');
+    return `data/notes/${relativePath}`;
+  };
   watcher.on('change', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
     // Ignore very recent internal save (within 1.5s)
@@ -253,7 +434,9 @@ async function handleFileAddOrChange(filePath, channel) {
   try {
     const result = await notesService.handleExternalFileChange(filePath, 'change');
     if (result.updated && win && !win.isDestroyed()) {
-      win.webContents.send(channel, filePath.replace(/\\/g,'/').replace(process.cwd().replace(/\\/g,'/') + '/', ''));
+      const notesDir = notesService.settings.notes_directory;
+      const relativePath = path.relative(notesDir, filePath).replace(/\\/g, '/');
+      win.webContents.send(channel, `data/notes/${relativePath}`);
     }
   } catch (e) {
     // swallow
@@ -311,6 +494,23 @@ ipcMain.handle('open-attachment', async (e, relPath) => {
 });
 
 // ========== UI AUTOMATION HANDLERS FOR TESTING ==========
+
+// Collection management handlers
+ipcMain.handle('get-current-collection', async () => {
+  return {
+    path: configManager.getCurrentCollection(),
+    recent: configManager.getRecentCollections()
+  };
+});
+
+ipcMain.handle('open-collection', async (e, collectionPath) => {
+  await openCollection(collectionPath);
+  return { success: true };
+});
+
+ipcMain.handle('validate-collection', async (e, collectionPath) => {
+  return await configManager.validateCollection(collectionPath);
+});
 
 // Get current UI state
 ipcMain.handle('ui-get-state', async () => {
