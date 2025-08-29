@@ -210,8 +210,34 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function renderPreview(){
-    if(!mdInstance) return;
-    previewEl.innerHTML = mdInstance.render(editorEl.value || '');
+    if(!mdInstance) {
+      log('renderPreview: markdown-it instance not available!');
+      return;
+    }
+    
+    const markdown = editorEl.value || '';
+    log('renderPreview: Input markdown length:', markdown.length);
+    
+    // Check if there are image references in the markdown
+    const imageMatches = markdown.match(/!\[([^\]]*)\]\(([^)]+)\)/g);
+    if (imageMatches) {
+      log('renderPreview: Found image markdown:', imageMatches);
+    } else {
+      log('renderPreview: No image markdown found in input');
+    }
+    
+    const html = mdInstance.render(markdown);
+    log('renderPreview: Rendered HTML length:', html.length);
+    
+    // Check if images were rendered as HTML
+    const imgMatches = html.match(/<img[^>]*>/g);
+    if (imgMatches) {
+      log('renderPreview: Found img tags in HTML:', imgMatches);
+    } else {
+      log('renderPreview: No img tags found in rendered HTML');
+    }
+    
+    previewEl.innerHTML = html;
     enhancePreviewLinks();
     await fixAttachmentImages();
   }
@@ -1018,19 +1044,87 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function fixAttachmentImages(){
     // Convert relative attachment paths to file:// URLs for proper display
-    const images = previewEl.querySelectorAll('img');
-    if (images.length === 0) return;
-    
+    log('fixAttachmentImages: Starting image fix process');
+    let images = previewEl.querySelectorAll('img');
+    log(`Images found in preview: ${images.length}`);
+
+    // Fallback: if no <img> tags but raw markdown image syntax exists, convert manually
+    if (images.length === 0) {
+      const htmlSample = previewEl.innerHTML.substring(0, 500);
+      log('No <img> tags. Preview HTML sample:', htmlSample);
+      const rawMarkdownPattern = /!\[[^\]]*\]\([^\)]+\)/;
+      if (rawMarkdownPattern.test(previewEl.textContent)) {
+        log('Raw image markdown detected in preview text. Applying fallback conversion.');
+        // Walk text nodes and replace patterns with img elements
+        const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, null);
+        const toProcess = [];
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+            if (/!\[[^\]]*\]\([^\)]+\)/.test(node.nodeValue)) toProcess.push(node);
+        }
+        toProcess.forEach(node => {
+          const frag = document.createDocumentFragment();
+          const parts = node.nodeValue.split(/(!\[[^\]]*\]\([^\)]+\))/g);
+          parts.forEach(part => {
+            if (/^!\[[^\]]*\]\([^\)]+\)$/.test(part)) {
+              const m = part.match(/^!\[([^\]]*)\]\(([^\)]+)\)$/);
+              if (m) {
+                const alt = m[1];
+                const src = m[2];
+                const img = document.createElement('img');
+                img.alt = alt;
+                img.src = src;
+                img.style.maxWidth = '300px';
+                img.style.display = 'block';
+                img.style.margin = '8px 0';
+                frag.appendChild(img);
+              } else {
+                frag.appendChild(document.createTextNode(part));
+              }
+            } else if (part) {
+              frag.appendChild(document.createTextNode(part));
+            }
+          });
+          node.parentNode.replaceChild(frag, node);
+        });
+        images = previewEl.querySelectorAll('img');
+        log(`Fallback conversion complete. New image count: ${images.length}`);
+      } else {
+        log('No raw markdown image patterns found in preview text.');
+      }
+    }
+
+    if (images.length === 0) return; // still nothing to do
+
     try {
       const workspacePath = await window.api.getWorkspacePath();
-      images.forEach(img => {
+      log(`Workspace path: ${workspacePath}`);
+      
+      images.forEach((img, index) => {
         const src = img.getAttribute('src');
-        if (src && src.startsWith('data/attachments/')) {
-          // Convert relative path to absolute file:// URL
-          const absolutePath = workspacePath + '/' + src;
+        log(`Image ${index + 1}: initial src="${src}"`);
+        if (!src) return;
+
+        // Only adjust if this is a relative attachment path
+        if (src.startsWith('data/attachments/')) {
+          const absolutePath = workspacePath.replace(/\\/g, '/') + '/' + src;
           const fileUrl = 'file:///' + absolutePath.replace(/\\/g, '/');
+          log(`Converting relative path -> ${fileUrl}`);
           img.setAttribute('src', fileUrl);
-          log(`Fixed image path: ${src} -> ${fileUrl}`);
+        } else if (/^[A-Za-z]:\\|^[A-Za-z]:\//.test(src)) {
+          // Absolute Windows path accidentally present without file:/// prefix
+          const normalized = 'file:///' + src.replace(/\\/g, '/');
+          log(`Normalizing bare absolute path to file URL: ${normalized}`);
+          img.setAttribute('src', normalized);
+        } else if (src.startsWith('file:/') && !src.startsWith('file:///')) {
+          // Ensure triple slash
+            const fixed = src.replace(/^file:\/+/, 'file:///');
+            if (fixed !== src) {
+              log(`Fixing malformed file URL: ${src} -> ${fixed}`);
+              img.setAttribute('src', fixed);
+            }
+        } else {
+          log(`Image ${index + 1} src does not need modification.`);
         }
       });
     } catch (err) {
