@@ -172,7 +172,7 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
+  function createMdInstance() { return window.markdownit && window.markdownit({ html:true, linkify:true, typographer:true }); }
   let mdInstance = createMdInstance();
   if (!mdInstance) {
     log('ERROR: markdown-it not loaded!');
@@ -209,11 +209,11 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch(e){ log('loadNotes error: ' + e.message); }
   }
 
-  function renderPreview(){
+  async function renderPreview(){
     if(!mdInstance) return;
     previewEl.innerHTML = mdInstance.render(editorEl.value || '');
-  enhancePreviewLinks();
-  fixAttachmentImages();
+    enhancePreviewLinks();
+    await fixAttachmentImages();
   }
 
   async function openNote(relPath){ // Load a note into editor
@@ -229,7 +229,7 @@ window.addEventListener('DOMContentLoaded', () => {
       updateGlobalDirty(false);
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Idle';
-      renderPreview();
+      await renderPreview();
       log('Opened note ' + relPath);
       
       const slug = relPath.split('/').pop().replace(/\.md$/,'');
@@ -368,7 +368,7 @@ window.addEventListener('DOMContentLoaded', () => {
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
     log('Input event: rendering preview and scheduling autosave');
-    renderPreview();
+    renderPreview(); // async but no need to await in input handler
     scheduleAutosave();
     handleLinkSuggestion();
   });
@@ -590,10 +590,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const relPath = res.path;
     const fileUrl = res.fileUrl;
   const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-  const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+  const snippet = isImage ? `![${file.name}](${fileUrl})` : `[${file.name}](${relPath})`;
   // Append markdown reference at end
   editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
-        renderPreview();
+        await renderPreview();
         dirty = true;
         await window.api.saveNote(currentPath, editorEl.value);
         dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
@@ -631,9 +631,9 @@ window.addEventListener('DOMContentLoaded', () => {
   const relPath = res.path;
   const fileUrl = res.fileUrl;
         const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-        const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+        const snippet = isImage ? `![${file.name}](${fileUrl})` : `[${file.name}](${relPath})`;
         editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
-        renderPreview();
+        await renderPreview();
         dirty = true;
       } catch (err) {
         log('Drop attach failed: ' + err.message);
@@ -733,7 +733,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   function applyLinePrefix(prefix){
@@ -750,7 +750,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.value = val.slice(0,lineStart) + prefix + val.slice(lineStart);
       editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
     }
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   // Inline functions for context menu actions (no toolbar buttons now)
@@ -769,7 +769,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave();
+    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
   function doImage(){
     if(editorEl.disabled) return;
@@ -1016,15 +1016,26 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function fixAttachmentImages(){
-    // Images inserted use repo-root relative paths (data/attachments/...).
-    // From index.html (in /renderer/) they need a ../ prefix to resolve.
-    previewEl.querySelectorAll('img').forEach(img => {
-      const src = img.getAttribute('src');
-      if(src && /^data\/attachments\//.test(src) && !src.startsWith('../')){
-        img.src = '../' + src;
-      }
-    });
+  async function fixAttachmentImages(){
+    // Convert relative attachment paths to file:// URLs for proper display
+    const images = previewEl.querySelectorAll('img');
+    if (images.length === 0) return;
+    
+    try {
+      const workspacePath = await window.api.getWorkspacePath();
+      images.forEach(img => {
+        const src = img.getAttribute('src');
+        if (src && src.startsWith('data/attachments/')) {
+          // Convert relative path to absolute file:// URL
+          const absolutePath = workspacePath + '/' + src;
+          const fileUrl = 'file:///' + absolutePath.replace(/\\/g, '/');
+          img.setAttribute('src', fileUrl);
+          log(`Fixed image path: ${src} -> ${fileUrl}`);
+        }
+      });
+    } catch (err) {
+      log(`Error fixing image paths: ${err.message}`);
+    }
   }
 
   function handleLinkSuggestion(){
@@ -1101,7 +1112,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const newPos = before.length + insertion.length;
     editorEl.selectionStart = editorEl.selectionEnd = newPos;
     closeLinkSuggest();
-    renderPreview();
+    renderPreview(); // async but no await needed for immediate UI
     dirty = true; saveBtn.disabled=false; scheduleAutosave();
   }
 

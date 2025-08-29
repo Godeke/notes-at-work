@@ -493,6 +493,11 @@ ipcMain.handle('open-attachment', async (e, relPath) => {
   } catch { return false; }
 });
 
+// Get workspace path for file:// URL construction
+ipcMain.handle('get-workspace-path', async () => {
+  return process.cwd();
+});
+
 // ========== UI AUTOMATION HANDLERS FOR TESTING ==========
 
 // Collection management handlers
