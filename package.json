@@ -14,13 +14,13 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "js-yaml": "^4.1.0",
-    "markdown-it": "^13.0.1",
-    "highlight.js": "^11.8.0",
     "chokidar": "^3.5.3",
-    "electron": "^29.0.0"
+    "electron": "^38.0.0",
+    "highlight.js": "^11.8.0",
+    "js-yaml": "^4.1.0",
+    "markdown-it": "^13.0.1"
   },
   "devDependencies": {
-    "jest": "^29.6.1"
+    "jest": "^0.1.40"
   }
 }
