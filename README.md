@@ -14,6 +14,12 @@ What I added:
 - Jest unit tests for slug and index manager
  - Minimal Electron prototype (`main.js`, `preload.js`, `renderer/`)
 
+How to safely update packages (avoiding the most blatent supply chain attacks):
+`npm install -g npm-check-updates`  - Once, installs the ncu utility.
+`ncu --cooldown 15` - Lists updates
+`ncu --cooldown 15 -u` - Updates the package.json those valid packages.
+`npm install` - Instead of npm update, which would pull the bleeding edge.
+
 How to run tests:
 
 ```powershell
