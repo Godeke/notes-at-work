@@ -66,7 +66,7 @@ describe('IndexManager backlinks persistence', () => {
     await newManager.loadIndexes();
     
     // The link graph should be preserved exactly
-    expect(newManager.linkGraph.outbound['test2']).toContain('test1');
-    expect(newManager.linkGraph.inbound['test1']).toContain('test2');
+    expect(newManager.forwardLinks['test2']).toContain('test1');
+    expect(newManager.backLinks['test1']).toContain('test2');
   });
 });
