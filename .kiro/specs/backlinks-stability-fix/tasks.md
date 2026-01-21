@@ -19,13 +19,13 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Add logging to track backlinks state before/after
     - _Requirements: 1.1, 1.2, 1.3_
   
-  - [ ]* 1.3 Write unit test for the specific bug scenario
+  - [ ] 1.3 Write unit test for the specific bug scenario
     - Create test: note-a is linked to by note-b
     - Edit note-a and save
     - Verify note-a still has backlink from note-b
     - _Requirements: 1.1_
   
-  - [ ]* 1.4 Write property test for inbound backlinks preservation
+  - [ ] 1.4 Write property test for inbound backlinks preservation
     - **Property 1: Inbound Backlinks Preservation During Edit**
     - **Validates: Requirements 1.1, 1.3, 3.3**
 
@@ -44,14 +44,14 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Log validation errors with diagnostic information
     - _Requirements: 5.1, 5.2, 5.5_
   
-  - [ ]* 2.3 Write unit tests for validation function
+  - [ ] 2.3 Write unit tests for validation function
     - Test detection of bidirectional inconsistency
     - Test detection of dangling references
     - Test detection of duplicate entries
     - Test validation of valid graphs (should pass)
     - _Requirements: 2.1, 5.1, 5.2_
   
-  - [ ]* 2.4 Write property test for bidirectional consistency
+  - [ ] 2.4 Write property test for bidirectional consistency
     - **Property 2: Bidirectional Consistency**
     - **Validates: Requirements 2.1, 2.4, 3.1, 3.4**
 
