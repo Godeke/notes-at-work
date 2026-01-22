@@ -6,26 +6,26 @@ This implementation plan fixes the critical backlinks stability issue where inbo
 
 ## Tasks
 
-- [ ] 1. Fix core backlinks preservation bug in IndexManager
-  - [ ] 1.1 Add preserveInboundBacklinks and restoreInboundBacklinks methods to IndexManager
+- [x] 1. Fix core backlinks preservation bug in IndexManager
+  - [x] 1.1 Add preserveInboundBacklinks and restoreInboundBacklinks methods to IndexManager
     - Implement preserveInboundBacklinks(slug) to capture current inbound backlinks
     - Implement restoreInboundBacklinks(slug, preserved) to restore captured backlinks
     - Add unit tests for these helper methods
     - _Requirements: 1.1, 1.2, 1.3_
   
-  - [ ] 1.2 Modify updateNoteTokensAndLinks to preserve inbound backlinks
+  - [x] 1.2 Modify updateNoteTokensAndLinks to preserve inbound backlinks
     - Call preserveInboundBacklinks before updating links
     - Call restoreInboundBacklinks after updateLinksForNote
     - Add logging to track backlinks state before/after
     - _Requirements: 1.1, 1.2, 1.3_
   
-  - [ ] 1.3 Write unit test for the specific bug scenario
+  - [x] 1.3 Write unit test for the specific bug scenario
     - Create test: note-a is linked to by note-b
     - Edit note-a and save
     - Verify note-a still has backlink from note-b
     - _Requirements: 1.1_
   
-  - [ ] 1.4 Write property test for inbound backlinks preservation
+  - [x] 1.4 Write property test for inbound backlinks preservation
     - **Property 1: Inbound Backlinks Preservation During Edit**
     - **Validates: Requirements 1.1, 1.3, 3.3**
 
@@ -73,31 +73,31 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
 
 - [ ] 5. Implement remaining property-based tests
-  - [ ]* 5.1 Write property test for link removal consistency
+  - [ ] 5.1 Write property test for link removal consistency
     - **Property 3: Link Removal Consistency**
     - **Validates: Requirements 2.2, 3.2**
   
-  - [ ]* 5.2 Write property test for note deletion cleanup
+  - [ ] 5.2 Write property test for note deletion cleanup
     - **Property 4: Note Deletion Cleanup**
     - **Validates: Requirements 2.3**
   
-  - [ ]* 5.3 Write property test for round-trip persistence
+  - [ ] 5.3 Write property test for round-trip persistence
     - **Property 5: Round-Trip Persistence**
     - **Validates: Requirements 1.5, 3.5**
   
-  - [ ]* 5.4 Write property test for outbound links update only
+  - [ ] 5.4 Write property test for outbound links update only
     - **Property 6: Outbound Links Update Only**
     - **Validates: Requirements 1.2**
   
-  - [ ]* 5.5 Write property test for persistence after edit
+  - [ ] 5.5 Write property test for persistence after edit
     - **Property 7: Persistence After Edit**
     - **Validates: Requirements 1.4**
   
-  - [ ]* 5.6 Write property test for complete linkStats from API
+  - [ ] 5.6 Write property test for complete linkStats from API
     - **Property 8: Complete LinkStats from API**
     - **Validates: Requirements 4.1, 4.2, 4.3**
   
-  - [ ]* 5.7 Write property test for validation before save
+  - [ ] 5.7 Write property test for validation before save
     - **Property 9: Validation Before Save**
     - **Validates: Requirements 5.1, 5.2**
 
@@ -124,7 +124,7 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Attempt repair if validation fails
     - _Requirements: 5.5_
   
-  - [ ]* 7.4 Write unit tests for NotesService validation
+  - [ ] 7.4 Write unit tests for NotesService validation
     - Test validateLinkStats with valid data
     - Test validateLinkStats with invalid data
     - Test updateNote returns valid linkStats
@@ -153,7 +153,7 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Trust backend responses directly
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
   
-  - [ ]* 8.4 Test UI with simplified code
+  - [ ] 8.4 Test UI with simplified code
     - Manually test note editing preserves backlinks in UI
     - Manually test autosave updates backlinks correctly
     - Manually test note creation updates backlinks
@@ -201,7 +201,6 @@ This implementation plan fixes the critical backlinks stability issue where inbo
 
 ## Notes
 
-- Tasks marked with `*` are optional and can be skipped for faster MVP
 - Each task references specific requirements for traceability
 - Checkpoints ensure incremental validation
 - Property tests validate universal correctness properties with 100+ iterations

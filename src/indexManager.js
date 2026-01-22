@@ -293,11 +293,47 @@ class IndexManager {
     }
   }
 
+  /**
+   * Preserve inbound backlinks for a note before updating.
+   * This captures the current list of notes that link TO this note.
+   * @param {string} slug - The note slug
+   * @returns {string[]} Array of slugs that link to this note
+   */
+  preserveInboundBacklinks(slug) {
+    // Return a copy of the current inbound backlinks array
+    const inbound = this.backLinks[slug] || [];
+    return [...inbound];
+  }
+
+  /**
+   * Restore inbound backlinks for a note after updating.
+   * This ensures that notes linking TO this note are preserved during updates.
+   * @param {string} slug - The note slug
+   * @param {string[]} preserved - The preserved inbound backlinks array
+   */
+  restoreInboundBacklinks(slug, preserved) {
+    // Restore the preserved inbound backlinks
+    if (preserved && preserved.length > 0) {
+      this.backLinks[slug] = [...preserved];
+    } else if (preserved && preserved.length === 0) {
+      // If there were no inbound backlinks, ensure the entry exists but is empty
+      this.backLinks[slug] = [];
+    }
+    // If preserved is null/undefined, don't modify backLinks[slug]
+  }
+
   // Incremental update for a note without destroying inbound backlinks pointing TO this note.
   // Rebuilds tokens + outbound edges only.
   updateNoteTokensAndLinks(notePath, title, content) {
     const slug = path.basename(notePath, '.md');
     const rel = path.relative(this.settings.collection_root, notePath).replace(/\\/g,'/');
+    
+    // CRITICAL: Preserve inbound backlinks before updating
+    console.log(`INDEX-MANAGER: updateNoteTokensAndLinks called for ${slug}`);
+    console.log(`INDEX-MANAGER: BEFORE preserve - ${slug} backlinks:`, this.backLinks[slug]);
+    const preservedInbound = this.preserveInboundBacklinks(slug);
+    console.log(`INDEX-MANAGER: Preserved inbound backlinks for ${slug}:`, preservedInbound);
+    
     // Remove any existing token references for this note (but keep inbound relationships intact)
     for (const k of Object.keys(this.contentIndex)) {
       const arr = this.contentIndex[k].filter(p => p !== rel);
@@ -311,8 +347,16 @@ class IndexManager {
       if (!this.contentIndex[t]) this.contentIndex[t] = [];
       if (!this.contentIndex[t].includes(rel)) this.contentIndex[t].push(rel);
     }
+    
     // Update outbound/inbound edges for this note using fast backlinks
     this.updateLinksForNote(notePath, content);
+    
+    // CRITICAL: Restore inbound backlinks after updating
+    console.log(`INDEX-MANAGER: BEFORE restore - ${slug} backlinks:`, this.backLinks[slug]);
+    this.restoreInboundBacklinks(slug, preservedInbound);
+    console.log(`INDEX-MANAGER: AFTER restore - ${slug} backlinks:`, this.backLinks[slug]);
+    console.log(`INDEX-MANAGER: Verification - preserved matches restored:`, 
+      JSON.stringify(preservedInbound) === JSON.stringify(this.backLinks[slug]));
   }
 }
 
