@@ -42,6 +42,36 @@ class NotesService {
    */
   async initialize() {
     await this.indexManager.loadIndexes();
+    
+    // Validate indexes after loading
+    const validation = this.indexManager.validateLinkGraph();
+    console.log('NOTES-SERVICE: Link graph validation after loading:', validation);
+    
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: Link graph validation FAILED after loading indexes');
+      console.error('NOTES-SERVICE: Validation errors:', validation.errors);
+      
+      // Attempt repair by rebuilding indexes
+      console.log('NOTES-SERVICE: Attempting to repair by rebuilding indexes...');
+      try {
+        await this.indexManager.rebuildIndexes();
+        
+        // Validate again after rebuild
+        const rebuildValidation = this.indexManager.validateLinkGraph();
+        console.log('NOTES-SERVICE: Link graph validation after rebuild:', rebuildValidation);
+        
+        if (rebuildValidation.valid) {
+          console.log('NOTES-SERVICE: Repair successful, indexes rebuilt and validated');
+        } else {
+          console.error('NOTES-SERVICE: Repair failed, validation still failing after rebuild:', rebuildValidation.errors);
+        }
+      } catch (repairError) {
+        console.error('NOTES-SERVICE: Repair attempt failed with error:', repairError);
+      }
+    } else {
+      console.log('NOTES-SERVICE: Link graph validation passed');
+    }
+    
     // Persist any structural repairs to link graph
     await this.indexManager.saveIndexes();
   }
@@ -147,6 +177,48 @@ class NotesService {
     
     const finalLinkStats = this.indexManager.getLinkStats();
     console.log(`NOTES-SERVICE: FINAL - ${slug} linkStats:`, finalLinkStats[slug]);
+    
+    // Validate linkStats before returning to frontend
+    const validation = this.validateLinkStats(finalLinkStats);
+    console.log(`NOTES-SERVICE: LinkStats validation result:`, validation);
+    
+    if (!validation.valid) {
+      console.error(`NOTES-SERVICE: LinkStats validation failed for ${slug}:`, validation.errors);
+      
+      // Attempt recovery by rebuilding indexes
+      console.log(`NOTES-SERVICE: Attempting recovery by rebuilding indexes...`);
+      try {
+        await this.indexManager.rebuildIndexes();
+        await this.indexManager.saveIndexes();
+        
+        const recoveredLinkStats = this.indexManager.getLinkStats();
+        const recoveryValidation = this.validateLinkStats(recoveredLinkStats);
+        
+        if (recoveryValidation.valid) {
+          console.log(`NOTES-SERVICE: Recovery successful, returning recovered linkStats`);
+          return {
+            ok: true,
+            linkStats: recoveredLinkStats,
+            recovered: true
+          };
+        } else {
+          console.error(`NOTES-SERVICE: Recovery failed, validation still failing:`, recoveryValidation.errors);
+          return {
+            ok: false,
+            error: 'LinkStats validation failed after recovery attempt',
+            validationErrors: recoveryValidation.errors
+          };
+        }
+      } catch (recoveryError) {
+        console.error(`NOTES-SERVICE: Recovery attempt threw error:`, recoveryError);
+        return {
+          ok: false,
+          error: 'LinkStats validation failed and recovery attempt failed',
+          validationErrors: validation.errors,
+          recoveryError: recoveryError.message
+        };
+      }
+    }
     
     return {
       ok: true,
@@ -351,6 +423,82 @@ class NotesService {
    */
   getLinkStats() {
     return this.indexManager.getLinkStats();
+  }
+
+  /**
+   * Validate linkStats for completeness and consistency.
+   * Checks that all notes have linkStats entries with valid structure.
+   * 
+   * @param {Object} linkStats - Optional linkStats object to validate. If not provided, uses current linkStats.
+   * @returns {{ valid: boolean, errors: string[] }} Validation result
+   */
+  validateLinkStats(linkStats = null) {
+    const errors = [];
+    
+    // Use provided linkStats or get current linkStats
+    const stats = linkStats || this.indexManager.getLinkStats();
+    
+    // Get all notes from titleIndex
+    const allNotes = Object.keys(this.indexManager.titleIndex);
+    
+    // Check 1: All notes in titleIndex should have linkStats entries
+    for (const slug of allNotes) {
+      if (!stats[slug]) {
+        errors.push(
+          `Missing linkStats entry for note: ${slug}`
+        );
+      }
+    }
+    
+    // Check 2: All linkStats entries should have valid structure
+    for (const [slug, stat] of Object.entries(stats)) {
+      // Check for required fields
+      if (typeof stat.outbound !== 'number') {
+        errors.push(
+          `Invalid linkStats for ${slug}: outbound field is missing or not a number`
+        );
+      }
+      
+      if (!Array.isArray(stat.outboundTo)) {
+        errors.push(
+          `Invalid linkStats for ${slug}: outboundTo field is missing or not an array`
+        );
+      }
+      
+      if (typeof stat.inbound !== 'number') {
+        errors.push(
+          `Invalid linkStats for ${slug}: inbound field is missing or not a number`
+        );
+      }
+      
+      if (!Array.isArray(stat.inboundFrom)) {
+        errors.push(
+          `Invalid linkStats for ${slug}: inboundFrom field is missing or not an array`
+        );
+      }
+      
+      // Check 3: Counts should match array lengths
+      if (stat.outbound !== undefined && Array.isArray(stat.outboundTo)) {
+        if (stat.outbound !== stat.outboundTo.length) {
+          errors.push(
+            `Inconsistent linkStats for ${slug}: outbound count (${stat.outbound}) does not match outboundTo array length (${stat.outboundTo.length})`
+          );
+        }
+      }
+      
+      if (stat.inbound !== undefined && Array.isArray(stat.inboundFrom)) {
+        if (stat.inbound !== stat.inboundFrom.length) {
+          errors.push(
+            `Inconsistent linkStats for ${slug}: inbound count (${stat.inbound}) does not match inboundFrom array length (${stat.inboundFrom.length})`
+          );
+        }
+      }
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors
+    };
   }
 
   /**

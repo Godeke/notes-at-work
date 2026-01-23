@@ -53,9 +53,33 @@ class IndexManager {
     
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
     await this.repairFastBacklinks();
+    
+    // Validate link graph after loading
+    const validation = this.validateLinkGraph();
+    if (!validation.valid) {
+      console.error('INDEX-MANAGER: Link graph validation FAILED after loading indexes');
+      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
+      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
+      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
+      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+    } else {
+      console.log('INDEX-MANAGER: Link graph validation PASSED after loading indexes');
+    }
   }
 
   saveIndexes() {
+    // Validate link graph before persisting
+    const validation = this.validateLinkGraph();
+    if (!validation.valid) {
+      console.error('INDEX-MANAGER: Link graph validation FAILED before saving indexes');
+      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
+      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
+      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
+      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+    } else {
+      console.log('INDEX-MANAGER: Link graph validation PASSED before saving indexes');
+    }
+    
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
@@ -322,6 +346,107 @@ class IndexManager {
     // If preserved is null/undefined, don't modify backLinks[slug]
   }
 
+  /**
+   * Validate the integrity of the link graph.
+   * Checks bidirectional consistency, dangling references, and duplicate entries.
+   * @returns {{ valid: boolean, errors: string[] }}
+   */
+  validateLinkGraph() {
+    const errors = [];
+    
+    // Check 1: Bidirectional consistency (forwardLinks ⟺ backLinks)
+    // For all A and B: if B is in forwardLinks[A], then A must be in backLinks[B]
+    for (const [sourceSlug, targetSlugs] of Object.entries(this.forwardLinks)) {
+      for (const targetSlug of targetSlugs) {
+        const backLinksForTarget = this.backLinks[targetSlug] || [];
+        if (!backLinksForTarget.includes(sourceSlug)) {
+          errors.push(
+            `Bidirectional consistency violated: ${sourceSlug} links to ${targetSlug} ` +
+            `but ${targetSlug}'s backlinks don't include ${sourceSlug}`
+          );
+        }
+      }
+    }
+    
+    // Check inverse: For all A and B: if A is in backLinks[B], then B must be in forwardLinks[A]
+    for (const [targetSlug, sourceSlugs] of Object.entries(this.backLinks)) {
+      for (const sourceSlug of sourceSlugs) {
+        const forwardLinksForSource = this.forwardLinks[sourceSlug] || [];
+        if (!forwardLinksForSource.includes(targetSlug)) {
+          errors.push(
+            `Bidirectional consistency violated: ${sourceSlug} is in ${targetSlug}'s backlinks ` +
+            `but ${targetSlug} is not in ${sourceSlug}'s forwardLinks`
+          );
+        }
+      }
+    }
+    
+    // Check 2: Dangling references (all slugs in link arrays exist in titleIndex)
+    const validSlugs = new Set(Object.keys(this.titleIndex));
+    
+    for (const [sourceSlug, targetSlugs] of Object.entries(this.forwardLinks)) {
+      // Check if the source slug exists
+      if (!validSlugs.has(sourceSlug)) {
+        errors.push(
+          `Dangling reference: ${sourceSlug} in forwardLinks but not in titleIndex`
+        );
+      }
+      
+      // Check if all target slugs exist
+      for (const targetSlug of targetSlugs) {
+        if (!validSlugs.has(targetSlug)) {
+          errors.push(
+            `Dangling reference: ${targetSlug} in forwardLinks[${sourceSlug}] but not in titleIndex`
+          );
+        }
+      }
+    }
+    
+    for (const [targetSlug, sourceSlugs] of Object.entries(this.backLinks)) {
+      // Check if the target slug exists
+      if (!validSlugs.has(targetSlug)) {
+        errors.push(
+          `Dangling reference: ${targetSlug} in backLinks but not in titleIndex`
+        );
+      }
+      
+      // Check if all source slugs exist
+      for (const sourceSlug of sourceSlugs) {
+        if (!validSlugs.has(sourceSlug)) {
+          errors.push(
+            `Dangling reference: ${sourceSlug} in backLinks[${targetSlug}] but not in titleIndex`
+          );
+        }
+      }
+    }
+    
+    // Check 3: Duplicate entries in link arrays
+    for (const [slug, targetSlugs] of Object.entries(this.forwardLinks)) {
+      const uniqueSlugs = new Set(targetSlugs);
+      if (uniqueSlugs.size !== targetSlugs.length) {
+        const duplicates = targetSlugs.filter((item, index) => targetSlugs.indexOf(item) !== index);
+        errors.push(
+          `Duplicate entries in forwardLinks[${slug}]: ${[...new Set(duplicates)].join(', ')}`
+        );
+      }
+    }
+    
+    for (const [slug, sourceSlugs] of Object.entries(this.backLinks)) {
+      const uniqueSlugs = new Set(sourceSlugs);
+      if (uniqueSlugs.size !== sourceSlugs.length) {
+        const duplicates = sourceSlugs.filter((item, index) => sourceSlugs.indexOf(item) !== index);
+        errors.push(
+          `Duplicate entries in backLinks[${slug}]: ${[...new Set(duplicates)].join(', ')}`
+        );
+      }
+    }
+    
+    return {
+      valid: errors.length === 0,
+      errors
+    };
+  }
+
   // Incremental update for a note without destroying inbound backlinks pointing TO this note.
   // Rebuilds tokens + outbound edges only.
   updateNoteTokensAndLinks(notePath, title, content) {
@@ -357,6 +482,20 @@ class IndexManager {
     console.log(`INDEX-MANAGER: AFTER restore - ${slug} backlinks:`, this.backLinks[slug]);
     console.log(`INDEX-MANAGER: Verification - preserved matches restored:`, 
       JSON.stringify(preservedInbound) === JSON.stringify(this.backLinks[slug]));
+    
+    // Validate link graph after update
+    const validation = this.validateLinkGraph();
+    if (!validation.valid) {
+      console.error('INDEX-MANAGER: Link graph validation FAILED after updateNoteTokensAndLinks');
+      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
+      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
+      console.error('INDEX-MANAGER: Updated note:', slug);
+      console.error('INDEX-MANAGER: Preserved inbound:', preservedInbound);
+      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
+      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+    } else {
+      console.log('INDEX-MANAGER: Link graph validation PASSED after updateNoteTokensAndLinks');
+    }
   }
 }
 

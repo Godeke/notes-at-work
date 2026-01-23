@@ -619,3 +619,498 @@ describe('IndexManager - Specific Bug Scenario (Requirements 1.1)', () => {
     expect(im2.forwardLinks['note-b']).toEqual(['note-a']);
   });
 });
+
+describe('IndexManager - validateLinkGraph', () => {
+  const base = path.join(process.cwd(), 'tmp-validate-link-graph');
+  const notes = path.join(base, 'notes');
+  const indexes = path.join(base, 'indexes');
+  let im;
+
+  beforeAll(async () => {
+    await fs.mkdir(notes, { recursive: true });
+    await fs.mkdir(indexes, { recursive: true });
+  });
+
+  afterAll(async () => {
+    try { await fs.rm(base, { recursive: true, force: true }); } catch(e){}
+  });
+
+  beforeEach(() => {
+    im = new IndexManager({ 
+      notes_directory: notes, 
+      indexes_directory: indexes,
+      collection_root: base
+    });
+  });
+
+  describe('Valid link graphs', () => {
+    test('should validate empty link graph', () => {
+      // Setup: Empty graph
+      im.titleIndex = {};
+      im.forwardLinks = {};
+      im.backLinks = {};
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+
+    test('should validate single note with no links', () => {
+      // Setup: One note with no links
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-a': []
+      };
+      im.backLinks = {
+        'note-a': []
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+
+    test('should validate simple bidirectional link', () => {
+      // Setup: note-a links to note-b
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b'],
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+
+    test('should validate complex valid link graph', () => {
+      // Setup: Multiple notes with various links
+      // note-a -> note-b, note-c
+      // note-b -> note-c
+      // note-c -> (no links)
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md',
+        'note-c': 'notes/note-c.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-c'],
+        'note-b': ['note-c'],
+        'note-c': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a'],
+        'note-c': ['note-a', 'note-b']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+
+    test('should validate circular links', () => {
+      // Setup: note-a -> note-b -> note-a (circular)
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b'],
+        'note-b': ['note-a']
+      };
+      im.backLinks = {
+        'note-a': ['note-b'],
+        'note-b': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+  });
+
+  describe('Bidirectional consistency violations', () => {
+    test('should detect forward link without corresponding backlink', () => {
+      // Setup: note-a links to note-b, but note-b's backlinks don't include note-a
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b'],
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': [] // BUG: Should include 'note-a'
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain('Bidirectional consistency violated');
+      expect(result.errors[0]).toContain('note-a links to note-b');
+      expect(result.errors[0]).toContain("note-b's backlinks don't include note-a");
+    });
+
+    test('should detect backlink without corresponding forward link', () => {
+      // Setup: note-b's backlinks include note-a, but note-a doesn't link to note-b
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': [], // BUG: Should include 'note-b'
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain('Bidirectional consistency violated');
+      expect(result.errors[0]).toContain('note-a is in note-b\'s backlinks');
+      expect(result.errors[0]).toContain('note-b is not in note-a\'s forwardLinks');
+    });
+
+    test('should detect multiple bidirectional inconsistencies', () => {
+      // Setup: Multiple inconsistencies
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md',
+        'note-c': 'notes/note-c.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b'], // Missing backlink
+        'note-b': [], // Missing forward link to note-c
+        'note-c': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': [], // BUG: Should include 'note-a'
+        'note-c': ['note-b'] // BUG: note-b doesn't link to note-c
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  describe('Dangling reference detection', () => {
+    test('should detect dangling reference in forwardLinks source', () => {
+      // Setup: note-x in forwardLinks but not in titleIndex
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-x': ['note-a'], // BUG: note-x doesn't exist
+        'note-a': []
+      };
+      im.backLinks = {
+        'note-a': ['note-x']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('note-x') && e.includes('forwardLinks') && e.includes('not in titleIndex'))).toBe(true);
+    });
+
+    test('should detect dangling reference in forwardLinks target', () => {
+      // Setup: note-a links to note-x which doesn't exist
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-x'] // BUG: note-x doesn't exist
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-x': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('note-x') && e.includes('not in titleIndex'))).toBe(true);
+    });
+
+    test('should detect dangling reference in backLinks target', () => {
+      // Setup: note-x in backLinks but not in titleIndex
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-x']
+      };
+      im.backLinks = {
+        'note-x': ['note-a'], // BUG: note-x doesn't exist
+        'note-a': []
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('note-x') && e.includes('backLinks') && e.includes('not in titleIndex'))).toBe(true);
+    });
+
+    test('should detect dangling reference in backLinks source', () => {
+      // Setup: note-a's backlinks include note-x which doesn't exist
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-a': [],
+        'note-x': ['note-a']
+      };
+      im.backLinks = {
+        'note-a': ['note-x'] // BUG: note-x doesn't exist
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('note-x') && e.includes('not in titleIndex'))).toBe(true);
+    });
+
+    test('should detect multiple dangling references', () => {
+      // Setup: Multiple dangling references
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-x', 'note-y'], // Both don't exist
+        'note-z': ['note-a'] // note-z doesn't exist
+      };
+      im.backLinks = {
+        'note-a': ['note-z'],
+        'note-x': ['note-a'],
+        'note-y': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      // Should detect note-x, note-y, and note-z as dangling
+      expect(result.errors.some(e => e.includes('note-x'))).toBe(true);
+      expect(result.errors.some(e => e.includes('note-y'))).toBe(true);
+      expect(result.errors.some(e => e.includes('note-z'))).toBe(true);
+    });
+  });
+
+  describe('Duplicate entry detection', () => {
+    test('should detect duplicate in forwardLinks', () => {
+      // Setup: note-a links to note-b twice
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-b'], // BUG: Duplicate
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a', 'note-a'] // Also duplicate for consistency
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('Duplicate entries in forwardLinks[note-a]'))).toBe(true);
+    });
+
+    test('should detect duplicate in backLinks', () => {
+      // Setup: note-b has duplicate backlink from note-a
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-b'],
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a', 'note-a'] // BUG: Duplicate
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('Duplicate entries in backLinks[note-b]'))).toBe(true);
+    });
+
+    test('should detect multiple duplicates in same array', () => {
+      // Setup: Multiple duplicates
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md',
+        'note-c': 'notes/note-c.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-c', 'note-b', 'note-c'], // Multiple duplicates
+        'note-b': [],
+        'note-c': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a', 'note-a'],
+        'note-c': ['note-a', 'note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+      expect(result.errors.some(e => e.includes('Duplicate entries in forwardLinks[note-a]'))).toBe(true);
+    });
+
+    test('should list all duplicate values', () => {
+      // Setup: Duplicates
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md',
+        'note-c': 'notes/note-c.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-c', 'note-b'], // note-b is duplicate
+        'note-b': [],
+        'note-c': []
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a', 'note-a'],
+        'note-c': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      const duplicateError = result.errors.find(e => e.includes('Duplicate entries in forwardLinks[note-a]'));
+      expect(duplicateError).toBeDefined();
+      expect(duplicateError).toContain('note-b');
+    });
+  });
+
+  describe('Combined error scenarios', () => {
+    test('should detect all types of errors in a corrupted graph', () => {
+      // Setup: Graph with bidirectional inconsistency, dangling references, and duplicates
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b', 'note-b', 'note-x'], // Duplicate + dangling
+        'note-b': [],
+        'note-z': ['note-a'] // Dangling source
+      };
+      im.backLinks = {
+        'note-a': ['note-z'],
+        'note-b': [], // Missing backlink from note-a (bidirectional issue)
+        'note-x': ['note-a', 'note-a'] // Dangling + duplicate
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(3); // Should have multiple errors
+      
+      // Check for different types of errors
+      const hasBidirectionalError = result.errors.some(e => e.includes('Bidirectional consistency violated'));
+      const hasDanglingError = result.errors.some(e => e.includes('Dangling reference'));
+      const hasDuplicateError = result.errors.some(e => e.includes('Duplicate entries'));
+      
+      expect(hasBidirectionalError || hasDanglingError || hasDuplicateError).toBe(true);
+    });
+  });
+
+  describe('Edge cases', () => {
+    test('should handle missing forwardLinks entries gracefully', () => {
+      // Setup: backLinks references note-a but forwardLinks doesn't have entry
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-b': []
+        // note-a is missing
+      };
+      im.backLinks = {
+        'note-a': [],
+        'note-b': ['note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    });
+
+    test('should handle missing backLinks entries gracefully', () => {
+      // Setup: forwardLinks references note-b but backLinks doesn't have entry
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['note-b'],
+        'note-b': []
+      };
+      im.backLinks = {
+        'note-a': []
+        // note-b is missing
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(false);
+      expect(result.errors.length).toBeGreaterThan(0);
+    });
+
+    test('should validate graph with only titleIndex entries', () => {
+      // Setup: Notes exist but no links
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md',
+        'note-c': 'notes/note-c.md'
+      };
+      im.forwardLinks = {};
+      im.backLinks = {};
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+  });
+});

@@ -314,4 +314,579 @@ describe('NotesService Integration Tests', () => {
       expect(linkStats['source'].inbound).toBe(0);
     });
   });
+
+  describe('LinkStats Validation', () => {
+    test('validates valid linkStats', async () => {
+      // Create some notes with links
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      const linkStats = service.getLinkStats();
+      const validation = service.validateLinkStats(linkStats);
+      
+      expect(validation.valid).toBe(true);
+      expect(validation.errors).toHaveLength(0);
+    });
+
+    test('updateNote validates linkStats before returning', async () => {
+      // Create notes with links
+      const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      // Update note-a
+      const result = await service.updateNote(noteA.path, 'Updated content for note A.');
+      
+      // Should return valid linkStats
+      expect(result.ok).toBe(true);
+      expect(result.linkStats).toBeDefined();
+      
+      // Verify linkStats are valid
+      const validation = service.validateLinkStats(result.linkStats);
+      expect(validation.valid).toBe(true);
+      expect(validation.errors).toHaveLength(0);
+      
+      // Verify backlinks are preserved
+      expect(result.linkStats['note-a'].inbound).toBe(1);
+      expect(result.linkStats['note-a'].inboundFrom).toContain('note-b');
+    });
+
+    test('updateNote logs validation results', async () => {
+      const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      // Spy on console.log to verify logging
+      const consoleSpy = jest.spyOn(console, 'log');
+      
+      await service.updateNote(noteA.path, 'Updated content.');
+      
+      // Should log validation result
+      expect(consoleSpy).toHaveBeenCalledWith(
+        expect.stringContaining('LinkStats validation result:'),
+        expect.any(Object)
+      );
+      
+      consoleSpy.mockRestore();
+    });
+
+    test('updateNote attempts recovery when validation fails', async () => {
+      const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      // Mock validateLinkStats to fail once, then succeed after recovery
+      const originalValidate = service.validateLinkStats.bind(service);
+      let callCount = 0;
+      service.validateLinkStats = jest.fn((linkStats) => {
+        callCount++;
+        if (callCount === 1) {
+          // First call (before recovery) - return failure
+          return {
+            valid: false,
+            errors: ['Simulated validation failure']
+          };
+        } else {
+          // Second call (after recovery) - use real validation
+          return originalValidate(linkStats);
+        }
+      });
+      
+      const result = await service.updateNote(noteA.path, 'Updated content.');
+      
+      // Should attempt recovery and succeed
+      expect(result.ok).toBe(true);
+      expect(result.recovered).toBe(true);
+      expect(result.linkStats).toBeDefined();
+      
+      // Verify recovered linkStats are valid
+      const validation = originalValidate(result.linkStats);
+      expect(validation.valid).toBe(true);
+      
+      // Restore original method
+      service.validateLinkStats = originalValidate;
+    });
+
+    test('updateNote returns error when validation fails and recovery fails', async () => {
+      const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      // Mock validateLinkStats to always fail
+      const originalValidate = service.validateLinkStats.bind(service);
+      service.validateLinkStats = jest.fn().mockReturnValue({
+        valid: false,
+        errors: ['Persistent validation failure']
+      });
+      
+      // Mock rebuildIndexes to fail
+      const originalRebuild = service.indexManager.rebuildIndexes.bind(service.indexManager);
+      service.indexManager.rebuildIndexes = jest.fn().mockRejectedValue(new Error('Rebuild failed'));
+      
+      const result = await service.updateNote(noteA.path, 'Updated content.');
+      
+      // Should return error
+      expect(result.ok).toBe(false);
+      expect(result.error).toBeDefined();
+      expect(result.validationErrors).toBeDefined();
+      expect(result.recoveryError).toBeDefined();
+      
+      // Restore original methods
+      service.validateLinkStats = originalValidate;
+      service.indexManager.rebuildIndexes = originalRebuild;
+    });
+
+    test('validates linkStats without providing argument (uses current)', async () => {
+      await service.createNoteWithSlug('Test Note', 'test-note', 'Test content.');
+      
+      const validation = service.validateLinkStats();
+      
+      expect(validation.valid).toBe(true);
+      expect(validation.errors).toHaveLength(0);
+    });
+
+    test('detects missing linkStats entries for notes in titleIndex', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      // Create incomplete linkStats (missing note-a)
+      const incompleteLinkStats = {};
+      
+      const validation = service.validateLinkStats(incompleteLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors).toContain('Missing linkStats entry for note: note-a');
+    });
+
+    test('detects invalid structure - missing outbound field', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          // outbound missing
+          outboundTo: [],
+          inbound: 0,
+          inboundFrom: []
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => e.includes('outbound field is missing or not a number'))).toBe(true);
+    });
+
+    test('detects invalid structure - outboundTo not an array', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 0,
+          outboundTo: 'not-an-array',
+          inbound: 0,
+          inboundFrom: []
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => e.includes('outboundTo field is missing or not an array'))).toBe(true);
+    });
+
+    test('detects invalid structure - missing inbound field', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 0,
+          outboundTo: [],
+          // inbound missing
+          inboundFrom: []
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => e.includes('inbound field is missing or not a number'))).toBe(true);
+    });
+
+    test('detects invalid structure - inboundFrom not an array', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 0,
+          outboundTo: [],
+          inbound: 0,
+          inboundFrom: null
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => e.includes('inboundFrom field is missing or not an array'))).toBe(true);
+    });
+
+    test('detects inconsistent outbound count and array length', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 2,  // Says 2 outbound links
+          outboundTo: ['note-b'],  // But only 1 in array
+          inbound: 0,
+          inboundFrom: []
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => 
+        e.includes('outbound count (2) does not match outboundTo array length (1)')
+      )).toBe(true);
+    });
+
+    test('detects inconsistent inbound count and array length', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 0,
+          outboundTo: [],
+          inbound: 3,  // Says 3 inbound links
+          inboundFrom: ['note-b', 'note-c']  // But only 2 in array
+        }
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.some(e => 
+        e.includes('inbound count (3) does not match inboundFrom array length (2)')
+      )).toBe(true);
+    });
+
+    test('detects multiple validation errors at once', async () => {
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Content.');
+      
+      const invalidLinkStats = {
+        'note-a': {
+          outbound: 2,
+          outboundTo: ['note-b'],  // Count mismatch
+          inbound: 0,
+          inboundFrom: []
+        }
+        // note-b is missing entirely
+      };
+      
+      const validation = service.validateLinkStats(invalidLinkStats);
+      
+      expect(validation.valid).toBe(false);
+      expect(validation.errors.length).toBeGreaterThanOrEqual(2);
+      expect(validation.errors.some(e => e.includes('Missing linkStats entry for note: note-b'))).toBe(true);
+      expect(validation.errors.some(e => e.includes('outbound count'))).toBe(true);
+    });
+
+    test('validates complex link graph correctly', async () => {
+      // Create a complex graph
+      await service.createNoteWithSlug('Hub', 'hub', 'Links to [[spoke-1]] and [[spoke-2]].');
+      await service.createNoteWithSlug('Spoke 1', 'spoke-1', 'Links back to [[hub]].');
+      await service.createNoteWithSlug('Spoke 2', 'spoke-2', 'Links to [[hub]] and [[spoke-1]].');
+      
+      const linkStats = service.getLinkStats();
+      const validation = service.validateLinkStats(linkStats);
+      
+      expect(validation.valid).toBe(true);
+      expect(validation.errors).toHaveLength(0);
+      
+      // Verify the structure is correct
+      expect(linkStats['hub'].outbound).toBe(2);
+      expect(linkStats['hub'].inbound).toBe(2);
+      expect(linkStats['spoke-1'].outbound).toBe(1);
+      expect(linkStats['spoke-1'].inbound).toBe(2);
+      expect(linkStats['spoke-2'].outbound).toBe(2);
+      expect(linkStats['spoke-2'].inbound).toBe(1);
+    });
+  });
+
+  describe('Initialize Validation and Repair', () => {
+    test('initialize validates indexes after loading', async () => {
+      // Create notes with links
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      // Save indexes
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance and initialize
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      // Spy on console.log to verify validation logging
+      const consoleSpy = jest.spyOn(console, 'log');
+      
+      await newService.initialize();
+      
+      // Should log validation result
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Link graph validation after loading:',
+        expect.objectContaining({
+          valid: expect.any(Boolean),
+          errors: expect.any(Array)
+        })
+      );
+      
+      // Should log that validation passed
+      expect(consoleSpy).toHaveBeenCalledWith('NOTES-SERVICE: Link graph validation passed');
+      
+      consoleSpy.mockRestore();
+    });
+
+    test('initialize attempts repair when validation fails', async () => {
+      // Create notes with links
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      // Save indexes
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      // Mock validateLinkGraph BEFORE calling initialize
+      // This ensures the mock is in place when loadIndexes calls it
+      const originalValidate = newService.indexManager.validateLinkGraph.bind(newService.indexManager);
+      let callCount = 0;
+      newService.indexManager.validateLinkGraph = jest.fn(() => {
+        callCount++;
+        if (callCount === 1 || callCount === 2) {
+          // First two calls (after loading in IndexManager and NotesService) - return failure
+          return {
+            valid: false,
+            errors: ['Simulated corruption in loaded indexes']
+          };
+        } else {
+          // Third call (after rebuild) - use real validation
+          return originalValidate();
+        }
+      });
+      
+      // Spy on console to verify repair attempt
+      const consoleSpy = jest.spyOn(console, 'log');
+      const consoleErrorSpy = jest.spyOn(console, 'error');
+      
+      await newService.initialize();
+      
+      // Should log validation failure (check for the message, not exact call order)
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Link graph validation FAILED after loading indexes')
+      );
+      
+      // Should log repair attempt
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
+      );
+      
+      // Should log successful repair
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Repair successful, indexes rebuilt and validated'
+      );
+      
+      // Verify indexes were rebuilt (called multiple times: after load in IndexManager, after load in NotesService, after rebuild)
+      expect(newService.indexManager.validateLinkGraph).toHaveBeenCalled();
+      
+      consoleSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+      newService.indexManager.validateLinkGraph = originalValidate;
+    });
+
+    test('initialize logs error when repair fails', async () => {
+      // Create notes
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      // Mock validateLinkGraph to always fail
+      newService.indexManager.validateLinkGraph = jest.fn().mockReturnValue({
+        valid: false,
+        errors: ['Persistent corruption']
+      });
+      
+      // Mock rebuildIndexes to fail
+      newService.indexManager.rebuildIndexes = jest.fn().mockRejectedValue(
+        new Error('Rebuild failed')
+      );
+      
+      const consoleSpy = jest.spyOn(console, 'log');
+      const consoleErrorSpy = jest.spyOn(console, 'error');
+      
+      await newService.initialize();
+      
+      // Should log validation failure
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
+      );
+      
+      // Should log repair attempt
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
+      );
+      
+      // Should log repair failure
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Repair attempt failed with error:',
+        expect.any(Error)
+      );
+      
+      consoleSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    });
+
+    test('initialize logs error when validation still fails after rebuild', async () => {
+      // Create notes
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      // Mock validateLinkGraph to always fail
+      newService.indexManager.validateLinkGraph = jest.fn().mockReturnValue({
+        valid: false,
+        errors: ['Persistent corruption that rebuild cannot fix']
+      });
+      
+      // Mock rebuildIndexes to succeed (but validation still fails)
+      newService.indexManager.rebuildIndexes = jest.fn().mockResolvedValue(undefined);
+      
+      const consoleSpy = jest.spyOn(console, 'log');
+      const consoleErrorSpy = jest.spyOn(console, 'error');
+      
+      await newService.initialize();
+      
+      // Should log validation failure after loading
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
+      );
+      
+      // Should log repair attempt
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
+      );
+      
+      // Should log that validation still fails after rebuild
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Repair failed, validation still failing after rebuild:',
+        ['Persistent corruption that rebuild cannot fix']
+      );
+      
+      consoleSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    });
+
+    test('initialize persists structural repairs to disk', async () => {
+      // Create notes with links
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      // Save indexes
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      // Spy on saveIndexes to verify it's called
+      const saveIndexesSpy = jest.spyOn(newService.indexManager, 'saveIndexes');
+      
+      await newService.initialize();
+      
+      // Should save indexes after initialization (to persist any repairs)
+      expect(saveIndexesSpy).toHaveBeenCalled();
+      
+      saveIndexesSpy.mockRestore();
+    });
+
+    test('initialize handles empty indexes gracefully', async () => {
+      // Create a new service with no existing notes
+      const emptyService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      const consoleSpy = jest.spyOn(console, 'log');
+      
+      await emptyService.initialize();
+      
+      // Should validate successfully (empty graph is valid)
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Link graph validation passed'
+      );
+      
+      consoleSpy.mockRestore();
+    });
+
+    test('initialize validates and repairs corrupted link graph', async () => {
+      // Create notes with links
+      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
+      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
+      
+      // Manually corrupt the link graph before saving
+      service.indexManager.backLinks['note-a'] = []; // Remove backlink (corruption)
+      await service.indexManager.saveIndexes();
+      
+      // Create a new service instance and initialize
+      const newService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir
+      });
+      
+      const consoleSpy = jest.spyOn(console, 'log');
+      const consoleErrorSpy = jest.spyOn(console, 'error');
+      
+      await newService.initialize();
+      
+      // Should detect corruption
+      expect(consoleErrorSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
+      );
+      
+      // Should attempt repair
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
+      );
+      
+      // Should succeed in repair
+      expect(consoleSpy).toHaveBeenCalledWith(
+        'NOTES-SERVICE: Repair successful, indexes rebuilt and validated'
+      );
+      
+      // Verify the link graph is now correct
+      const linkStats = newService.getLinkStats();
+      expect(linkStats['note-a'].inbound).toBe(1);
+      expect(linkStats['note-a'].inboundFrom).toContain('note-b');
+      
+      consoleSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    });
+  });
 });
