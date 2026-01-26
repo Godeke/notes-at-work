@@ -55,30 +55,60 @@ class IndexManager {
     await this.repairFastBacklinks();
     
     // Validate link graph after loading
+    console.log(`\n========== INDEX-MANAGER: VALIDATION AFTER LOAD ==========`);
+    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
     const validation = this.validateLinkGraph();
     if (!validation.valid) {
-      console.error('INDEX-MANAGER: Link graph validation FAILED after loading indexes');
-      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
-      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
-      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
-      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+      console.error(`INDEX-MANAGER: Link graph validation FAILED after loading indexes`);
+      console.error(`INDEX-MANAGER: Validation errors:`, validation.errors);
+      console.error(`INDEX-MANAGER: Error count: ${validation.errors.length}`);
+      validation.errors.forEach((error, index) => {
+        console.error(`  ${index + 1}. ${error}`);
+      });
+      console.error(`\nINDEX-MANAGER: DIAGNOSTIC INFO:`);
+      console.error(`  - Total notes in titleIndex:`, Object.keys(this.titleIndex).length);
+      console.error(`  - Total forwardLinks entries:`, Object.keys(this.forwardLinks).length);
+      console.error(`  - Total backLinks entries:`, Object.keys(this.backLinks).length);
+      console.error(`\nINDEX-MANAGER: FULL LINK GRAPH STATE:`);
+      console.error(`  - All forwardLinks:`, JSON.stringify(this.forwardLinks, null, 2));
+      console.error(`  - All backLinks:`, JSON.stringify(this.backLinks, null, 2));
+      console.error(`\nINDEX-MANAGER: Call stack:`, new Error().stack);
     } else {
-      console.log('INDEX-MANAGER: Link graph validation PASSED after loading indexes');
+      console.log(`INDEX-MANAGER: Link graph validation PASSED after loading indexes`);
+      console.log(`  - Total notes: ${Object.keys(this.titleIndex).length}`);
+      console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
+      console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
     }
+    console.log(`========== INDEX-MANAGER: VALIDATION AFTER LOAD END ==========\n`);
   }
 
   saveIndexes() {
     // Validate link graph before persisting
+    console.log(`\n========== INDEX-MANAGER: VALIDATION BEFORE SAVE ==========`);
+    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
     const validation = this.validateLinkGraph();
     if (!validation.valid) {
-      console.error('INDEX-MANAGER: Link graph validation FAILED before saving indexes');
-      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
-      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
-      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
-      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+      console.error(`INDEX-MANAGER: Link graph validation FAILED before saving indexes`);
+      console.error(`INDEX-MANAGER: Validation errors:`, validation.errors);
+      console.error(`INDEX-MANAGER: Error count: ${validation.errors.length}`);
+      validation.errors.forEach((error, index) => {
+        console.error(`  ${index + 1}. ${error}`);
+      });
+      console.error(`\nINDEX-MANAGER: DIAGNOSTIC INFO:`);
+      console.error(`  - Total notes in titleIndex:`, Object.keys(this.titleIndex).length);
+      console.error(`  - Total forwardLinks entries:`, Object.keys(this.forwardLinks).length);
+      console.error(`  - Total backLinks entries:`, Object.keys(this.backLinks).length);
+      console.error(`\nINDEX-MANAGER: FULL LINK GRAPH STATE:`);
+      console.error(`  - All forwardLinks:`, JSON.stringify(this.forwardLinks, null, 2));
+      console.error(`  - All backLinks:`, JSON.stringify(this.backLinks, null, 2));
+      console.error(`\nINDEX-MANAGER: Call stack:`, new Error().stack);
     } else {
-      console.log('INDEX-MANAGER: Link graph validation PASSED before saving indexes');
+      console.log(`INDEX-MANAGER: Link graph validation PASSED before saving indexes`);
+      console.log(`  - Total notes: ${Object.keys(this.titleIndex).length}`);
+      console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
+      console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
     }
+    console.log(`========== INDEX-MANAGER: VALIDATION BEFORE SAVE END ==========\n`);
     
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
@@ -192,11 +222,27 @@ class IndexManager {
     const newForwardLinks = this.extractLinks(content);
     const currentForwardLinks = this.forwardLinks[pageName] || [];
     
-    console.log(`INDEX-MANAGER: updateLinksForNote called for ${pageName}`);
-    console.log(`INDEX-MANAGER: CALL STACK:`, new Error().stack.split('\n').slice(1, 4).join(' | '));
-    console.log(`INDEX-MANAGER: BEFORE - ${pageName} backlinks:`, this.backLinks[pageName]);
-    console.log(`INDEX-MANAGER: newForwardLinks:`, newForwardLinks);
-    console.log(`INDEX-MANAGER: currentForwardLinks:`, currentForwardLinks);
+    // Detailed logging: Entry point with call stack
+    console.log(`\n========== INDEX-MANAGER: updateLinksForNote START ==========`);
+    console.log(`INDEX-MANAGER: Note: ${pageName}`);
+    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
+    console.log(`INDEX-MANAGER: Call stack:`, new Error().stack.split('\n').slice(1, 5).join('\n  '));
+    
+    // Detailed logging: Before state
+    console.log(`\nINDEX-MANAGER: BEFORE STATE:`);
+    console.log(`  - ${pageName} forwardLinks (outbound):`, JSON.stringify(currentForwardLinks));
+    console.log(`  - ${pageName} backLinks (inbound):`, JSON.stringify(this.backLinks[pageName] || []));
+    console.log(`  - New forward links from content:`, JSON.stringify(newForwardLinks));
+    
+    // Calculate and log link changes
+    const addedLinks = newForwardLinks.filter(link => !currentForwardLinks.includes(link));
+    const removedLinks = currentForwardLinks.filter(link => !newForwardLinks.includes(link));
+    const unchangedLinks = newForwardLinks.filter(link => currentForwardLinks.includes(link));
+    
+    console.log(`\nINDEX-MANAGER: LINK CHANGES:`);
+    console.log(`  - Added links: ${addedLinks.length > 0 ? JSON.stringify(addedLinks) : 'none'}`);
+    console.log(`  - Removed links: ${removedLinks.length > 0 ? JSON.stringify(removedLinks) : 'none'}`);
+    console.log(`  - Unchanged links: ${unchangedLinks.length > 0 ? JSON.stringify(unchangedLinks) : 'none'}`);
     
     // Ensure arrays exist
     if (!this.forwardLinks[pageName]) this.forwardLinks[pageName] = [];
@@ -229,32 +275,67 @@ class IndexManager {
     // Update forward links
     this.forwardLinks[pageName] = newForwardLinks;
     
-    console.log(`INDEX-MANAGER: AFTER updateLinksForNote - ${pageName} backlinks:`, this.backLinks[pageName]);
-    console.log(`INDEX-MANAGER: AFTER updateLinksForNote - ${pageName} forwardLinks:`, this.forwardLinks[pageName]);
+    // Detailed logging: After state
+    console.log(`\nINDEX-MANAGER: AFTER STATE:`);
+    console.log(`  - ${pageName} forwardLinks (outbound):`, JSON.stringify(this.forwardLinks[pageName]));
+    console.log(`  - ${pageName} backLinks (inbound):`, JSON.stringify(this.backLinks[pageName] || []));
+    
+    // Log affected target notes (notes that had their backlinks modified)
+    const affectedNotes = [...new Set([...addedLinks, ...removedLinks])];
+    if (affectedNotes.length > 0) {
+      console.log(`\nINDEX-MANAGER: AFFECTED TARGET NOTES:`);
+      affectedNotes.forEach(targetNote => {
+        console.log(`  - ${targetNote} backLinks:`, JSON.stringify(this.backLinks[targetNote] || []));
+      });
+    }
+    
+    console.log(`========== INDEX-MANAGER: updateLinksForNote END ==========\n`);
   }
 
   // NEW: Remove a page completely from fast backlinks structures
   removePageFromFastBacklinks(pageName) {
+    console.log(`\n========== INDEX-MANAGER: removePageFromFastBacklinks START ==========`);
+    console.log(`INDEX-MANAGER: Removing page: ${pageName}`);
+    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
+    
+    // Log before state
+    console.log(`\nINDEX-MANAGER: BEFORE STATE:`);
+    console.log(`  - ${pageName} forwardLinks:`, JSON.stringify(this.forwardLinks[pageName] || []));
+    console.log(`  - ${pageName} backLinks:`, JSON.stringify(this.backLinks[pageName] || []));
+    
     // Remove all forward links from this page
     const forwardLinks = this.forwardLinks[pageName] || [];
+    console.log(`\nINDEX-MANAGER: Removing forward links (${forwardLinks.length})...`);
     for (const linkedPage of forwardLinks) {
       if (this.backLinks[linkedPage]) {
+        const beforeCount = this.backLinks[linkedPage].length;
         this.backLinks[linkedPage] = this.backLinks[linkedPage].filter(p => p !== pageName);
+        const afterCount = this.backLinks[linkedPage].length;
+        console.log(`  - Removed ${pageName} from ${linkedPage}'s backLinks (${beforeCount} -> ${afterCount})`);
         if (this.backLinks[linkedPage].length === 0) {
           delete this.backLinks[linkedPage];
+          console.log(`  - Deleted empty backLinks entry for ${linkedPage}`);
         }
       }
     }
     delete this.forwardLinks[pageName];
+    console.log(`  - Deleted forwardLinks entry for ${pageName}`);
     
     // Remove all backlinks pointing to this page
     const backLinks = this.backLinks[pageName] || [];
+    console.log(`\nINDEX-MANAGER: Removing back links (${backLinks.length})...`);
     for (const linkingPage of backLinks) {
       if (this.forwardLinks[linkingPage]) {
+        const beforeCount = this.forwardLinks[linkingPage].length;
         this.forwardLinks[linkingPage] = this.forwardLinks[linkingPage].filter(p => p !== pageName);
+        const afterCount = this.forwardLinks[linkingPage].length;
+        console.log(`  - Removed ${pageName} from ${linkingPage}'s forwardLinks (${beforeCount} -> ${afterCount})`);
       }
     }
     delete this.backLinks[pageName];
+    console.log(`  - Deleted backLinks entry for ${pageName}`);
+    
+    console.log(`========== INDEX-MANAGER: removePageFromFastBacklinks END ==========\n`);
   }
 
   getLinkStats() {
@@ -453,11 +534,26 @@ class IndexManager {
     const slug = path.basename(notePath, '.md');
     const rel = path.relative(this.settings.collection_root, notePath).replace(/\\/g,'/');
     
+    // Detailed logging: Entry point with call stack
+    console.log(`\n========== INDEX-MANAGER: updateNoteTokensAndLinks START ==========`);
+    console.log(`INDEX-MANAGER: Note: ${slug}`);
+    console.log(`INDEX-MANAGER: Path: ${rel}`);
+    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
+    console.log(`INDEX-MANAGER: Call stack:`, new Error().stack.split('\n').slice(1, 5).join('\n  '));
+    
+    // Detailed logging: Before state
+    console.log(`\nINDEX-MANAGER: BEFORE STATE:`);
+    console.log(`  - ${slug} exists in titleIndex:`, slug in this.titleIndex);
+    console.log(`  - ${slug} forwardLinks (outbound):`, JSON.stringify(this.forwardLinks[slug] || []));
+    console.log(`  - ${slug} backLinks (inbound):`, JSON.stringify(this.backLinks[slug] || []));
+    console.log(`  - Content tokens count:`, this.tokenize(content).length);
+    console.log(`  - Title tokens count:`, this.tokenize(title).length);
+    
     // CRITICAL: Preserve inbound backlinks before updating
-    console.log(`INDEX-MANAGER: updateNoteTokensAndLinks called for ${slug}`);
-    console.log(`INDEX-MANAGER: BEFORE preserve - ${slug} backlinks:`, this.backLinks[slug]);
     const preservedInbound = this.preserveInboundBacklinks(slug);
-    console.log(`INDEX-MANAGER: Preserved inbound backlinks for ${slug}:`, preservedInbound);
+    console.log(`\nINDEX-MANAGER: PRESERVATION:`);
+    console.log(`  - Preserved inbound backlinks for ${slug}:`, JSON.stringify(preservedInbound));
+    console.log(`  - Preservation count:`, preservedInbound.length);
     
     // Remove any existing token references for this note (but keep inbound relationships intact)
     for (const k of Object.keys(this.contentIndex)) {
@@ -474,28 +570,57 @@ class IndexManager {
     }
     
     // Update outbound/inbound edges for this note using fast backlinks
+    console.log(`\nINDEX-MANAGER: Calling updateLinksForNote...`);
     this.updateLinksForNote(notePath, content);
     
     // CRITICAL: Restore inbound backlinks after updating
-    console.log(`INDEX-MANAGER: BEFORE restore - ${slug} backlinks:`, this.backLinks[slug]);
+    console.log(`\nINDEX-MANAGER: RESTORATION:`);
+    console.log(`  - ${slug} backLinks before restore:`, JSON.stringify(this.backLinks[slug] || []));
     this.restoreInboundBacklinks(slug, preservedInbound);
-    console.log(`INDEX-MANAGER: AFTER restore - ${slug} backlinks:`, this.backLinks[slug]);
-    console.log(`INDEX-MANAGER: Verification - preserved matches restored:`, 
-      JSON.stringify(preservedInbound) === JSON.stringify(this.backLinks[slug]));
+    console.log(`  - ${slug} backLinks after restore:`, JSON.stringify(this.backLinks[slug] || []));
+    
+    // Detailed logging: After state
+    console.log(`\nINDEX-MANAGER: AFTER STATE:`);
+    console.log(`  - ${slug} forwardLinks (outbound):`, JSON.stringify(this.forwardLinks[slug] || []));
+    console.log(`  - ${slug} backLinks (inbound):`, JSON.stringify(this.backLinks[slug] || []));
+    console.log(`  - Preserved matches restored:`, JSON.stringify(preservedInbound) === JSON.stringify(this.backLinks[slug]));
+    
+    // Verify preservation was successful
+    if (JSON.stringify(preservedInbound.sort()) !== JSON.stringify((this.backLinks[slug] || []).sort())) {
+      console.error(`\nINDEX-MANAGER: WARNING - Inbound backlinks preservation FAILED!`);
+      console.error(`  - Expected (preserved):`, JSON.stringify(preservedInbound.sort()));
+      console.error(`  - Actual (current):`, JSON.stringify((this.backLinks[slug] || []).sort()));
+      console.error(`  - Call stack:`, new Error().stack);
+    } else {
+      console.log(`\nINDEX-MANAGER: SUCCESS - Inbound backlinks preserved correctly`);
+    }
     
     // Validate link graph after update
     const validation = this.validateLinkGraph();
     if (!validation.valid) {
-      console.error('INDEX-MANAGER: Link graph validation FAILED after updateNoteTokensAndLinks');
-      console.error('INDEX-MANAGER: Validation errors:', validation.errors);
-      console.error('INDEX-MANAGER: Call stack:', new Error().stack);
-      console.error('INDEX-MANAGER: Updated note:', slug);
-      console.error('INDEX-MANAGER: Preserved inbound:', preservedInbound);
-      console.error('INDEX-MANAGER: Current state - forwardLinks:', JSON.stringify(this.forwardLinks, null, 2));
-      console.error('INDEX-MANAGER: Current state - backLinks:', JSON.stringify(this.backLinks, null, 2));
+      console.error(`\n========== INDEX-MANAGER: VALIDATION FAILED ==========`);
+      console.error(`INDEX-MANAGER: Context: After updateNoteTokensAndLinks`);
+      console.error(`INDEX-MANAGER: Updated note: ${slug}`);
+      console.error(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
+      console.error(`INDEX-MANAGER: Validation errors:`, validation.errors);
+      console.error(`INDEX-MANAGER: Error count: ${validation.errors.length}`);
+      validation.errors.forEach((error, index) => {
+        console.error(`  ${index + 1}. ${error}`);
+      });
+      console.error(`\nINDEX-MANAGER: DIAGNOSTIC INFO:`);
+      console.error(`  - Preserved inbound:`, JSON.stringify(preservedInbound));
+      console.error(`  - Current ${slug} forwardLinks:`, JSON.stringify(this.forwardLinks[slug] || []));
+      console.error(`  - Current ${slug} backLinks:`, JSON.stringify(this.backLinks[slug] || []));
+      console.error(`\nINDEX-MANAGER: FULL LINK GRAPH STATE:`);
+      console.error(`  - All forwardLinks:`, JSON.stringify(this.forwardLinks, null, 2));
+      console.error(`  - All backLinks:`, JSON.stringify(this.backLinks, null, 2));
+      console.error(`\nINDEX-MANAGER: Call stack:`, new Error().stack);
+      console.error(`========== INDEX-MANAGER: VALIDATION FAILED END ==========\n`);
     } else {
-      console.log('INDEX-MANAGER: Link graph validation PASSED after updateNoteTokensAndLinks');
+      console.log(`\nINDEX-MANAGER: VALIDATION PASSED - Link graph is consistent`);
     }
+    
+    console.log(`========== INDEX-MANAGER: updateNoteTokensAndLinks END ==========\n`);
   }
 }
 

@@ -132,28 +132,28 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - _Requirements: 4.1, 4.2, 4.3, 5.5_
 
 - [~] 8. Simplify frontend state management
-  - [~] 8.1 Remove backup and recovery logic from renderer
+  - [x] 8.1 Remove backup and recovery logic from renderer
     - Remove linkStatsBackup variable
     - Remove validateLinkStats function
     - Remove emergencyRefreshLinkStats function
     - Remove defensive checks in runAutosave
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
   
-  - [~] 8.2 Simplify refreshBacklinksPanel
+  - [x] 8.2 Simplify refreshBacklinksPanel
     - Remove backup fallback logic
     - Remove incomplete linkStats checks
     - Trust backend linkStats directly
     - Simplify to single source of truth
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
   
-  - [~] 8.3 Simplify autosave and save handlers
+  - [x] 8.3 Simplify autosave and save handlers
     - Remove linkStats validation in runAutosave
     - Remove linkStats validation in saveBtn.onclick
     - Remove linkStats validation in createNoteBtn.onclick
     - Trust backend responses directly
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
   
-  - [~] 8.4 Test UI with simplified code
+  - [x] 8.4 Test UI with simplified code
     - Manually test note editing preserves backlinks in UI
     - Manually test autosave updates backlinks correctly
     - Manually test note creation updates backlinks
@@ -161,35 +161,35 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
 
 - [~] 9. Add comprehensive logging and diagnostics
-  - [~] 9.1 Add detailed logging to IndexManager
+  - [x] 9.1 Add detailed logging to IndexManager
     - Log all calls to updateNoteTokensAndLinks with before/after state
     - Log all calls to updateLinksForNote with link changes
     - Log all validation failures with diagnostic info
     - Include call stacks for debugging
     - _Requirements: 4.5, 5.3_
   
-  - [~] 9.2 Add detailed logging to NotesService
+  - [x] 9.2 Add detailed logging to NotesService
     - Log all linkStats operations (listNotes, saveNote, etc.)
     - Log validation results
     - Log recovery attempts
     - _Requirements: 4.5, 5.3_
 
 - [~] 10. Final checkpoint and verification
-  - [~] 10.1 Run all tests and verify they pass
+  - [x] 10.1 Run all tests and verify they pass
     - Run unit tests
     - Run property-based tests (100+ iterations each)
     - Run integration tests
     - Verify no test failures
     - _Requirements: All_
   
-  - [~] 10.2 Manual testing of the complete flow
+  - [x] 10.2 Manual testing of the complete flow
     - Create notes with links
     - Edit notes and verify backlinks preserved
     - Delete notes and verify cleanup
     - Restart app and verify persistence
     - _Requirements: All_
   
-  - [~] 10.3 Verify success criteria
+  - [x] 10.3 Verify success criteria
     - All existing tests pass
     - All 9 property tests pass with 100+ iterations
     - Specific bug scenario is fixed

@@ -80,14 +80,33 @@ class NotesService {
    * List all notes with their metadata and link statistics
    */
   async listNotes() {
+    console.log('NOTES-SERVICE: listNotes called');
+    
     const notes = Object.entries(this.indexManager.titleIndex).map(([slug, relPath]) => ({ 
       slug, 
       path: relPath 
     }));
     
+    const linkStats = this.indexManager.getLinkStats();
+    
+    console.log(`NOTES-SERVICE: listNotes returning ${notes.length} notes`);
+    console.log('NOTES-SERVICE: listNotes linkStats summary:', {
+      totalNotes: Object.keys(linkStats).length,
+      notesWithBacklinks: Object.values(linkStats).filter(s => s.inbound > 0).length,
+      notesWithForwardLinks: Object.values(linkStats).filter(s => s.outbound > 0).length
+    });
+    
+    // Validate linkStats before returning
+    const validation = this.validateLinkStats(linkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: listNotes validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: listNotes validation passed');
+    }
+    
     return {
       notes,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats
     };
   }
 
@@ -104,18 +123,34 @@ class NotesService {
    * Create a new note with automatic slug generation
    */
   async createNote(title, content = '') {
+    console.log(`NOTES-SERVICE: createNote called with title: "${title}"`);
+    
     const slug = await this.slugManager.ensureUniqueSlug(this.slugManager.slugify(title));
+    console.log(`NOTES-SERVICE: Generated slug: ${slug}`);
+    
     const filepath = await this.fileManager.createNoteWithSlug(title, slug, content);
     
     // Update indexes after creating the note
     await this.rebuildIndexes();
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
+    const linkStats = this.indexManager.getLinkStats();
+    
+    console.log(`NOTES-SERVICE: createNote completed for ${slug}`);
+    console.log(`NOTES-SERVICE: New note linkStats:`, linkStats[slug]);
+    
+    // Validate linkStats
+    const validation = this.validateLinkStats(linkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: createNote validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: createNote validation passed');
+    }
     
     return {
       slug,
       path: relPath,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats
     };
   }
 
@@ -123,6 +158,8 @@ class NotesService {
    * Create a note with a specific slug (useful for testing)
    */
   async createNoteWithSlug(title, slug, content = '') {
+    console.log(`NOTES-SERVICE: createNoteWithSlug called with title: "${title}", slug: ${slug}`);
+    
     const filepath = await this.fileManager.createNoteWithSlug(title, slug, content);
     
     // Read the note back to get its parsed content
@@ -134,12 +171,24 @@ class NotesService {
     await this.indexManager.saveIndexes();
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
+    const linkStats = this.indexManager.getLinkStats();
+    
+    console.log(`NOTES-SERVICE: createNoteWithSlug completed for ${slug}`);
+    console.log(`NOTES-SERVICE: New note linkStats:`, linkStats[slug]);
+    
+    // Validate linkStats
+    const validation = this.validateLinkStats(linkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: createNoteWithSlug validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: createNoteWithSlug validation passed');
+    }
     
     return {
       slug,
       path: relPath,
       fullPath: filepath,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats
     };
   }
 
@@ -230,13 +279,18 @@ class NotesService {
    * Rename a note and update all backlinks
    */
   async renameNote(relPath, newTitle) {
-    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const oldFullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const oldSlug = path.basename(oldFullPath, '.md');
+    
+    console.log(`NOTES-SERVICE: renameNote called for ${oldSlug} to new title: "${newTitle}"`);
+    console.log(`NOTES-SERVICE: BEFORE rename - ${oldSlug} linkStats:`, this.indexManager.getLinkStats()[oldSlug]);
+    
     const potentialNewSlug = this.slugManager.slugify(newTitle);
     
     // If the potential slug is the same as current, just update title
     if (potentialNewSlug === oldSlug) {
+      console.log(`NOTES-SERVICE: Slug unchanged (${oldSlug}), updating title only`);
+      
       const { metadata, content } = await this.fileManager.readNote(oldFullPath);
       metadata.title = newTitle;
       await this.fileManager.updateNoteMetadata(oldFullPath, metadata, content);
@@ -245,17 +299,22 @@ class NotesService {
       this.indexManager.titleIndex[oldSlug] = path.relative(process.cwd(), oldFullPath).replace(/\\/g, '/');
       await this.indexManager.saveIndexes();
       
+      const linkStats = this.indexManager.getLinkStats();
+      console.log(`NOTES-SERVICE: renameNote completed (title only) for ${oldSlug}`);
+      console.log(`NOTES-SERVICE: AFTER rename - ${oldSlug} linkStats:`, linkStats[oldSlug]);
+      
       return {
         ok: true,
         oldSlug,
         newSlug: oldSlug, // Same slug
         newPath: relPath, // Same path
-        linkStats: this.indexManager.getLinkStats()
+        linkStats
       };
     }
     
     // Different slug needed, ensure it's unique
     const newSlug = await this.slugManager.ensureUniqueSlug(potentialNewSlug);
+    console.log(`NOTES-SERVICE: Renaming ${oldSlug} to ${newSlug}`);
     
     // Read the current note
     const { metadata, content } = await this.fileManager.readNote(oldFullPath);
@@ -272,7 +331,7 @@ class NotesService {
     const linkStats = this.indexManager.getLinkStats();
     const backlinks = linkStats[oldSlug]?.inboundFrom || [];
     
-    console.log(`NOTES-SERVICE: Renaming ${oldSlug} to ${newSlug}, updating ${backlinks.length} backlinks`);
+    console.log(`NOTES-SERVICE: Updating ${backlinks.length} backlinks from ${oldSlug} to ${newSlug}`);
     
     // Update all notes that reference the old slug
     for (const backlinkSlug of backlinks) {
@@ -287,7 +346,7 @@ class NotesService {
         const updatedContent = blContent.replace(oldLinkPattern, `[[${newSlug}]]`);
         
         if (updatedContent !== blContent) {
-          console.log(`NOTES-SERVICE: Updating backlink in ${backlinkSlug}`);
+          console.log(`NOTES-SERVICE: Updating backlink in ${backlinkSlug}: [[${oldSlug}]] -> [[${newSlug}]]`);
           await this.fileManager.updateNote(backlinkFullPath, updatedContent);
           
           // Update the backlink note's indexes
@@ -320,12 +379,24 @@ class NotesService {
     // Save updated indexes
     await this.indexManager.saveIndexes();
     
+    const finalLinkStats = this.indexManager.getLinkStats();
+    console.log(`NOTES-SERVICE: renameNote completed: ${oldSlug} -> ${newSlug}`);
+    console.log(`NOTES-SERVICE: AFTER rename - ${newSlug} linkStats:`, finalLinkStats[newSlug]);
+    
+    // Validate linkStats
+    const validation = this.validateLinkStats(finalLinkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: renameNote validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: renameNote validation passed');
+    }
+    
     return {
       ok: true,
       oldSlug,
       newSlug,
       newPath: newRelPath,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats: finalLinkStats
     };
   }
 
@@ -385,8 +456,11 @@ class NotesService {
    * Delete a note and update indexes
    */
   async deleteNote(relPath) {
-    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const slug = path.basename(fullPath, '.md');
+    
+    console.log(`NOTES-SERVICE: deleteNote called for ${slug}`);
+    console.log(`NOTES-SERVICE: BEFORE delete - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     // Remove from indexes first
     this.indexManager.removeFromIndex(fullPath);
@@ -397,9 +471,21 @@ class NotesService {
     // Save updated indexes
     await this.indexManager.saveIndexes();
     
+    const linkStats = this.indexManager.getLinkStats();
+    console.log(`NOTES-SERVICE: deleteNote completed for ${slug}`);
+    console.log(`NOTES-SERVICE: AFTER delete - ${slug} should not exist in linkStats:`, linkStats[slug] === undefined);
+    
+    // Validate linkStats
+    const validation = this.validateLinkStats(linkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: deleteNote validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: deleteNote validation passed');
+    }
+    
     return {
       ok: true,
-      linkStats: this.indexManager.getLinkStats()
+      linkStats
     };
   }
 
@@ -414,7 +500,26 @@ class NotesService {
    * Rebuild all indexes from scratch
    */
   async rebuildIndexes(progressCallback) {
+    console.log('NOTES-SERVICE: rebuildIndexes called');
+    
     await this.indexManager.rebuildIndexes(progressCallback);
+    
+    const linkStats = this.indexManager.getLinkStats();
+    console.log('NOTES-SERVICE: rebuildIndexes completed');
+    console.log('NOTES-SERVICE: Rebuilt linkStats summary:', {
+      totalNotes: Object.keys(linkStats).length,
+      notesWithBacklinks: Object.values(linkStats).filter(s => s.inbound > 0).length,
+      notesWithForwardLinks: Object.values(linkStats).filter(s => s.outbound > 0).length
+    });
+    
+    // Validate linkStats after rebuild
+    const validation = this.validateLinkStats(linkStats);
+    if (!validation.valid) {
+      console.error('NOTES-SERVICE: rebuildIndexes validation FAILED:', validation.errors);
+    } else {
+      console.log('NOTES-SERVICE: rebuildIndexes validation passed');
+    }
+    
     return true;
   }
 
@@ -555,22 +660,36 @@ class NotesService {
    * Handle external file changes (useful for file watchers)
    */
   async handleExternalFileChange(filePath, changeType = 'change') {
+    const slug = path.basename(filePath, '.md');
+    console.log(`NOTES-SERVICE: handleExternalFileChange called for ${slug}, changeType: ${changeType}`);
+    
     try {
       if (changeType === 'unlink') {
+        console.log(`NOTES-SERVICE: Removing ${slug} from indexes due to external deletion`);
         this.indexManager.removeFromIndex(filePath);
         await this.indexManager.saveIndexes();
+        
+        console.log(`NOTES-SERVICE: handleExternalFileChange completed for ${slug} (removed)`);
         return { removed: true };
       } else {
         // add or change
+        console.log(`NOTES-SERVICE: Updating indexes for ${slug} due to external ${changeType}`);
+        
         const { metadata, content } = await this.fileManager.readNote(filePath);
         this.indexManager.removeFromIndex(filePath); // safe even if not present
         this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content);
         this.indexManager.updateLinksForNote(filePath, content);
         await this.indexManager.saveIndexes();
-        return { updated: true, linkStats: this.indexManager.getLinkStats() };
+        
+        const linkStats = this.indexManager.getLinkStats();
+        console.log(`NOTES-SERVICE: handleExternalFileChange completed for ${slug} (updated)`);
+        console.log(`NOTES-SERVICE: Updated ${slug} linkStats:`, linkStats[slug]);
+        
+        return { updated: true, linkStats };
       }
     } catch (e) {
       // File might not be readable, ignore
+      console.error(`NOTES-SERVICE: handleExternalFileChange error for ${slug}:`, e.message);
       return { error: e.message };
     }
   }
