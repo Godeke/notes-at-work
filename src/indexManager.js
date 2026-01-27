@@ -79,6 +79,12 @@ class IndexManager {
       console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
       console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
     }
+    if (validation.warnings && validation.warnings.length > 0) {
+      console.warn(`\nINDEX-MANAGER: Validation warnings (${validation.warnings.length}):`);
+      validation.warnings.forEach((warning, index) => {
+        console.warn(`  ${index + 1}. ${warning}`);
+      });
+    }
     console.log(`========== INDEX-MANAGER: VALIDATION AFTER LOAD END ==========\n`);
   }
 
@@ -107,6 +113,12 @@ class IndexManager {
       console.log(`  - Total notes: ${Object.keys(this.titleIndex).length}`);
       console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
       console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
+    }
+    if (validation.warnings && validation.warnings.length > 0) {
+      console.warn(`\nINDEX-MANAGER: Validation warnings (${validation.warnings.length}):`);
+      validation.warnings.forEach((warning, index) => {
+        console.warn(`  ${index + 1}. ${warning}`);
+      });
     }
     console.log(`========== INDEX-MANAGER: VALIDATION BEFORE SAVE END ==========\n`);
     
@@ -430,10 +442,11 @@ class IndexManager {
   /**
    * Validate the integrity of the link graph.
    * Checks bidirectional consistency, dangling references, and duplicate entries.
-   * @returns {{ valid: boolean, errors: string[] }}
+   * @returns {{ valid: boolean, errors: string[], warnings: string[] }}
    */
   validateLinkGraph() {
     const errors = [];
+    const warnings = [];
     
     // Check 1: Bidirectional consistency (forwardLinks ⟺ backLinks)
     // For all A and B: if B is in forwardLinks[A], then A must be in backLinks[B]
@@ -463,6 +476,7 @@ class IndexManager {
     }
     
     // Check 2: Dangling references (all slugs in link arrays exist in titleIndex)
+    // NOTE: Dangling references are warnings, not errors - they represent forward links to notes that don't exist yet
     const validSlugs = new Set(Object.keys(this.titleIndex));
     
     for (const [sourceSlug, targetSlugs] of Object.entries(this.forwardLinks)) {
@@ -473,21 +487,21 @@ class IndexManager {
         );
       }
       
-      // Check if all target slugs exist
+      // Check if all target slugs exist (warnings only - forward references are allowed)
       for (const targetSlug of targetSlugs) {
         if (!validSlugs.has(targetSlug)) {
-          errors.push(
-            `Dangling reference: ${targetSlug} in forwardLinks[${sourceSlug}] but not in titleIndex`
+          warnings.push(
+            `Forward reference: ${targetSlug} in forwardLinks[${sourceSlug}] but not in titleIndex (note doesn't exist yet)`
           );
         }
       }
     }
     
     for (const [targetSlug, sourceSlugs] of Object.entries(this.backLinks)) {
-      // Check if the target slug exists
+      // Check if the target slug exists (warnings only - forward references are allowed)
       if (!validSlugs.has(targetSlug)) {
-        errors.push(
-          `Dangling reference: ${targetSlug} in backLinks but not in titleIndex`
+        warnings.push(
+          `Forward reference: ${targetSlug} in backLinks but not in titleIndex (note doesn't exist yet)`
         );
       }
       
@@ -524,7 +538,8 @@ class IndexManager {
     
     return {
       valid: errors.length === 0,
-      errors
+      errors,
+      warnings
     };
   }
 
@@ -618,6 +633,12 @@ class IndexManager {
       console.error(`========== INDEX-MANAGER: VALIDATION FAILED END ==========\n`);
     } else {
       console.log(`\nINDEX-MANAGER: VALIDATION PASSED - Link graph is consistent`);
+    }
+    if (validation.warnings && validation.warnings.length > 0) {
+      console.warn(`\nINDEX-MANAGER: Validation warnings (${validation.warnings.length}):`);
+      validation.warnings.forEach((warning, index) => {
+        console.warn(`  ${index + 1}. ${warning}`);
+      });
     }
     
     console.log(`========== INDEX-MANAGER: updateNoteTokensAndLinks END ==========\n`);

@@ -130,8 +130,18 @@ class NotesService {
     
     const filepath = await this.fileManager.createNoteWithSlug(title, slug, content);
     
-    // Update indexes after creating the note
-    await this.rebuildIndexes();
+    // Read the note back to get its parsed content
+    const { metadata, content: parsedContent } = await this.fileManager.readNote(filepath);
+    
+    // Update indexes immediately - this is more efficient than rebuilding everything
+    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent);
+    this.indexManager.updateLinksForNote(filepath, parsedContent);
+    
+    // IMPORTANT: If this note was previously referenced by other notes (forward references),
+    // those references are already in backLinks[slug]. The validation will now show them
+    // as warnings instead of errors since the note now exists.
+    
+    await this.indexManager.saveIndexes();
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
     const linkStats = this.indexManager.getLinkStats();

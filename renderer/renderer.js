@@ -853,7 +853,10 @@ window.addEventListener('DOMContentLoaded', () => {
             a.href = '#'+slug;
             a.dataset.internalSlug = slug;
             a.textContent = slug;
-            if(!slugToPath[slug]) a.classList.add('missing-link');
+            if(!slugToPath[slug]) {
+              a.classList.add('missing-link');
+              a.title = 'Click to create this note';
+            }
             frag.appendChild(a);
         } else if(part){
           frag.appendChild(document.createTextNode(part));
@@ -867,9 +870,40 @@ window.addEventListener('DOMContentLoaded', () => {
         const slug = a.dataset.internalSlug;
   if(slug){
           e.preventDefault();
-          // find slug path from cache (re-load if needed)
+          // Check if note exists
           const match = allNotesCache.includes(slug);
-          if(!match){ log('Unknown note: '+slug); return; }
+          if(!match){ 
+            // Note doesn't exist - offer to create it
+            log(`Creating missing note: ${slug}`);
+            try {
+              // Save current note first if dirty
+              if(dirty && currentPath) {
+                await window.api.saveNote(currentPath, editorEl.value);
+                updateGlobalDirty(false);
+                saveBtn.disabled = true;
+              }
+              
+              // Create the new note
+              const created = await window.api.createNote(slug);
+              
+              // Update linkStats from backend
+              if(created.linkStats) {
+                updateGlobalLinkStats(created.linkStats);
+                log(`Created note: linkStats updated from backend`);
+              }
+              
+              // Reload notes list to include the new note
+              await loadNotes();
+              
+              // Open the newly created note
+              if(created && created.path) {
+                openNote(created.path);
+              }
+            } catch(err) {
+              log('Error creating note: ' + err.message);
+            }
+            return; 
+          }
           openNote(slugToPath[slug]);
           return;
         }
