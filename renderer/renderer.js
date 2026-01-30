@@ -81,6 +81,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const createNoteBtn = document.getElementById('createNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
   const renameBtn = document.getElementById('renameBtn');
+  const deleteBtn = document.getElementById('deleteBtn');
   const attachBtn = document.getElementById('attachBtn');
   const debugBtn = document.getElementById('debugBtn');
   const filePicker = document.getElementById('filePicker');
@@ -249,6 +250,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.disabled = false;
       if (attachBtn) attachBtn.disabled = false;
       renameBtn.disabled = false;
+      deleteBtn.disabled = false;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
       updateGlobalDirty(false);
       saveBtn.disabled = true;
@@ -500,6 +502,143 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  // Delete button handler
+  deleteBtn.onclick = async () => {
+    if (!currentPath) return;
+    
+    const currentTitle = noteTitleEl.textContent;
+    showDeleteModal(currentTitle, currentPath);
+  };
+  
+  // Delete modal functionality
+  function showDeleteModal(noteTitle, notePath) {
+    const modal = document.getElementById('deleteModal');
+    const titleEl = document.getElementById('deleteNoteTitle');
+    const confirmBtn = document.getElementById('deleteConfirmBtn');
+    const cancelBtn = document.getElementById('deleteCancelBtn');
+    
+    if (!modal || !titleEl || !confirmBtn || !cancelBtn) {
+      log('Delete modal elements not found');
+      return;
+    }
+    
+    // Set up the modal
+    titleEl.textContent = noteTitle;
+    modal.style.display = 'block';
+    
+    // Focus the cancel button by default (safer default)
+    setTimeout(() => {
+      cancelBtn.focus();
+    }, 100);
+    
+    // Handle confirm
+    const handleConfirm = async () => {
+      hideDeleteModal();
+      await performDelete(notePath);
+    };
+    
+    // Handle cancel
+    const handleCancel = () => {
+      hideDeleteModal();
+    };
+    
+    // Handle escape key
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleCancel();
+      }
+    };
+    
+    // Add event listeners
+    confirmBtn.onclick = handleConfirm;
+    cancelBtn.onclick = handleCancel;
+    document.addEventListener('keydown', handleKeyDown);
+    
+    // Click outside to cancel
+    modal.onclick = (e) => {
+      if (e.target === modal) {
+        handleCancel();
+      }
+    };
+    
+    // Cleanup function
+    function hideDeleteModal() {
+      modal.style.display = 'none';
+      confirmBtn.onclick = null;
+      cancelBtn.onclick = null;
+      modal.onclick = null;
+      document.removeEventListener('keydown', handleKeyDown);
+    }
+  }
+  
+  // Handle successful deletion - update UI state
+  async function handleDeleteSuccess(linkStats) {
+    log('handleDeleteSuccess: updating UI after successful deletion');
+    
+    // Clear editor and current note state
+    updateGlobalCurrentPath(null);
+    editorEl.value = '';
+    editorEl.disabled = true;
+    previewEl.innerHTML = '';
+    noteTitleEl.textContent = '';
+    
+    // Update global state variables
+    updateGlobalDirty(false);
+    saveBtn.disabled = true;
+    renameBtn.disabled = true;
+    deleteBtn.disabled = true;
+    if (attachBtn) attachBtn.disabled = true;
+    autosaveStatus.textContent = 'Idle';
+    
+    // Update link statistics from backend response
+    if (linkStats) {
+      updateGlobalLinkStats(linkStats);
+      log('handleDeleteSuccess: link statistics updated');
+      updateNoteListBadges();
+    }
+    
+    // Update backlinks panel (clear it since no note is open)
+    if (backlinksBody) {
+      backlinksBody.textContent = 'None';
+      log('handleDeleteSuccess: backlinks panel cleared');
+    }
+    
+    // Refresh note list to remove deleted note
+    await loadNotes();
+    log('handleDeleteSuccess: note list refreshed');
+    
+    // Show success message
+    alert('Note deleted successfully');
+    log('handleDeleteSuccess: UI update complete');
+  }
+  
+  // Perform the actual deletion
+  async function performDelete(notePath) {
+    try {
+      log(`performDelete: deleting ${notePath}`);
+      
+      // Call the delete API
+      const result = await window.api.deleteNote(notePath);
+      
+      // Handle error response
+      if (!result.ok || result.error) {
+        const errorMsg = result.error || 'Unknown error occurred during deletion';
+        log('Delete error: ' + errorMsg);
+        alert('Failed to delete note: ' + errorMsg);
+        return;
+      }
+      
+      log(`Note deleted successfully: ${notePath}`);
+      
+      // Handle success - delegate to handleDeleteSuccess
+      await handleDeleteSuccess(result.linkStats);
+      
+    } catch (e) {
+      log('Delete error: ' + e.message);
+      alert('Failed to delete note: ' + e.message);
+    }
+  }
+
   if (attachBtn) {
     attachBtn.onclick = () => {
       if (!currentPath) return;
@@ -585,6 +724,7 @@ window.addEventListener('DOMContentLoaded', () => {
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
   renameBtn.disabled = true;
+  deleteBtn.disabled = true;
   if (window.api) { 
     updateCollectionDisplay();
     loadNotes(); 
@@ -634,6 +774,7 @@ window.addEventListener('DOMContentLoaded', () => {
       // Update UI
       saveBtn.disabled = true;
       renameBtn.disabled = true;
+      deleteBtn.disabled = true;
       attachBtn.disabled = true;
       autosaveStatus.textContent = 'Idle';
       

@@ -137,6 +137,28 @@ class FileManager {
     await fs.unlink(filepath);
   }
 
+  async deleteAttachments(noteSlug) {
+    const dir = path.join(this.settings.attachments_directory, noteSlug);
+    
+    try {
+      // Check if directory exists
+      await fs.access(dir);
+      
+      // Delete directory and all its contents recursively
+      await fs.rm(dir, { recursive: true, force: true });
+      
+      return { ok: true };
+    } catch (e) {
+      // Directory doesn't exist - this is not an error
+      if (e.code === 'ENOENT') {
+        return { ok: true };
+      }
+      
+      // Other errors should be reported
+      return { ok: false, error: e.message };
+    }
+  }
+
   async saveAttachment(noteSlug, fileBuffer, filename) {
     const dir = path.join(this.settings.attachments_directory, noteSlug);
     await fs.mkdir(dir, { recursive: true });

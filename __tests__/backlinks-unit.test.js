@@ -819,13 +819,14 @@ describe('IndexManager - validateLinkGraph', () => {
   });
 
   describe('Dangling reference detection', () => {
-    test('should detect dangling reference in forwardLinks source', () => {
+    test('should detect dangling reference in forwardLinks source as error', () => {
       // Setup: note-x in forwardLinks but not in titleIndex
+      // This is an ERROR because the SOURCE note doesn't exist
       im.titleIndex = {
         'note-a': 'notes/note-a.md'
       };
       im.forwardLinks = {
-        'note-x': ['note-a'], // BUG: note-x doesn't exist
+        'note-x': ['note-a'], // ERROR: note-x doesn't exist (source)
         'note-a': []
       };
       im.backLinks = {
@@ -839,13 +840,14 @@ describe('IndexManager - validateLinkGraph', () => {
       expect(result.errors.some(e => e.includes('note-x') && e.includes('forwardLinks') && e.includes('not in titleIndex'))).toBe(true);
     });
 
-    test('should detect dangling reference in forwardLinks target', () => {
+    test('should detect forward reference in forwardLinks target as warning', () => {
       // Setup: note-a links to note-x which doesn't exist
+      // This is a WARNING (forward reference) because the TARGET note doesn't exist yet
       im.titleIndex = {
         'note-a': 'notes/note-a.md'
       };
       im.forwardLinks = {
-        'note-a': ['note-x'] // BUG: note-x doesn't exist
+        'note-a': ['note-x'] // WARNING: note-x doesn't exist yet (forward reference)
       };
       im.backLinks = {
         'note-a': [],
@@ -854,13 +856,15 @@ describe('IndexManager - validateLinkGraph', () => {
 
       const result = im.validateLinkGraph();
 
-      expect(result.valid).toBe(false);
-      expect(result.errors.length).toBeGreaterThan(0);
-      expect(result.errors.some(e => e.includes('note-x') && e.includes('not in titleIndex'))).toBe(true);
+      // Should be valid (warnings don't make it invalid)
+      expect(result.valid).toBe(true);
+      expect(result.warnings.length).toBeGreaterThan(0);
+      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
     });
 
-    test('should detect dangling reference in backLinks target', () => {
+    test('should detect forward reference in backLinks target as warning', () => {
       // Setup: note-x in backLinks but not in titleIndex
+      // This is a WARNING (forward reference) because the TARGET note doesn't exist yet
       im.titleIndex = {
         'note-a': 'notes/note-a.md'
       };
@@ -868,19 +872,21 @@ describe('IndexManager - validateLinkGraph', () => {
         'note-a': ['note-x']
       };
       im.backLinks = {
-        'note-x': ['note-a'], // BUG: note-x doesn't exist
+        'note-x': ['note-a'], // WARNING: note-x doesn't exist yet (forward reference)
         'note-a': []
       };
 
       const result = im.validateLinkGraph();
 
-      expect(result.valid).toBe(false);
-      expect(result.errors.length).toBeGreaterThan(0);
-      expect(result.errors.some(e => e.includes('note-x') && e.includes('backLinks') && e.includes('not in titleIndex'))).toBe(true);
+      // Should be valid (warnings don't make it invalid)
+      expect(result.valid).toBe(true);
+      expect(result.warnings.length).toBeGreaterThan(0);
+      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
     });
 
-    test('should detect dangling reference in backLinks source', () => {
+    test('should detect dangling reference in backLinks source as error', () => {
       // Setup: note-a's backlinks include note-x which doesn't exist
+      // This is an ERROR because the SOURCE note doesn't exist
       im.titleIndex = {
         'note-a': 'notes/note-a.md'
       };
@@ -889,7 +895,7 @@ describe('IndexManager - validateLinkGraph', () => {
         'note-x': ['note-a']
       };
       im.backLinks = {
-        'note-a': ['note-x'] // BUG: note-x doesn't exist
+        'note-a': ['note-x'] // ERROR: note-x doesn't exist (source)
       };
 
       const result = im.validateLinkGraph();
@@ -899,29 +905,34 @@ describe('IndexManager - validateLinkGraph', () => {
       expect(result.errors.some(e => e.includes('note-x') && e.includes('not in titleIndex'))).toBe(true);
     });
 
-    test('should detect multiple dangling references', () => {
-      // Setup: Multiple dangling references
+    test('should detect multiple dangling references with correct severity', () => {
+      // Setup: Multiple dangling references - mix of errors and warnings
       im.titleIndex = {
         'note-a': 'notes/note-a.md'
       };
       im.forwardLinks = {
-        'note-a': ['note-x', 'note-y'], // Both don't exist
-        'note-z': ['note-a'] // note-z doesn't exist
+        'note-a': ['note-x', 'note-y'], // WARNING: note-x and note-y don't exist (forward references)
+        'note-z': ['note-a'] // ERROR: note-z doesn't exist (source)
       };
       im.backLinks = {
-        'note-a': ['note-z'],
-        'note-x': ['note-a'],
-        'note-y': ['note-a']
+        'note-a': ['note-z'], // ERROR: note-z doesn't exist (source)
+        'note-x': ['note-a'], // WARNING: note-x doesn't exist (target)
+        'note-y': ['note-a']  // WARNING: note-y doesn't exist (target)
       };
 
       const result = im.validateLinkGraph();
 
+      // Should be invalid due to note-z errors (source doesn't exist)
       expect(result.valid).toBe(false);
       expect(result.errors.length).toBeGreaterThan(0);
-      // Should detect note-x, note-y, and note-z as dangling
-      expect(result.errors.some(e => e.includes('note-x'))).toBe(true);
-      expect(result.errors.some(e => e.includes('note-y'))).toBe(true);
+      
+      // Should have errors for note-z (source doesn't exist)
       expect(result.errors.some(e => e.includes('note-z'))).toBe(true);
+      
+      // Should have warnings for note-x and note-y (forward references)
+      expect(result.warnings.length).toBeGreaterThan(0);
+      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
+      expect(result.warnings.some(w => w.includes('note-y') && w.includes('Forward reference'))).toBe(true);
     });
   });
 

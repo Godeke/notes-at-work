@@ -1119,14 +1119,21 @@ describe('Property-Based Tests - Backlinks Stability', () => {
             
             shouldBeValid = false;
           } else if (corruptionType === 'dangling' && slugs.length >= 1) {
-            // Corrupt with dangling reference: add link to non-existent note
+            // Corrupt with dangling reference: add link FROM non-existent note (error)
+            // Note: Links TO non-existent notes are warnings (forward references), not errors
             const slugA = slugs[0];
             const nonExistentSlug = 'non-existent-note-xyz';
             
-            // Add non-existent slug to forward links
-            if (!im.forwardLinks[slugA]) im.forwardLinks[slugA] = [];
-            if (!im.forwardLinks[slugA].includes(nonExistentSlug)) {
-              im.forwardLinks[slugA].push(nonExistentSlug);
+            // Add non-existent slug as SOURCE in backLinks (this is an error)
+            if (!im.backLinks[slugA]) im.backLinks[slugA] = [];
+            if (!im.backLinks[slugA].includes(nonExistentSlug)) {
+              im.backLinks[slugA].push(nonExistentSlug);
+            }
+            
+            // Also add to forwardLinks to maintain some consistency
+            if (!im.forwardLinks[nonExistentSlug]) im.forwardLinks[nonExistentSlug] = [];
+            if (!im.forwardLinks[nonExistentSlug].includes(slugA)) {
+              im.forwardLinks[nonExistentSlug].push(slugA);
             }
             
             shouldBeValid = false;

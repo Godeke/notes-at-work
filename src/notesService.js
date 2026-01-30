@@ -472,31 +472,152 @@ class NotesService {
     console.log(`NOTES-SERVICE: deleteNote called for ${slug}`);
     console.log(`NOTES-SERVICE: BEFORE delete - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
-    // Remove from indexes first
-    this.indexManager.removeFromIndex(fullPath);
-    
-    // Delete the file
-    await this.fileManager.deleteNote(fullPath);
-    
-    // Save updated indexes
-    await this.indexManager.saveIndexes();
-    
-    const linkStats = this.indexManager.getLinkStats();
-    console.log(`NOTES-SERVICE: deleteNote completed for ${slug}`);
-    console.log(`NOTES-SERVICE: AFTER delete - ${slug} should not exist in linkStats:`, linkStats[slug] === undefined);
-    
-    // Validate linkStats
-    const validation = this.validateLinkStats(linkStats);
-    if (!validation.valid) {
-      console.error('NOTES-SERVICE: deleteNote validation FAILED:', validation.errors);
-    } else {
-      console.log('NOTES-SERVICE: deleteNote validation passed');
+    try {
+      // Step 1: Remove from indexes first (Requirement 10.1)
+      // This ensures we can abort if index updates fail
+      try {
+        this.indexManager.removeFromIndex(fullPath);
+      } catch (indexError) {
+        console.error(`NOTES-SERVICE: Index removal failed for ${slug}:`, indexError);
+        return {
+          ok: false,
+          error: `Failed to update indexes: ${indexError.message}`
+        };
+      }
+      
+      // Step 2: Delete attachments (Requirement 9.2)
+      // We do this before file deletion to ensure cleanup happens
+      try {
+        const attachmentResult = await this.fileManager.deleteAttachments(slug);
+        if (!attachmentResult.ok) {
+          // Log warning but continue with note deletion (Requirement 9.3)
+          console.warn(`NOTES-SERVICE: Attachment deletion failed for ${slug}:`, attachmentResult.error);
+        } else {
+          console.log(`NOTES-SERVICE: Attachments deleted successfully for ${slug}`);
+        }
+      } catch (attachmentError) {
+        // Log warning but continue (Requirement 9.3)
+        console.warn(`NOTES-SERVICE: Attachment deletion error for ${slug}:`, attachmentError.message);
+      }
+      
+      // Step 3: Delete the note file (Requirement 2.1)
+      try {
+        await this.fileManager.deleteNote(fullPath);
+        console.log(`NOTES-SERVICE: Note file deleted successfully for ${slug}`);
+      } catch (fileError) {
+        // File deletion failed after index updates (Requirement 10.4)
+        console.error(`NOTES-SERVICE: File deletion failed for ${slug}:`, fileError);
+        console.error(`NOTES-SERVICE: INCONSISTENT STATE - indexes updated but file still exists`);
+        return {
+          ok: false,
+          error: `Failed to delete note file: ${fileError.message}`,
+          inconsistentState: true
+        };
+      }
+      
+      // Step 4: Verify file no longer exists (Requirement 2.2)
+      try {
+        const fs = require('fs').promises;
+        await fs.access(fullPath);
+        // If we get here, file still exists - this is an error
+        console.error(`NOTES-SERVICE: File verification failed - ${slug} still exists after deletion`);
+        return {
+          ok: false,
+          error: 'File still exists after deletion attempt',
+          inconsistentState: true
+        };
+      } catch (accessError) {
+        // ENOENT is expected - file should not exist
+        if (accessError.code === 'ENOENT') {
+          console.log(`NOTES-SERVICE: File deletion verified for ${slug}`);
+        } else {
+          // Unexpected error during verification
+          console.warn(`NOTES-SERVICE: File verification error for ${slug}:`, accessError.message);
+        }
+      }
+      
+      // Step 5: Save updated indexes (Requirement 3.3)
+      try {
+        await this.indexManager.saveIndexes();
+        console.log(`NOTES-SERVICE: Indexes saved successfully after deleting ${slug}`);
+      } catch (saveError) {
+        console.error(`NOTES-SERVICE: Index save failed after deleting ${slug}:`, saveError);
+        return {
+          ok: false,
+          error: `Failed to save indexes: ${saveError.message}`,
+          inconsistentState: true
+        };
+      }
+      
+      // Step 6: Validate cleanup success (Requirement 3.4)
+      const linkStats = this.indexManager.getLinkStats();
+      
+      // Verify the deleted note is not in linkStats
+      if (linkStats[slug] !== undefined) {
+        console.error(`NOTES-SERVICE: Cleanup validation failed - ${slug} still exists in linkStats`);
+        return {
+          ok: false,
+          error: 'Note still exists in link statistics after deletion',
+          inconsistentState: true
+        };
+      }
+      
+      console.log(`NOTES-SERVICE: deleteNote completed for ${slug}`);
+      console.log(`NOTES-SERVICE: AFTER delete - ${slug} should not exist in linkStats:`, linkStats[slug] === undefined);
+      
+      // Step 7: Validate link graph consistency (Requirement 6.1)
+      const validation = this.validateLinkStats(linkStats);
+      if (!validation.valid) {
+        console.error('NOTES-SERVICE: deleteNote validation FAILED:', validation.errors);
+        // Attempt automatic repair
+        console.log('NOTES-SERVICE: Attempting to repair link graph...');
+        try {
+          await this.indexManager.rebuildIndexes();
+          await this.indexManager.saveIndexes();
+          const repairedLinkStats = this.indexManager.getLinkStats();
+          const repairValidation = this.validateLinkStats(repairedLinkStats);
+          
+          if (repairValidation.valid) {
+            console.log('NOTES-SERVICE: Link graph repaired successfully');
+            return {
+              ok: true,
+              linkStats: repairedLinkStats,
+              repaired: true
+            };
+          } else {
+            console.error('NOTES-SERVICE: Link graph repair failed:', repairValidation.errors);
+            return {
+              ok: false,
+              error: 'Link graph validation failed after deletion',
+              validationErrors: repairValidation.errors
+            };
+          }
+        } catch (repairError) {
+          console.error('NOTES-SERVICE: Link graph repair error:', repairError);
+          return {
+            ok: false,
+            error: 'Link graph validation failed and repair attempt failed',
+            validationErrors: validation.errors
+          };
+        }
+      } else {
+        console.log('NOTES-SERVICE: deleteNote validation passed');
+      }
+      
+      // Return updated link statistics on success (task requirement)
+      return {
+        ok: true,
+        linkStats
+      };
+      
+    } catch (unexpectedError) {
+      // Catch any unexpected errors
+      console.error(`NOTES-SERVICE: Unexpected error during deleteNote for ${slug}:`, unexpectedError);
+      return {
+        ok: false,
+        error: `Unexpected error: ${unexpectedError.message}`
+      };
     }
-    
-    return {
-      ok: true,
-      linkStats
-    };
   }
 
   /**

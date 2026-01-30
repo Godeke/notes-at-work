@@ -396,6 +396,17 @@ ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
   }
 });
 
+ipcMain.handle('delete-note', async (e, relPath) => {
+  try {
+    const result = await notesService.deleteNote(relPath);
+    console.log('MAIN: Note deleted:', result);
+    return result;
+  } catch (error) {
+    console.error('MAIN: Error deleting note:', error);
+    return { error: error.message };
+  }
+});
+
 function setupWatcher() {
   if (watcher) return;
   if (!notesService || !notesService.settings) return;
