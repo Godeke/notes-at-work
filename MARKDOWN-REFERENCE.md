@@ -1,0 +1,156 @@
+# Markdown Reference For This App
+
+This is a codebase-specific reference for what the current app supports in the editor and preview. It is based on:
+
+- `renderer/renderer.js`: `markdown-it({ html:false, linkify:true, typographer:true })`
+- `renderer/markdown-it.min.js`: bundled `markdown-it 13.0.2`
+- custom preview handling for `[[wiki-links]]`
+- attachment insertion and image/file path handling in the renderer
+
+## Supported In Preview
+
+### Basic formatting
+
+```markdown
+# Heading 1
+## Heading 2
+
+**bold**
+*italic*
+~~strikethrough~~
+`inline code`
+```
+
+### Block content
+
+```markdown
+> blockquote
+
+- bullet
+1. numbered
+
+---
+
+    indented code
+
+```js
+fenced code block
+```
+```
+
+### Links and images
+
+```markdown
+[label](https://example.com)
+![alt text](data/attachments/note-slug/image.png)
+```
+
+Behavior in this app:
+
+- Plain `http://...`, `https://...`, `www...`, and email-like text are auto-linked because `linkify:true` is enabled.
+- Standard Markdown links render as clickable `<a>` elements.
+- Standard Markdown images render as `<img>` elements.
+- Relative attachment paths like `data/attachments/...` are rewritten to local `file:///...` URLs so attached images display inline.
+- Non-image attachments are usually inserted as normal Markdown links.
+
+### Tables
+
+```markdown
+| Name | Value |
+| --- | --- |
+| A | 1 |
+```
+
+### App-specific wiki links
+
+```markdown
+[[note-slug]]
+[[Some Note Title]]
+```
+
+Behavior in this app:
+
+- `[[...]]` links are not handled by `markdown-it`; the app converts them afterward in `enhancePreviewLinks()`.
+- Existing targets become clickable internal note links.
+- Missing targets are styled as missing links and can be clicked to create the note.
+- Typing `[[` in the editor opens link suggestions.
+- Backlink/index logic also scans `[[...]]` syntax.
+
+## Supported In Storage But Not Really "Markdown Preview"
+
+Notes are stored with YAML frontmatter above the editable body:
+
+```markdown
+---
+title: My Note
+created_at: 2026-03-20T00:00:00.000Z
+updated_at: 2026-03-20T00:00:00.000Z
+---
+
+Body markdown here
+```
+
+Important:
+
+- The app reads and writes frontmatter for note metadata.
+- The editor body is the Markdown content below the frontmatter.
+- Frontmatter is metadata handling, not a preview feature.
+
+## Important Limitations
+
+### Raw HTML is disabled
+
+```markdown
+<span>will not render as HTML</span>
+```
+
+- `html:false` is set in the renderer, so raw HTML is escaped rather than rendered.
+
+### No Markdown plugins beyond the bundled defaults
+
+There is no code enabling plugins for:
+
+- task lists like `- [ ] item`
+- footnotes
+- definition lists
+- math / LaTeX
+- Mermaid
+- callouts/admonitions
+- syntax highlighting integration
+
+Some of these may appear as plain text or partial plain Markdown, but they are not intentionally supported by this codebase.
+
+### Hard line breaks follow normal Markdown rules
+
+```markdown
+line one
+line two
+```
+
+- A plain newline does not become `<br>` because `breaks` is not enabled.
+- Use a blank line for a new paragraph.
+- Use trailing spaces or explicit Markdown hard-break syntax if you want a forced line break.
+
+## Quick Use Cases
+
+```markdown
+# Daily Notes
+
+See [[project-alpha]].
+
+- Finish draft
+- Review links
+
+Reference: https://example.com
+
+![diagram](data/attachments/daily-notes/diagram.png)
+```
+
+## Source Pointers
+
+- `renderer/renderer.js`
+- `renderer/index.html`
+- `renderer/markdown-it.min.js`
+- `src/fileManager.js`
+- `src/indexManager.js`
+- `src/linkResolver.js`

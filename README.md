@@ -2,6 +2,9 @@
 
 This repository contains a minimal prototype of core modules for a markdown-based local-first note app.
 
+Quick working reference:
+- [`MARKDOWN-REFERENCE.md`](./MARKDOWN-REFERENCE.md) documents the Markdown actually supported by this app's editor/preview.
+
 What I added:
 - `src/fileManager.js` - create/read/update/delete notes and attachments
 - `src/slugManager.js` - slugify and ensure unique slugs
