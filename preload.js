@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
   onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback()),
   onCollectionChanged: (callback) => ipcRenderer.on('collection-changed', (event, data) => callback(data)),
+  onNotesStateChanged: (callback) => ipcRenderer.on('notes-state-changed', (event, data) => callback(data)),
   
   // Collection management API
   getCurrentCollection: () => ipcRenderer.invoke('get-current-collection'),

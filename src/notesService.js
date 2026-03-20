@@ -15,11 +15,11 @@ class NotesService {
     this.settings = Object.assign({
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
-      attachments_directory: path.join(process.cwd(), 'data', 'attachments')
+      attachments_directory: path.join(process.cwd(), 'data', 'attachments'),
+      collection_root: null
     }, settings);
-    
-    // Calculate collection root from notes_directory by going up 2 levels (from data/notes to root)
-    this.collectionRoot = path.dirname(path.dirname(this.settings.notes_directory));
+
+    this.collectionRoot = this.settings.collection_root || this.deriveCollectionRoot(this.settings.notes_directory);
 
     this.fileManager = new FileManager({
       notes_directory: this.settings.notes_directory,
@@ -35,6 +35,21 @@ class NotesService {
     this.searchManager = new SearchManager(this.indexManager);
     
     this.slugManager = new SlugManager(this.settings.notes_directory);
+  }
+
+  deriveCollectionRoot(notesDirectory) {
+    const normalized = path.normalize(notesDirectory);
+    if (
+      path.basename(normalized) === 'notes' &&
+      path.basename(path.dirname(normalized)) === 'data'
+    ) {
+      return path.dirname(path.dirname(normalized));
+    }
+    return path.dirname(normalized);
+  }
+
+  toCollectionRelative(filePath) {
+    return path.relative(this.collectionRoot, filePath).replace(/\\/g, '/');
   }
 
   /**
@@ -160,6 +175,7 @@ class NotesService {
     return {
       slug,
       path: relPath,
+      currentPath: relPath,
       linkStats
     };
   }
@@ -197,6 +213,7 @@ class NotesService {
     return {
       slug,
       path: relPath,
+      currentPath: relPath,
       fullPath: filepath,
       linkStats
     };
@@ -281,6 +298,7 @@ class NotesService {
     
     return {
       ok: true,
+      currentPath: this.toCollectionRelative(fullPath),
       linkStats: finalLinkStats
     };
   }
@@ -306,7 +324,7 @@ class NotesService {
       await this.fileManager.updateNoteMetadata(oldFullPath, metadata, content);
       
       // Update title index (path stays the same)
-      this.indexManager.titleIndex[oldSlug] = path.relative(process.cwd(), oldFullPath).replace(/\\/g, '/');
+      this.indexManager.titleIndex[oldSlug] = this.toCollectionRelative(oldFullPath);
       await this.indexManager.saveIndexes();
       
       const linkStats = this.indexManager.getLinkStats();
@@ -318,6 +336,7 @@ class NotesService {
         oldSlug,
         newSlug: oldSlug, // Same slug
         newPath: relPath, // Same path
+        currentPath: relPath,
         linkStats
       };
     }
@@ -332,7 +351,7 @@ class NotesService {
     // Create new file with new slug and updated title
     const newFilename = `${newSlug}.md`;
     const newFullPath = path.join(path.dirname(oldFullPath), newFilename);
-    const newRelPath = path.relative(process.cwd(), newFullPath).replace(/\\/g, '/');
+    const newRelPath = this.toCollectionRelative(newFullPath);
     
     metadata.title = newTitle;
     await this.fileManager.createNoteFromMetadata(newFullPath, metadata, content);
@@ -406,6 +425,7 @@ class NotesService {
       oldSlug,
       newSlug,
       newPath: newRelPath,
+      currentPath: newRelPath,
       linkStats: finalLinkStats
     };
   }
@@ -607,6 +627,7 @@ class NotesService {
       // Return updated link statistics on success (task requirement)
       return {
         ok: true,
+        currentPath: null,
         linkStats
       };
       

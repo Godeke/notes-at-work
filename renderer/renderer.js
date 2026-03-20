@@ -105,6 +105,9 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
   let linkStats = {}; // persistent link graph snapshot
+  let stateRevision = 0;
+  let openRevision = 0;
+  const TRACE_MODE = false;
   
   // Expose some globals for UI automation
   window.linkStats = linkStats;
@@ -149,8 +152,64 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   
   function updateGlobalLinkStats(stats) {
-    linkStats = stats;
+    linkStats = stats && typeof stats === 'object' ? stats : {};
     window.linkStats = linkStats;
+  }
+
+  function trace(msg) {
+    if (TRACE_MODE) log(msg);
+  }
+
+  function beginStateRevision() {
+    stateRevision += 1;
+    return stateRevision;
+  }
+
+  function isActiveStateRevision(revision) {
+    return revision === stateRevision;
+  }
+
+  function getCurrentSlug(pathValue = currentPath) {
+    if (!pathValue) return null;
+    return pathValue.split('/').pop().replace(/\.md$/, '');
+  }
+
+  function getLinkStatsForSlug(slug) {
+    const stats = (slug && linkStats[slug]) || {};
+    return {
+      outbound: typeof stats.outbound === 'number' ? stats.outbound : 0,
+      outboundTo: Array.isArray(stats.outboundTo) ? stats.outboundTo : [],
+      inbound: typeof stats.inbound === 'number' ? stats.inbound : 0,
+      inboundFrom: Array.isArray(stats.inboundFrom) ? stats.inboundFrom : []
+    };
+  }
+
+  function applyAuthoritativeLinkState(stats, options = {}) {
+    updateGlobalLinkStats(stats);
+    if (options.currentPath !== undefined) {
+      updateGlobalCurrentPath(options.currentPath);
+    }
+    if (options.clearBacklinks) {
+      backlinksBody.textContent = 'None';
+    } else {
+      refreshBacklinksPanel();
+    }
+    updateNoteListBadges();
+  }
+
+  function clearOpenNoteState() {
+    updateGlobalCurrentPath(null);
+    updateGlobalDirty(false);
+    editorEl.value = '';
+    editorEl.disabled = true;
+    previewEl.innerHTML = '';
+    noteTitleEl.textContent = '';
+    saveBtn.disabled = true;
+    renameBtn.disabled = true;
+    deleteBtn.disabled = true;
+    if (attachBtn) attachBtn.disabled = true;
+    autosaveStatus.textContent = 'Idle';
+    backlinksBody.textContent = 'None';
   }
 
   let currentPath = null;
@@ -172,7 +231,7 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function createMdInstance() { return window.markdownit && window.markdownit({ html:true, linkify:true, typographer:true }); }
+  function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
   let mdInstance = createMdInstance();
   if (!mdInstance) {
     log('ERROR: markdown-it not loaded!');
@@ -180,32 +239,37 @@ window.addEventListener('DOMContentLoaded', () => {
     log('markdown-it loaded successfully');
   }
 
-  async function loadNotes(){ // Populate note list using linkStats
+  async function loadNotes(options = {}){ // Populate note list using linkStats
+    const revision = options.revision ?? beginStateRevision();
     try {
       if(!window.api){ log('window.api missing'); return; }
-  const res = await window.api.listNotes();
-  const notes = Array.isArray(res) ? res : (res.notes || []);
-  log(`loadNotes: received ${notes.length} notes, has linkStats: ${!!res.linkStats}`);
-  
-  if(res.linkStats) {
-    updateGlobalLinkStats(res.linkStats); // initial snapshot
-    log(`loadNotes: linkStats loaded with ${Object.keys(linkStats).length} entries`);
-    // Log a few sample entries for debugging
-    Object.keys(linkStats).slice(0, 3).forEach(slug => {
-      const stats = linkStats[slug];
-      log(`  ${slug}: inbound=${stats.inbound}, inboundFrom=[${(stats.inboundFrom || []).join(',')}]`);
-    });
-  } else {
-    log('loadNotes: no linkStats in response');
-  }
-  
-  allNotesCache = notes.map(n=>n.slug);
-  updateGlobalSlugToPath(Object.fromEntries(notes.map(n=>[n.slug,n.path])));
-  log(`loadNotes: slugToPath mapping: ${JSON.stringify(slugToPath)}`);
-  
-  renderNoteListWithBadges(notes);
-  log('Loaded notes: ' + notes.length + ' (linkStats slugs=' + Object.keys(linkStats||{}).length + ')');
+      const res = await window.api.listNotes();
+      if (!isActiveStateRevision(revision)) return null;
+      const notes = Array.isArray(res) ? res : (res.notes || []);
+      trace(`loadNotes: received ${notes.length} notes`);
+
+      applyAuthoritativeLinkState(res.linkStats || {}, { clearBacklinks: !currentPath });
+      allNotesCache = notes.map(n => n.slug);
+      updateGlobalSlugToPath(Object.fromEntries(notes.map(n => [n.slug, n.path])));
+      renderNoteListWithBadges(notes);
+      refreshBacklinksPanel();
+
+      const requestedPath = options.preferredPath;
+      if (requestedPath) {
+        await openNote(requestedPath, { revision });
+      } else if (options.refreshOpenNote && currentPath && !dirty) {
+        if (Object.values(slugToPath).includes(currentPath)) {
+          await openNote(currentPath, { revision });
+        } else {
+          clearOpenNoteState();
+        }
+      } else if (currentPath && !Object.values(slugToPath).includes(currentPath)) {
+        clearOpenNoteState();
+      }
+
+      return res;
     } catch(e){ log('loadNotes error: ' + e.message); }
+    return null;
   }
 
   async function renderPreview(){
@@ -215,36 +279,27 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     
     const markdown = editorEl.value || '';
-    log('renderPreview: Input markdown length:', markdown.length);
+    trace('renderPreview: start');
     
     // Check if there are image references in the markdown
     const imageMatches = markdown.match(/!\[([^\]]*)\]\(([^)]+)\)/g);
     if (imageMatches) {
-      log('renderPreview: Found image markdown:', imageMatches);
-    } else {
-      log('renderPreview: No image markdown found in input');
     }
     
     const html = mdInstance.render(markdown);
-    log('renderPreview: Rendered HTML length:', html.length);
-    
-    // Check if images were rendered as HTML
-    const imgMatches = html.match(/<img[^>]*>/g);
-    if (imgMatches) {
-      log('renderPreview: Found img tags in HTML:', imgMatches);
-    } else {
-      log('renderPreview: No img tags found in rendered HTML');
-    }
     
     previewEl.innerHTML = html;
     enhancePreviewLinks();
     await fixAttachmentImages();
   }
 
-  async function openNote(relPath){ // Load a note into editor
+  async function openNote(relPath, options = {}){ // Load a note into editor
+    const revision = options.revision ?? beginStateRevision();
+    const myOpenRevision = ++openRevision;
     try {
-      log(`openNote: loading ${relPath}`);
+      trace(`openNote: loading ${relPath}`);
       const note = await window.api.readNote(relPath);
+      if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) return;
       updateGlobalCurrentPath(relPath);
       editorEl.value = note.content;
       editorEl.disabled = false;
@@ -256,14 +311,9 @@ window.addEventListener('DOMContentLoaded', () => {
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Idle';
       await renderPreview();
-      log('Opened note ' + relPath);
-      
-      const slug = relPath.split('/').pop().replace(/\.md$/,'');
-      const currentStats = linkStats[slug];
-      log(`openNote: current note (${slug}) linkStats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
       
       await refreshAttachments();
-      refreshBacklinksPanel(); // uses current linkStats snapshot (updated on loadNotes/save)
+      refreshBacklinksPanel();
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -275,35 +325,16 @@ window.addEventListener('DOMContentLoaded', () => {
   async function runAutosave(){
     if(!dirty || !currentPath) return;
     autosaveStatus.textContent = 'Saving...';
-    
-    // Extract slug early for consistent use throughout function
-    const slug = currentPath.split('/').pop().replace(/\.md$/,'');
-    
-    // UI EVENT LOGGING: Track backlinks state during auto-save
-    const preAutosaveStats = linkStats[slug];
-    log(`UI-EVENT: Auto-save STARTING for ${slug}`);
-    log(`UI-STATE: Before auto-save - ${slug} has ${preAutosaveStats?.inbound || 0} backlinks`);
+    const revision = beginStateRevision();
     
     try {
-      log(`runAutosave: saving ${currentPath}`);
+      trace(`runAutosave: saving ${currentPath}`);
       const res = await window.api.saveNote(currentPath, editorEl.value);
-      
-      // Trust backend response directly - no validation needed
-      updateGlobalLinkStats(res.linkStats); 
-      log(`runAutosave: linkStats updated from backend`);
-      
-      const currentStats = linkStats[slug];
-      log(`runAutosave: current note (${slug}) stats: inbound=${currentStats?.inbound}, inboundFrom=[${(currentStats?.inboundFrom || []).join(',')}]`);
-      
-      updateNoteListBadges(); 
-      refreshBacklinksPanel(); 
-      
+      if (!isActiveStateRevision(revision)) return;
+      applyAuthoritativeLinkState(res.linkStats, { currentPath: res.currentPath ?? currentPath });
       updateGlobalDirty(false);
       saveBtn.disabled = true;
       autosaveStatus.textContent = 'Saved';
-      
-      const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
-      log('Autosaved ' + currentPath + ' (inbound=' + inboundCount + ')');
     } catch(e){ 
       autosaveStatus.textContent='Autosave failed'; 
       log('autosave error: '+e.message); 
@@ -315,15 +346,10 @@ window.addEventListener('DOMContentLoaded', () => {
   editorEl.addEventListener('input', () => {
     if(editorEl.disabled) return;
     
-    // UI EVENT LOGGING: Track user input
-    const currentSlug = currentPath ? currentPath.split('/').pop().replace(/\.md$/,'') : 'unknown';
-    const currentStats = linkStats[currentSlug];
-    log(`UI-EVENT: User input detected in ${currentSlug} (has ${currentStats?.inbound || 0} backlinks)`);
-    
     updateGlobalDirty(true);
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
-    log('Input event: rendering preview and scheduling autosave');
+    trace('Input event: rendering preview and scheduling autosave');
     renderPreview(); // async but no need to await in input handler
     scheduleAutosave();
     handleLinkSuggestion();
@@ -351,14 +377,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const title = (newNoteTitleInput.value||'').trim();
     if(!title){ log('No title'); return; }
     try {
+      const revision = beginStateRevision();
       const created = await window.api.createNote(title);
-      
-      // Trust backend response directly - no validation needed
-      linkStats = created.linkStats;
-      log(`Create note: linkStats updated from backend`);
-      
-      await loadNotes(); // loadNotes will render using updated linkStats
-      if(created && created.path) openNote(created.path);
+      if (!isActiveStateRevision(revision)) return;
+      applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
+      await loadNotes({ revision, preferredPath: created.currentPath || created.path });
       newNoteTitleInput.value='';
       log('Created note');
     } catch(e){ log('create note error: ' + e.message); }
@@ -367,18 +390,13 @@ window.addEventListener('DOMContentLoaded', () => {
   saveBtn.onclick = async () => { // Manual save
     if(!currentPath) return;
     try {
+      const revision = beginStateRevision();
       const res = await window.api.saveNote(currentPath, editorEl.value);
-      
-      // Trust backend response directly - no validation needed
-      linkStats = res.linkStats; 
-      log(`Manual save: linkStats updated from backend`);
-      updateNoteListBadges(); 
-      refreshBacklinksPanel(); 
-      
-      dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
-      const slug = currentPath.split('/').pop().replace(/\.md$/,'');
-      const inboundCount = (linkStats[slug] && linkStats[slug].inbound) || 0;
-      log('Manual save (inbound=' + inboundCount + ')');
+      if (!isActiveStateRevision(revision)) return;
+      applyAuthoritativeLinkState(res.linkStats, { currentPath: res.currentPath ?? currentPath });
+      updateGlobalDirty(false);
+      saveBtn.disabled = true;
+      autosaveStatus.textContent='Saved';
     } catch(e){ log('save error: ' + e.message); }
   };
 
@@ -466,12 +484,14 @@ window.addEventListener('DOMContentLoaded', () => {
       
       // Save current editor content first if dirty
       if (dirty) {
-        await window.api.saveNote(currentPath, editorEl.value);
-        dirty = false;
+        const saveResult = await window.api.saveNote(currentPath, editorEl.value);
+        applyAuthoritativeLinkState(saveResult.linkStats, { currentPath: saveResult.currentPath ?? currentPath });
+        updateGlobalDirty(false);
         saveBtn.disabled = true;
       }
-      
+      const revision = beginStateRevision();
       const result = await window.api.renameNote(currentPath, newTitle);
+      if (!isActiveStateRevision(revision)) return;
       
       if (result.error) {
         log('Rename error: ' + result.error);
@@ -480,20 +500,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       
       log(`Note renamed successfully: ${result.oldSlug} → ${result.newSlug}`);
-      
-      // Update UI state
-      if (result.linkStats) {
-        updateGlobalLinkStats(result.linkStats);
-        updateNoteListBadges();
-        refreshBacklinksPanel();
-      }
-      
-      // Update current path and title
-      updateGlobalCurrentPath(result.newPath);
-      noteTitleEl.textContent = newTitle;
-      
-      // Refresh the note list to show the new name
-      await loadNotes();
+      applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath || result.newPath });
+      await loadNotes({ revision, preferredPath: result.currentPath || result.newPath });
       
       log('Rename completed and UI updated');
     } catch (e) {
@@ -572,39 +580,11 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   
   // Handle successful deletion - update UI state
-  async function handleDeleteSuccess(linkStats) {
+  async function handleDeleteSuccess(linkStats, revision) {
     log('handleDeleteSuccess: updating UI after successful deletion');
-    
-    // Clear editor and current note state
-    updateGlobalCurrentPath(null);
-    editorEl.value = '';
-    editorEl.disabled = true;
-    previewEl.innerHTML = '';
-    noteTitleEl.textContent = '';
-    
-    // Update global state variables
-    updateGlobalDirty(false);
-    saveBtn.disabled = true;
-    renameBtn.disabled = true;
-    deleteBtn.disabled = true;
-    if (attachBtn) attachBtn.disabled = true;
-    autosaveStatus.textContent = 'Idle';
-    
-    // Update link statistics from backend response
-    if (linkStats) {
-      updateGlobalLinkStats(linkStats);
-      log('handleDeleteSuccess: link statistics updated');
-      updateNoteListBadges();
-    }
-    
-    // Update backlinks panel (clear it since no note is open)
-    if (backlinksBody) {
-      backlinksBody.textContent = 'None';
-      log('handleDeleteSuccess: backlinks panel cleared');
-    }
-    
-    // Refresh note list to remove deleted note
-    await loadNotes();
+    clearOpenNoteState();
+    applyAuthoritativeLinkState(linkStats, { currentPath: null, clearBacklinks: true });
+    await loadNotes({ revision });
     log('handleDeleteSuccess: note list refreshed');
     
     // Show success message
@@ -618,7 +598,9 @@ window.addEventListener('DOMContentLoaded', () => {
       log(`performDelete: deleting ${notePath}`);
       
       // Call the delete API
+      const revision = beginStateRevision();
       const result = await window.api.deleteNote(notePath);
+      if (!isActiveStateRevision(revision)) return;
       
       // Handle error response
       if (!result.ok || result.error) {
@@ -631,7 +613,7 @@ window.addEventListener('DOMContentLoaded', () => {
       log(`Note deleted successfully: ${notePath}`);
       
       // Handle success - delegate to handleDeleteSuccess
-      await handleDeleteSuccess(result.linkStats);
+      await handleDeleteSuccess(result.linkStats, revision);
       
     } catch (e) {
       log('Delete error: ' + e.message);
@@ -652,6 +634,19 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  async function saveCurrentEditorState(reason) {
+    if (!currentPath) return null;
+    const revision = beginStateRevision();
+    const result = await window.api.saveNote(currentPath, editorEl.value);
+    if (!isActiveStateRevision(revision)) return null;
+    applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath ?? currentPath });
+    updateGlobalDirty(false);
+    saveBtn.disabled = true;
+    autosaveStatus.textContent = 'Saved';
+    trace(reason);
+    return result;
+  }
+
   if (filePicker) {
     filePicker.addEventListener('change', async () => {
       if (!filePicker.files || !filePicker.files[0] || !currentPath) return;
@@ -663,15 +658,13 @@ window.addEventListener('DOMContentLoaded', () => {
         const res = await window.api.attachFile(currentPath, file.name, base64);
     if (res && res.error) { log('Attachment error: ' + res.error); return; }
     const relPath = res.path;
-    const fileUrl = res.fileUrl;
   const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-  const snippet = isImage ? `![${file.name}](${fileUrl})` : `[${file.name}](${relPath})`;
+  const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
   // Append markdown reference at end
   editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
         await renderPreview();
-        dirty = true;
-        await window.api.saveNote(currentPath, editorEl.value);
-        dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved';
+        updateGlobalDirty(true);
+        await saveCurrentEditorState('Attachment inserted');
   log('Attachment inserted: ' + relPath);
   await refreshAttachments();
       } catch (e) {
@@ -704,18 +697,17 @@ window.addEventListener('DOMContentLoaded', () => {
         const res = await window.api.attachFile(currentPath, file.name, base64);
   if (res && res.error) { log('Attachment error: ' + res.error); continue; }
   const relPath = res.path;
-  const fileUrl = res.fileUrl;
         const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-        const snippet = isImage ? `![${file.name}](${fileUrl})` : `[${file.name}](${relPath})`;
+        const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
         editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
         await renderPreview();
-        dirty = true;
+        updateGlobalDirty(true);
       } catch (err) {
         log('Drop attach failed: ' + err.message);
       }
     }
     if (dirty) {
-      try { await window.api.saveNote(currentPath, editorEl.value); dirty = false; saveBtn.disabled = true; autosaveStatus.textContent='Saved'; log('Dropped files saved'); } catch(e){ log('Save after drop failed: ' + e.message); }
+      try { await saveCurrentEditorState('Dropped files saved'); } catch(e){ log('Save after drop failed: ' + e.message); }
     }
   await refreshAttachments();
   });
@@ -745,7 +737,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // Listen for index rebuilds triggered from menu
   if (window.api && window.api.onIndexesRebuilt) {
     window.api.onIndexesRebuilt(() => {
-      loadNotes();
+      loadNotes({ refreshOpenNote: true });
       log('Indexes rebuilt from menu');
     });
   }
@@ -759,24 +751,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       
       // Reset current state
-      currentPath = null;
-      updateGlobalCurrentPath(null);
-      dirty = false;
-      updateGlobalDirty(false);
-      
-      // Clear editor
-      editorEl.value = '';
-      editorEl.disabled = true;
-      previewEl.innerHTML = '';
-      noteTitleEl.textContent = '';
-      backlinksBody.textContent = 'None';
-      
-      // Update UI
-      saveBtn.disabled = true;
-      renameBtn.disabled = true;
-      deleteBtn.disabled = true;
-      attachBtn.disabled = true;
-      autosaveStatus.textContent = 'Idle';
+      clearOpenNoteState();
+      applyAuthoritativeLinkState({}, { currentPath: null, clearBacklinks: true });
       
       // Update collection display
       updateCollectionDisplay();
@@ -784,6 +760,13 @@ window.addEventListener('DOMContentLoaded', () => {
       // Reload notes from new collection
       loadNotes();
       log('Collection switched successfully');
+    });
+  }
+
+  if (window.api && window.api.onNotesStateChanged) {
+    window.api.onNotesStateChanged(async (data) => {
+      log(`Notes state changed: ${data.reason}`);
+      await loadNotes({ refreshOpenNote: true });
     });
   }
 
@@ -810,7 +793,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   function applyLinePrefix(prefix){
@@ -827,7 +810,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.value = val.slice(0,lineStart) + prefix + val.slice(lineStart);
       editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
     }
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   // Inline functions for context menu actions (no toolbar buttons now)
@@ -846,7 +829,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
-    dirty = true; saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
   function doImage(){
     if(editorEl.disabled) return;
@@ -919,27 +902,20 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function refreshBacklinksPanel(){
     if(!backlinksBody || !currentPath) {
-      log('refreshBacklinksPanel: EARLY EXIT - missing backlinksBody or currentPath');
+      backlinksBody.textContent = 'None';
       return;
     }
     const currentSlug = currentPath.split('/').pop().replace(/\.md$/,'');
-    
-    // Trust backend linkStats directly - single source of truth
-    const inbound = linkStats[currentSlug].inboundFrom;
-    
-    log(`refreshBacklinksPanel: slug=${currentSlug}, inbound=[${inbound.join(',')}]`);
+    const inbound = getLinkStatsForSlug(currentSlug).inboundFrom;
     
     backlinksBody.innerHTML='';
     if(!inbound.length){ 
-      log('  Setting backlinks to "None" (no inbound links)');
       backlinksBody.textContent='None'; 
       return; 
     }
     
-    log(`  Processing ${inbound.length} inbound links`);
     inbound.forEach(slug => {
       const path = slugToPath[slug];
-      log(`    ${slug} -> ${path}`);
       if(!path) return;
       const a = document.createElement('a');
       a.href='#'+slug;
@@ -949,7 +925,6 @@ window.addEventListener('DOMContentLoaded', () => {
       a.onclick=(e)=>{ e.preventDefault(); openNote(path); };
       backlinksBody.appendChild(a);
     });
-    log(`  Backlinks panel updated with ${backlinksBody.children.length} links`);
   }
 
 
@@ -958,7 +933,7 @@ window.addEventListener('DOMContentLoaded', () => {
     notes.forEach(n => {
       const btn = document.createElement('button');
       const slug = n.slug;
-      const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      const count = getLinkStatsForSlug(slug).inbound;
       btn.dataset.slug = slug;
       btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
       btn.onclick = () => openNote(n.path);
@@ -970,7 +945,7 @@ window.addEventListener('DOMContentLoaded', () => {
     [...noteListEl.querySelectorAll('button')].forEach(btn => {
       const slug = btn.dataset.slug;
       if(!slug) return;
-      const count = (linkStats[slug] && linkStats[slug].inbound) || 0;
+      const count = getLinkStatsForSlug(slug).inbound;
       btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
     });
   }
@@ -1019,9 +994,7 @@ window.addEventListener('DOMContentLoaded', () => {
             try {
               // Save current note first if dirty
               if(dirty && currentPath) {
-                await window.api.saveNote(currentPath, editorEl.value);
-                updateGlobalDirty(false);
-                saveBtn.disabled = true;
+                await saveCurrentEditorState('Saved before creating missing note');
               }
               
               // Create the new note
@@ -1029,17 +1002,13 @@ window.addEventListener('DOMContentLoaded', () => {
               
               // Update linkStats from backend
               if(created.linkStats) {
-                updateGlobalLinkStats(created.linkStats);
+                applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
                 log(`Created note: linkStats updated from backend`);
               }
               
               // Reload notes list to include the new note
-              await loadNotes();
+              await loadNotes({ preferredPath: created.currentPath || created.path });
               
-              // Open the newly created note
-              if(created && created.path) {
-                openNote(created.path);
-              }
             } catch(err) {
               log('Error creating note: ' + err.message);
             }
@@ -1064,17 +1033,15 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function fixAttachmentImages(){
     // Convert relative attachment paths to file:// URLs for proper display
-    log('fixAttachmentImages: Starting image fix process');
+    trace('fixAttachmentImages: Starting image fix process');
     let images = previewEl.querySelectorAll('img');
-    log(`Images found in preview: ${images.length}`);
+    trace(`Images found in preview: ${images.length}`);
 
     // Fallback: if no <img> tags but raw markdown image syntax exists, convert manually
     if (images.length === 0) {
-      const htmlSample = previewEl.innerHTML.substring(0, 500);
-      log('No <img> tags. Preview HTML sample:', htmlSample);
       const rawMarkdownPattern = /!\[[^\]]*\]\([^\)]+\)/;
       if (rawMarkdownPattern.test(previewEl.textContent)) {
-        log('Raw image markdown detected in preview text. Applying fallback conversion.');
+        trace('Raw image markdown detected in preview text. Applying fallback conversion.');
         // Walk text nodes and replace patterns with img elements
         const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, null);
         const toProcess = [];
@@ -1108,9 +1075,6 @@ window.addEventListener('DOMContentLoaded', () => {
           node.parentNode.replaceChild(frag, node);
         });
         images = previewEl.querySelectorAll('img');
-        log(`Fallback conversion complete. New image count: ${images.length}`);
-      } else {
-        log('No raw markdown image patterns found in preview text.');
       }
     }
 
@@ -1118,33 +1082,27 @@ window.addEventListener('DOMContentLoaded', () => {
 
     try {
       const workspacePath = await window.api.getWorkspacePath();
-      log(`Workspace path: ${workspacePath}`);
+      trace(`Workspace path: ${workspacePath}`);
       
       images.forEach((img, index) => {
         const src = img.getAttribute('src');
-        log(`Image ${index + 1}: initial src="${src}"`);
         if (!src) return;
 
         // Only adjust if this is a relative attachment path
         if (src.startsWith('data/attachments/')) {
           const absolutePath = workspacePath.replace(/\\/g, '/') + '/' + src;
           const fileUrl = 'file:///' + absolutePath.replace(/\\/g, '/');
-          log(`Converting relative path -> ${fileUrl}`);
           img.setAttribute('src', fileUrl);
         } else if (/^[A-Za-z]:\\|^[A-Za-z]:\//.test(src)) {
           // Absolute Windows path accidentally present without file:/// prefix
           const normalized = 'file:///' + src.replace(/\\/g, '/');
-          log(`Normalizing bare absolute path to file URL: ${normalized}`);
           img.setAttribute('src', normalized);
         } else if (src.startsWith('file:/') && !src.startsWith('file:///')) {
           // Ensure triple slash
             const fixed = src.replace(/^file:\/+/, 'file:///');
             if (fixed !== src) {
-              log(`Fixing malformed file URL: ${src} -> ${fixed}`);
               img.setAttribute('src', fixed);
             }
-        } else {
-          log(`Image ${index + 1} src does not need modification.`);
         }
       });
     } catch (err) {
@@ -1227,7 +1185,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.selectionStart = editorEl.selectionEnd = newPos;
     closeLinkSuggest();
     renderPreview(); // async but no await needed for immediate UI
-    dirty = true; saveBtn.disabled=false; scheduleAutosave();
+    updateGlobalDirty(true); saveBtn.disabled=false; scheduleAutosave();
   }
 
   function closeLinkSuggest(){

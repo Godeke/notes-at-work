@@ -1,6 +1,6 @@
 const fs = require('fs').promises;
 const path = require('path');
-const os = require('os');
+const yaml = require('js-yaml');
 
 class FileManager {
   constructor(settings) {
@@ -15,13 +15,25 @@ class FileManager {
     await fs.mkdir(this.settings.attachments_directory, { recursive: true });
   }
 
+  serializeFrontmatter(metadata = {}) {
+    return yaml.dump(metadata, {
+      lineWidth: -1,
+      noRefs: true
+    }).trimEnd();
+  }
+
   async createNote(title, content) {
     await this.ensureDirs();
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n`;
+    const frontmatter = this.serializeFrontmatter({
+      title,
+      created_at: now,
+      updated_at: now
+    });
+    const front = `---\n${frontmatter}\n---\n`;
     const finalContent = content.trim() ? content.trim() : '';
     await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), { encoding: 'utf8' });
     return filepath;
@@ -32,7 +44,12 @@ class FileManager {
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const front = `---\ntitle: ${title}\ncreated_at: ${now}\nupdated_at: ${now}\n---\n`;
+    const frontmatter = this.serializeFrontmatter({
+      title,
+      created_at: now,
+      updated_at: now
+    });
+    const front = `---\n${frontmatter}\n---\n`;
     const finalContent = content.trim() ? content.trim() : '';
     await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), 'utf8');
     return filepath;
@@ -48,7 +65,6 @@ class FileManager {
       if (end !== -1) {
         const yamlText = raw.substring(3, end + 1);
         try {
-          const yaml = require('js-yaml');
           metadata = yaml.load(yamlText) || {};
           content = raw.substring(end + 5);
         } catch (e) {
@@ -68,9 +84,7 @@ class FileManager {
       metadata = existing.metadata || metadata;
     } catch (e) { /* file may not exist */ }
     metadata.updated_at = new Date().toISOString();
-    const frontLines = Object.entries(metadata)
-      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
-      .join('\n');
+    const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = newContent; // Don't trim trailing spaces
     // Ensure exactly one newline between frontmatter and content, regardless of whether content starts with newline
     const full = `---\n${frontLines}\n---\n${finalContent || ''}`;
@@ -82,9 +96,7 @@ class FileManager {
 
   async updateNoteMetadata(filepath, metadata, content) {
     metadata.updated_at = new Date().toISOString();
-    const frontLines = Object.entries(metadata)
-      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
-      .join('\n');
+    const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = content || '';
     const full = `---\n${frontLines}\n---\n${finalContent}`;
     const dir = path.dirname(filepath);
@@ -99,9 +111,7 @@ class FileManager {
     if (!metadata.created_at) {
       metadata.created_at = metadata.updated_at;
     }
-    const frontLines = Object.entries(metadata)
-      .map(([k,v]) => `${k}: ${Array.isArray(v) ? JSON.stringify(v) : v}`)
-      .join('\n');
+    const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = content || '';
     const full = `---\n${frontLines}\n---\n${finalContent}`;
     await fs.writeFile(filepath, full, 'utf8');

@@ -29,6 +29,19 @@ describe('Minimal edit/save loop', () => {
     note = await fm.readNote(filePath);
     expect(note.content).toContain('Updated content.');
   });
+
+  test('round-trips YAML-sensitive titles safely', async () => {
+    const title = 'Spec: "quoted" #tag';
+    const filePath = await fm.createNote(title, 'Body');
+
+    const created = await fm.readNote(filePath);
+    expect(created.metadata.title).toBe(title);
+
+    await fm.updateNoteMetadata(filePath, { ...created.metadata, title }, created.content);
+    const updated = await fm.readNote(filePath);
+    expect(updated.metadata.title).toBe(title);
+    expect(updated.content).toBe(created.content);
+  });
 });
 
 describe('FileManager.deleteAttachments()', () => {

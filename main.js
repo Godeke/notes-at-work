@@ -49,6 +49,20 @@ const configManager = new ConfigManager();
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 
+function getCollectionRoot() {
+  return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
+}
+
+function toNoteRel(filePath) {
+  return path.relative(getCollectionRoot(), filePath).replace(/\\/g, '/');
+}
+
+function emitNotesStateChanged(reason, relPath = null) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('notes-state-changed', { reason, relPath });
+  }
+}
+
 // TEST: Main process startup logging
 console.log('MAIN: Main process starting up');
 console.log('MAIN: Log file path:', logFile);
@@ -377,7 +391,7 @@ ipcMain.handle('create-note', async (e, title) => {
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
-  const fullPath = path.resolve(path.join(notesService.settings.notes_directory, path.basename(relPath)));
+  const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal save for:', fullPath);
   const result = await notesService.updateNote(relPath, bodyContent);
@@ -413,9 +427,7 @@ function setupWatcher() {
   
   watcher = chokidar.watch(notesService.settings.notes_directory, { ignoreInitial: true, depth: 1 });
   const toRel = p => {
-    const notesDir = notesService.settings.notes_directory;
-    const relativePath = path.relative(notesDir, p).replace(/\\/g, '/');
-    return `data/notes/${relativePath}`;
+    return toNoteRel(p);
   };
   watcher.on('change', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
@@ -437,7 +449,7 @@ function setupWatcher() {
   watcher.on('unlink', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
     await notesService.handleExternalFileChange(filePath, 'unlink');
-    if (win && !win.isDestroyed()) win.webContents.send('note-removed', toRel(filePath));
+    emitNotesStateChanged('note-removed', toRel(filePath));
   });
 }
 
@@ -445,9 +457,7 @@ async function handleFileAddOrChange(filePath, channel) {
   try {
     const result = await notesService.handleExternalFileChange(filePath, 'change');
     if (result.updated && win && !win.isDestroyed()) {
-      const notesDir = notesService.settings.notes_directory;
-      const relativePath = path.relative(notesDir, filePath).replace(/\\/g, '/');
-      win.webContents.send(channel, `data/notes/${relativePath}`);
+      emitNotesStateChanged(channel, toNoteRel(filePath));
     }
   } catch (e) {
     // swallow
@@ -498,7 +508,9 @@ ipcMain.handle('open-external', async (e, url) => {
 ipcMain.handle('open-attachment', async (e, relPath) => {
   try {
     if (!relPath || relPath.includes('..')) return false; // basic traversal guard
-    const full = path.join(process.cwd(), relPath);
+    const full = path.resolve(path.join(getCollectionRoot(), relPath));
+    const collectionRoot = path.resolve(getCollectionRoot());
+    if (!full.startsWith(collectionRoot)) return false;
     await shell.openPath(full);
     return true;
   } catch { return false; }
@@ -506,7 +518,7 @@ ipcMain.handle('open-attachment', async (e, relPath) => {
 
 // Get workspace path for file:// URL construction
 ipcMain.handle('get-workspace-path', async () => {
-  return process.cwd();
+  return getCollectionRoot();
 });
 
 // ========== UI AUTOMATION HANDLERS FOR TESTING ==========

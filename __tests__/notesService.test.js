@@ -112,7 +112,7 @@ describe('NotesService Integration Tests', () => {
       expect(result.ok).toBe(true);
       
       // Verify file was deleted
-      const fullPath = path.join(process.cwd(), created.path);
+      const fullPath = path.join(service.collectionRoot, created.path);
       await expect(fs.access(fullPath)).rejects.toThrow();
       
       // Verify indexes were updated
@@ -185,8 +185,8 @@ describe('NotesService Integration Tests', () => {
     test('searches by title', async () => {
       const results = await service.search('project');
       
-      expect(results.titleMatches).toContain('tmp-service-test/notes/project-alpha.md');
-      expect(results.contentMatches).toContain('tmp-service-test/notes/meeting-notes.md');
+      expect(results.titleMatches).toContain('notes/project-alpha.md');
+      expect(results.contentMatches).toContain('notes/meeting-notes.md');
     });
 
     test('searches by content', async () => {
@@ -194,8 +194,8 @@ describe('NotesService Integration Tests', () => {
       
       // Both notes contain "deadlines"
       expect(results.contentMatches.length).toBeGreaterThanOrEqual(2);
-      expect(results.contentMatches).toContain('tmp-service-test/notes/project-alpha.md');
-      expect(results.contentMatches).toContain('tmp-service-test/notes/meeting-notes.md');
+      expect(results.contentMatches).toContain('notes/project-alpha.md');
+      expect(results.contentMatches).toContain('notes/meeting-notes.md');
     });
 
     test('returns empty results for non-existent terms', async () => {
@@ -254,7 +254,7 @@ describe('NotesService Integration Tests', () => {
 
     test('handles external file deletions', async () => {
       const note = await service.createNote('Will Be Deleted', 'Content.');
-      const fullPath = path.join(process.cwd(), note.path);
+      const fullPath = path.join(service.collectionRoot, note.path);
       
       // Verify it exists in index
       let state = service._getInternalState();
@@ -287,6 +287,30 @@ describe('NotesService Integration Tests', () => {
       const state = service._getInternalState();
       expect(Object.keys(state.titleIndex)).toHaveLength(2);
       expect(state.contentIndex['keywords']).toHaveLength(2);
+    });
+  });
+
+  describe('Collection Root Paths', () => {
+    test('returns collection-relative paths for data/notes collections', async () => {
+      const collectionBase = path.join(testBase, 'collection-rooted');
+      const rootedService = new NotesService({
+        notes_directory: path.join(collectionBase, 'data', 'notes'),
+        indexes_directory: path.join(collectionBase, 'data', 'indexes'),
+        attachments_directory: path.join(collectionBase, 'data', 'attachments')
+      });
+
+      await rootedService.initialize();
+      const created = await rootedService.createNote('Scoped Note', 'Content');
+
+      expect(rootedService.collectionRoot).toBe(collectionBase);
+      expect(created.path).toBe('data/notes/scoped-note.md');
+
+      const renamed = await rootedService.renameNote(created.path, 'Scoped Note Renamed');
+      expect(renamed.newPath).toBe('data/notes/scoped-note-renamed.md');
+      expect(renamed.currentPath).toBe('data/notes/scoped-note-renamed.md');
+
+      const attachment = await rootedService.saveAttachment(renamed.newPath, 'doc.txt', Buffer.from('test'));
+      expect(attachment.path).toBe('data/attachments/scoped-note-renamed/doc.txt');
     });
   });
 

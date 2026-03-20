@@ -131,7 +131,7 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Test initialize validates and repairs if needed
     - _Requirements: 4.1, 4.2, 4.3, 5.5_
 
-- [~] 8. Simplify frontend state management
+- [ ] 8. Simplify frontend state management
   - [x] 8.1 Remove backup and recovery logic from renderer
     - Remove linkStatsBackup variable
     - Remove validateLinkStats function
@@ -160,7 +160,7 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Verify no console errors or warnings
     - _Requirements: 6.1, 6.2, 6.3, 6.4, 6.5_
 
-- [~] 9. Add comprehensive logging and diagnostics
+- [ ] 9. Add comprehensive logging and diagnostics
   - [x] 9.1 Add detailed logging to IndexManager
     - Log all calls to updateNoteTokensAndLinks with before/after state
     - Log all calls to updateLinksForNote with link changes
@@ -174,7 +174,7 @@ This implementation plan fixes the critical backlinks stability issue where inbo
     - Log recovery attempts
     - _Requirements: 4.5, 5.3_
 
-- [~] 10. Final checkpoint and verification
+- [ ] 10. Final checkpoint and verification
   - [x] 10.1 Run all tests and verify they pass
     - Run unit tests
     - Run property-based tests (100+ iterations each)
