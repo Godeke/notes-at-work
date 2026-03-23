@@ -15,6 +15,7 @@ class IndexManager {
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
     this.backLinks = {}; // page_name -> array of names of pages that link to it
+    this.taskIndex = {}; // page_name -> array of markdown task metadata
   }
 
   async ensureDirs() {
@@ -49,6 +50,12 @@ class IndexManager {
       this.backLinks = JSON.parse(bl);
     } catch (e) {
       this.backLinks = {};
+    }
+    try {
+      const ti = await fs.readFile(path.join(this.settings.indexes_directory, 'task_index.json'), 'utf8');
+      this.taskIndex = JSON.parse(ti);
+    } catch (e) {
+      this.taskIndex = {};
     }
     
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
@@ -127,7 +134,8 @@ class IndexManager {
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8')
+      fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'task_index.json'), JSON.stringify(this.taskIndex, null, 2), 'utf8')
     ]);
   }
 
@@ -154,6 +162,7 @@ class IndexManager {
   removeFromIndex(notePath) {
     const slug = path.basename(notePath, '.md');
     delete this.titleIndex[slug];
+    delete this.taskIndex[slug];
     for (const k of Object.keys(this.contentIndex)) {
       this.contentIndex[k] = this.contentIndex[k].filter(p => p !== path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/'));
       if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
@@ -187,6 +196,7 @@ class IndexManager {
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};
+    this.taskIndex = {};
     
     const files = await fs.readdir(this.settings.notes_directory);
     let processed = 0;
@@ -209,6 +219,7 @@ class IndexManager {
       }
       this.addToIndex(full, title, content);
       this.updateLinksForNote(full, content); // Build fast backlinks
+      this.updateTasksForNote(full, content);
       processed++;
       if (progressCallback) progressCallback(processed, files.length);
     }
@@ -225,6 +236,76 @@ class IndexManager {
       if (slug) links.push(slug);
     }
     return Array.from(new Set(links)).slice(0, 200);
+  }
+
+  extractTasks(content) {
+    const tasks = [];
+    if (!content) return tasks;
+
+    const lines = content.split(/\r?\n/);
+    const taskPattern = /^(\s*)([-*+]|\d+\.)\s+\[( |x|X)\]\s+(.*)$/;
+
+    lines.forEach((line, index) => {
+      const match = line.match(taskPattern);
+      if (!match) return;
+
+      tasks.push({
+        id: `task-${index}`,
+        line: index,
+        checked: match[3].toLowerCase() === 'x',
+        text: match[4],
+        marker: match[2],
+        indent: match[1].length
+      });
+    });
+
+    return tasks;
+  }
+
+  updateTasksForNote(notePath, content) {
+    const slug = path.basename(notePath, '.md');
+    const tasks = this.extractTasks(content);
+    if (tasks.length > 0) {
+      this.taskIndex[slug] = tasks;
+    } else {
+      delete this.taskIndex[slug];
+    }
+  }
+
+  getIncompleteTasks() {
+    const grouped = [];
+    const slugs = Object.keys(this.taskIndex).sort((a, b) => a.localeCompare(b));
+
+    slugs.forEach(slug => {
+      const relPath = this.titleIndex[slug];
+      if (!relPath) return;
+
+      const tasks = (this.taskIndex[slug] || []).filter(task => !task.checked);
+      if (!tasks.length) return;
+
+      grouped.push({
+        slug,
+        path: relPath,
+        tasks: tasks.map(task => ({
+          id: task.id,
+          line: task.line,
+          text: task.text,
+          marker: task.marker,
+          indent: task.indent
+        }))
+      });
+    });
+
+    return grouped;
+  }
+
+  updateTaskState(notePath, taskLine, checked) {
+    const slug = path.basename(notePath, '.md');
+    const tasks = this.taskIndex[slug] || [];
+    const task = tasks.find(entry => entry.line === taskLine);
+    if (!task) return false;
+    task.checked = !!checked;
+    return true;
   }
 
   // Fast and reliable backlinks management
@@ -587,6 +668,7 @@ class IndexManager {
     // Update outbound/inbound edges for this note using fast backlinks
     console.log(`\nINDEX-MANAGER: Calling updateLinksForNote...`);
     this.updateLinksForNote(notePath, content);
+    this.updateTasksForNote(notePath, content);
     
     // CRITICAL: Restore inbound backlinks after updating
     console.log(`\nINDEX-MANAGER: RESTORATION:`);
@@ -598,6 +680,7 @@ class IndexManager {
     console.log(`\nINDEX-MANAGER: AFTER STATE:`);
     console.log(`  - ${slug} forwardLinks (outbound):`, JSON.stringify(this.forwardLinks[slug] || []));
     console.log(`  - ${slug} backLinks (inbound):`, JSON.stringify(this.backLinks[slug] || []));
+    console.log(`  - ${slug} tasks:`, JSON.stringify(this.taskIndex[slug] || []));
     console.log(`  - Preserved matches restored:`, JSON.stringify(preservedInbound) === JSON.stringify(this.backLinks[slug]));
     
     // Verify preservation was successful

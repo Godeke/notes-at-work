@@ -99,6 +99,38 @@ describe('NotesService Integration Tests', () => {
       expect(updated.metadata.updated_at).not.toBe(original.metadata.updated_at);
       expect(new Date(updated.metadata.updated_at) > new Date(original.metadata.updated_at)).toBe(true);
     });
+
+    test('builds and updates the virtual incomplete tasks note', async () => {
+      const note = await service.createNoteWithSlug(
+        'Task Source',
+        'task-source',
+        '- [ ] first item\n- [x] done item\n- [ ] second item'
+      );
+
+      const list = await service.listNotes();
+      expect(list.notes[0]).toEqual(
+        expect.objectContaining({
+          path: '__virtual__/incomplete-tasks.md',
+          title: 'Incomplete Tasks',
+          virtual: true
+        })
+      );
+
+      const virtualNote = await service.readNote('__virtual__/incomplete-tasks.md');
+      expect(virtualNote.metadata.title).toBe('Incomplete Tasks');
+      expect(virtualNote.content).toContain('## [[task-source]]');
+      expect(virtualNote.content).toContain('- [ ] first item');
+      expect(virtualNote.content).toContain('- [ ] second item');
+      expect(virtualNote.content).not.toContain('done item');
+
+      const toggled = await service.toggleTask(note.path, virtualNote.virtual.taskRefs[0].line, true);
+      expect(toggled.ok).toBe(true);
+      expect(toggled.note.content).not.toContain('first item');
+      expect(toggled.note.content).toContain('second item');
+
+      const source = await service.readNote(note.path);
+      expect(source.content).toContain('- [x] first item');
+    });
   });
 
   describe('Note Deletion', () => {

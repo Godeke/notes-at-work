@@ -37,4 +37,31 @@ describe('IndexManager', () => {
     const results = im.searchByContent('proj');
     expect(results.length).toBeGreaterThan(0);
   });
+
+  test('rebuildIndexes extracts markdown tasks and incomplete task groups', async () => {
+    await fs.writeFile(
+      path.join(notes, 'tasks.md'),
+      '---\ntitle: Tasks\n---\n- [ ] open item\n- [x] closed item\n1. [ ] numbered item'
+    );
+
+    await im.rebuildIndexes();
+
+    expect(im.taskIndex.tasks).toEqual([
+      expect.objectContaining({ line: 0, checked: false, text: 'open item' }),
+      expect.objectContaining({ line: 1, checked: true, text: 'closed item' }),
+      expect.objectContaining({ line: 2, checked: false, text: 'numbered item' })
+    ]);
+
+    expect(im.getIncompleteTasks()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          slug: 'tasks',
+          tasks: [
+            expect.objectContaining({ line: 0, text: 'open item' }),
+            expect.objectContaining({ line: 2, text: 'numbered item' })
+          ]
+        })
+      ])
+    );
+  });
 });

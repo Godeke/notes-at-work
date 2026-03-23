@@ -61,6 +61,20 @@ Behavior in this app:
 | A | 1 |
 ```
 
+### Task lists
+
+```markdown
+- [ ] open item
+- [x] done item
+```
+
+Behavior in this app:
+
+- Task markers are converted in preview into clickable checkboxes.
+- Supported markers are `[ ]`, `[x]`, and `[X]` at the start of a list item.
+- Clicking a checkbox updates the underlying Markdown between `- [ ]` and `- [x]`, then re-renders the preview.
+- This is implemented by the app's preview post-processing, not by a `markdown-it` plugin.
+
 ### App-specific wiki links
 
 ```markdown
@@ -110,7 +124,6 @@ Important:
 
 There is no code enabling plugins for:
 
-- task lists like `- [ ] item`
 - footnotes
 - definition lists
 - math / LaTeX

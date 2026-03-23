@@ -4,6 +4,10 @@ const SearchManager = require('./searchManager');
 const SlugManager = require('./slugManager');
 const path = require('path');
 
+const INCOMPLETE_TASKS_SLUG = '__incomplete-tasks__';
+const INCOMPLETE_TASKS_PATH = '__virtual__/incomplete-tasks.md';
+const INCOMPLETE_TASKS_TITLE = 'Incomplete Tasks';
+
 /**
  * NotesService - Core business logic layer that orchestrates file operations,
  * indexing, and search functionality. This service ensures consistency between
@@ -50,6 +54,55 @@ class NotesService {
 
   toCollectionRelative(filePath) {
     return path.relative(this.collectionRoot, filePath).replace(/\\/g, '/');
+  }
+
+  isVirtualIncompleteTasksPath(relPath) {
+    return relPath === INCOMPLETE_TASKS_PATH || relPath === INCOMPLETE_TASKS_SLUG;
+  }
+
+  buildIncompleteTasksNote() {
+    const groupedTasks = this.indexManager.getIncompleteTasks();
+    const sections = ['# Incomplete Tasks', ''];
+    const taskRefs = [];
+
+    if (groupedTasks.length === 0) {
+      sections.push('No incomplete tasks.');
+    } else {
+      groupedTasks.forEach(group => {
+        sections.push(`## [[${group.slug}]]`);
+        sections.push('');
+        group.tasks.forEach(task => {
+          sections.push(`- [ ] ${task.text}`);
+          taskRefs.push({
+            sourceSlug: group.slug,
+            sourcePath: group.path,
+            taskId: task.id,
+            line: task.line,
+            text: task.text
+          });
+        });
+        sections.push('');
+      });
+    }
+
+    while (sections.length > 0 && sections[sections.length - 1] === '') {
+      sections.pop();
+    }
+
+    return {
+      metadata: {
+        title: INCOMPLETE_TASKS_TITLE,
+        virtual: true
+      },
+      content: sections.join('\n'),
+      path: INCOMPLETE_TASKS_PATH,
+      slug: INCOMPLETE_TASKS_SLUG,
+      virtual: {
+        type: 'incomplete-tasks',
+        editable: false,
+        taskRefs
+      }
+    };
   }
 
   /**
@@ -101,6 +154,12 @@ class NotesService {
       slug, 
       path: relPath 
     }));
+    notes.unshift({
+      slug: INCOMPLETE_TASKS_SLUG,
+      path: INCOMPLETE_TASKS_PATH,
+      title: INCOMPLETE_TASKS_TITLE,
+      virtual: true
+    });
     
     const linkStats = this.indexManager.getLinkStats();
     
@@ -129,6 +188,9 @@ class NotesService {
    * Read a note by its relative path
    */
   async readNote(relPath) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      return this.buildIncompleteTasksNote();
+    }
     // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     return await this.fileManager.readNote(fullPath);
@@ -151,6 +213,7 @@ class NotesService {
     // Update indexes immediately - this is more efficient than rebuilding everything
     this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
+    this.indexManager.updateTasksForNote(filepath, parsedContent);
     
     // IMPORTANT: If this note was previously referenced by other notes (forward references),
     // those references are already in backLinks[slug]. The validation will now show them
@@ -194,6 +257,7 @@ class NotesService {
     // Update indexes immediately
     this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
+    this.indexManager.updateTasksForNote(filepath, parsedContent);
     await this.indexManager.saveIndexes();
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
@@ -223,6 +287,9 @@ class NotesService {
    * Update an existing note's content
    */
   async updateNote(relPath, bodyContent) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks is a derived page and cannot be edited directly');
+    }
     // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const slug = path.basename(fullPath, '.md');
@@ -307,6 +374,9 @@ class NotesService {
    * Rename a note and update all backlinks
    */
   async renameNote(relPath, newTitle) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks cannot be renamed');
+    }
     const oldFullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const oldSlug = path.basename(oldFullPath, '.md');
     
@@ -401,6 +471,7 @@ class NotesService {
     // Add new note to indexes (use updated content if it was modified)
     this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent);
     this.indexManager.updateLinksForNote(newFullPath, updatedContent);
+    this.indexManager.updateTasksForNote(newFullPath, updatedContent);
     
     // Move attachments if they exist
     await this.fileManager.moveAttachments(oldSlug, newSlug);
@@ -486,6 +557,9 @@ class NotesService {
    * Delete a note and update indexes
    */
   async deleteNote(relPath) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks cannot be deleted');
+    }
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const slug = path.basename(fullPath, '.md');
     
@@ -682,6 +756,47 @@ class NotesService {
     return this.indexManager.getLinkStats();
   }
 
+  async toggleTask(sourceRelPath, taskLine, checked) {
+    if (!sourceRelPath) {
+      throw new Error('Missing source note path');
+    }
+
+    const fullPath = path.isAbsolute(sourceRelPath) ? sourceRelPath : path.join(this.collectionRoot, sourceRelPath);
+    const { metadata, content } = await this.fileManager.readNote(fullPath);
+    const lines = content.split(/\r?\n/);
+
+    if (taskLine < 0 || taskLine >= lines.length) {
+      throw new Error('Task reference is out of date');
+    }
+
+    const taskPattern = /^(\s*(?:[-*+]|\d+\.)\s+\[)( |x|X)(\]\s+.*)$/;
+    const line = lines[taskLine];
+    const match = line.match(taskPattern);
+    if (!match) {
+      throw new Error('Task reference is no longer valid');
+    }
+
+    lines[taskLine] = `${match[1]}${checked ? 'x' : ' '}${match[3]}`;
+    const nextContent = lines.join('\n');
+
+    await this.fileManager.updateNote(fullPath, nextContent);
+    this.indexManager.updateNoteTokensAndLinks(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      nextContent
+    );
+    this.indexManager.updateTaskState(fullPath, taskLine, checked);
+    await this.indexManager.saveIndexes();
+
+    return {
+      ok: true,
+      sourcePath: this.toCollectionRelative(fullPath),
+      currentPath: INCOMPLETE_TASKS_PATH,
+      linkStats: this.indexManager.getLinkStats(),
+      note: this.buildIncompleteTasksNote()
+    };
+  }
+
   /**
    * Validate linkStats for completeness and consistency.
    * Checks that all notes have linkStats entries with valid structure.
@@ -804,7 +919,8 @@ class NotesService {
     return {
       titleIndex: this.indexManager.titleIndex,
       contentIndex: this.indexManager.contentIndex,
-      linkGraph: this.indexManager.linkGraph
+      linkGraph: this.indexManager.linkGraph,
+      taskIndex: this.indexManager.taskIndex
     };
   }
 
@@ -831,6 +947,7 @@ class NotesService {
         this.indexManager.removeFromIndex(filePath); // safe even if not present
         this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content);
         this.indexManager.updateLinksForNote(filePath, content);
+        this.indexManager.updateTasksForNote(filePath, content);
         await this.indexManager.saveIndexes();
         
         const linkStats = this.indexManager.getLinkStats();

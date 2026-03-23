@@ -107,6 +107,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkStats = {}; // persistent link graph snapshot
   let stateRevision = 0;
   let openRevision = 0;
+  let currentVirtualNote = null;
   const TRACE_MODE = false;
   
   // Expose some globals for UI automation
@@ -199,6 +200,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function clearOpenNoteState() {
     updateGlobalCurrentPath(null);
+    currentVirtualNote = null;
     updateGlobalDirty(false);
     editorEl.value = '';
     editorEl.disabled = true;
@@ -289,6 +291,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const html = mdInstance.render(markdown);
     
     previewEl.innerHTML = html;
+    enhanceTaskLists();
     enhancePreviewLinks();
     await fixAttachmentImages();
   }
@@ -301,15 +304,17 @@ window.addEventListener('DOMContentLoaded', () => {
       const note = await window.api.readNote(relPath);
       if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) return;
       updateGlobalCurrentPath(relPath);
+      currentVirtualNote = note.virtual || null;
       editorEl.value = note.content;
-      editorEl.disabled = false;
-      if (attachBtn) attachBtn.disabled = false;
-      renameBtn.disabled = false;
-      deleteBtn.disabled = false;
+      const isEditable = !(currentVirtualNote && currentVirtualNote.editable === false);
+      editorEl.disabled = !isEditable;
+      if (attachBtn) attachBtn.disabled = !isEditable;
+      renameBtn.disabled = !isEditable;
+      deleteBtn.disabled = !isEditable;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
       updateGlobalDirty(false);
       saveBtn.disabled = true;
-      autosaveStatus.textContent = 'Idle';
+      autosaveStatus.textContent = isEditable ? 'Idle' : 'Derived view';
       await renderPreview();
       
       await refreshAttachments();
@@ -318,12 +323,12 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function scheduleAutosave(){ // Debounced autosave timer
-    if(!currentPath) return;
+    if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     if(autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(runAutosave, AUTOSAVE_MS);
   }
   async function runAutosave(){
-    if(!dirty || !currentPath) return;
+    if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     autosaveStatus.textContent = 'Saving...';
     const revision = beginStateRevision();
     
@@ -388,7 +393,7 @@ window.addEventListener('DOMContentLoaded', () => {
   };
 
   saveBtn.onclick = async () => { // Manual save
-    if(!currentPath) return;
+    if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     try {
       const revision = beginStateRevision();
       const res = await window.api.saveNote(currentPath, editorEl.value);
@@ -867,6 +872,21 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function refreshAttachments(){
     if (!attachmentsEl || !currentPath || !window.api.listAttachments) return;
+    if (currentVirtualNote && currentVirtualNote.editable === false) {
+      attachmentsEl.innerHTML = '';
+      const header = document.createElement('span');
+      header.id = 'attachments-header';
+      header.style.fontWeight = 'bold';
+      header.style.marginRight = '8px';
+      header.textContent = 'Attachments:';
+      attachmentsEl.appendChild(header);
+      const empty = document.createElement('span');
+      empty.id = 'attachments-empty';
+      empty.style.color = '#777';
+      empty.textContent = 'None';
+      attachmentsEl.appendChild(empty);
+      return;
+    }
     try {
       const list = await window.api.listAttachments(currentPath);
       // Preserve header element if present
@@ -934,8 +954,9 @@ window.addEventListener('DOMContentLoaded', () => {
       const btn = document.createElement('button');
       const slug = n.slug;
       const count = getLinkStatsForSlug(slug).inbound;
+      const label = n.title || slug;
       btn.dataset.slug = slug;
-      btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+      btn.innerHTML = count > 0 ? `${label} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : label;
       btn.onclick = () => openNote(n.path);
       noteListEl.appendChild(btn);
     });
@@ -947,6 +968,99 @@ window.addEventListener('DOMContentLoaded', () => {
       if(!slug) return;
       const count = getLinkStatsForSlug(slug).inbound;
       btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+    });
+  }
+
+  async function toggleTaskListItem(taskIndex, checked, checkbox) {
+    if (taskIndex < 0) return false;
+
+    if (currentVirtualNote && currentVirtualNote.type === 'incomplete-tasks') {
+      const taskRef = currentVirtualNote.taskRefs && currentVirtualNote.taskRefs[taskIndex];
+      if (!taskRef || !window.api || !window.api.toggleTask) return false;
+      try {
+        if (checkbox) checkbox.disabled = true;
+        const result = await window.api.toggleTask(taskRef.sourcePath, taskRef.line, checked);
+        if (result && result.linkStats) {
+          applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath ?? currentPath });
+        }
+        if (result && result.note) {
+          currentVirtualNote = result.note.virtual || null;
+          editorEl.value = result.note.content || '';
+          noteTitleEl.textContent = (result.note.metadata && result.note.metadata.title) || noteTitleEl.textContent;
+          await renderPreview();
+        } else {
+          await openNote(currentPath);
+        }
+        await loadNotes({ refreshOpenNote: false });
+        autosaveStatus.textContent = 'Saved';
+        return true;
+      } catch (e) {
+        log('toggle task error: ' + e.message);
+        autosaveStatus.textContent = 'Task update failed';
+        return false;
+      } finally {
+        if (checkbox) checkbox.disabled = false;
+      }
+    }
+
+    if (editorEl.disabled) return false;
+
+    const taskPattern = /^(\s*(?:[-*+]|\d+\.)\s+\[)( |x|X)(\]\s+)/gm;
+    const matches = Array.from(editorEl.value.matchAll(taskPattern));
+    const target = matches[taskIndex];
+    if (!target || target.index == null) return false;
+
+    const markerIndex = target.index + target[1].length;
+    const nextMarker = checked ? 'x' : ' ';
+    editorEl.value =
+      editorEl.value.slice(0, markerIndex) +
+      nextMarker +
+      editorEl.value.slice(markerIndex + 1);
+
+    editorEl.selectionStart = editorEl.selectionEnd = markerIndex + 1;
+    updateGlobalDirty(true);
+    saveBtn.disabled = false;
+    autosaveStatus.textContent = 'Editing...';
+    renderPreview();
+    scheduleAutosave();
+    return true;
+  }
+
+  function enhanceTaskLists(){
+    let taskIndex = 0;
+    previewEl.querySelectorAll('li').forEach(li => {
+      if (li.querySelector('input[type="checkbox"]')) return;
+      if (li.closest('pre, code')) return;
+
+      const firstTextNode = Array.from(li.childNodes).find(node =>
+        node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim().length > 0
+      );
+
+      if (!firstTextNode) return;
+
+      const match = firstTextNode.nodeValue.match(/^(\s*)\[( |x|X)\]\s+/);
+      if (!match) return;
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = match[2].toLowerCase() === 'x';
+      checkbox.dataset.taskIndex = String(taskIndex);
+      checkbox.style.marginRight = '6px';
+      checkbox.style.verticalAlign = 'middle';
+      checkbox.style.cursor = 'pointer';
+      checkbox.addEventListener('change', async () => {
+        const currentIndex = Number(checkbox.dataset.taskIndex);
+        const updated = await toggleTaskListItem(currentIndex, checkbox.checked, checkbox);
+        if (!updated) {
+          checkbox.checked = !checkbox.checked;
+        }
+      });
+
+      firstTextNode.nodeValue = firstTextNode.nodeValue.slice(match[0].length);
+      li.insertBefore(checkbox, firstTextNode);
+      li.style.listStyle = 'none';
+      li.style.marginLeft = '-1.2em';
+      taskIndex += 1;
     });
   }
 

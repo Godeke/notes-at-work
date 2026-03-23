@@ -399,6 +399,15 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   return result;
 });
 
+ipcMain.handle('toggle-task', async (e, relPath, taskLine, checked) => {
+  const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
+  recentInternalSaves.set(fullPath, Date.now());
+  console.log('MAIN: Pre-marked internal task toggle for:', fullPath, 'line:', taskLine, 'checked:', checked);
+  const result = await notesService.toggleTask(relPath, taskLine, checked);
+  console.log('MAIN: Task toggle completed for:', fullPath);
+  return result;
+});
+
 ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
   try {
     const result = await notesService.renameNote(relPath, newTitle);
