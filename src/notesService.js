@@ -2,6 +2,7 @@ const FileManager = require('./fileManager');
 const IndexManager = require('./indexManager');
 const SearchManager = require('./searchManager');
 const SlugManager = require('./slugManager');
+const fs = require('fs').promises;
 const path = require('path');
 
 const INCOMPLETE_TASKS_SLUG = '__incomplete-tasks__';
@@ -20,7 +21,8 @@ class NotesService {
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       attachments_directory: path.join(process.cwd(), 'data', 'attachments'),
-      collection_root: null
+      collection_root: null,
+      enable_content_hashing: false
     }, settings);
 
     this.collectionRoot = this.settings.collection_root || this.deriveCollectionRoot(this.settings.notes_directory);
@@ -33,7 +35,8 @@ class NotesService {
     this.indexManager = new IndexManager({
       notes_directory: this.settings.notes_directory,
       indexes_directory: this.settings.indexes_directory,
-      collection_root: this.collectionRoot
+      collection_root: this.collectionRoot,
+      enable_content_hashing: this.settings.enable_content_hashing
     });
     
     this.searchManager = new SearchManager(this.indexManager);
@@ -54,6 +57,40 @@ class NotesService {
 
   toCollectionRelative(filePath) {
     return path.relative(this.collectionRoot, filePath).replace(/\\/g, '/');
+  }
+
+  async getFileStat(filePath) {
+    return fs.stat(filePath);
+  }
+
+  async getExternalFileSnapshot(filePath) {
+    const stat = await this.getFileStat(filePath);
+    const previous = this.indexManager.getNoteFreshness(filePath);
+    const coarse = this.indexManager.normalizeFreshness(stat);
+
+    if (this.indexManager.sameFreshness(previous, coarse)) {
+      return { stat, previous, coarse, skip: true };
+    }
+
+    if (!this.settings.enable_content_hashing) {
+      return { stat, previous, coarse, skip: false };
+    }
+
+    const { metadata, content } = await this.fileManager.readNote(filePath);
+    const detailed = this.indexManager.normalizeFreshness(
+      stat,
+      this.indexManager.createContentHash(metadata.title || path.basename(filePath, '.md'), content)
+    );
+
+    return {
+      stat,
+      previous,
+      coarse,
+      detailed,
+      metadata,
+      content,
+      skip: this.indexManager.sameContentHash(previous, detailed)
+    };
   }
 
   isVirtualIncompleteTasksPath(relPath) {
@@ -209,9 +246,10 @@ class NotesService {
     
     // Read the note back to get its parsed content
     const { metadata, content: parsedContent } = await this.fileManager.readNote(filepath);
+    const stat = await this.getFileStat(filepath);
     
     // Update indexes immediately - this is more efficient than rebuilding everything
-    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent);
+    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     this.indexManager.updateTasksForNote(filepath, parsedContent);
     
@@ -253,9 +291,10 @@ class NotesService {
     
     // Read the note back to get its parsed content
     const { metadata, content: parsedContent } = await this.fileManager.readNote(filepath);
+    const stat = await this.getFileStat(filepath);
     
     // Update indexes immediately
-    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent);
+    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     this.indexManager.updateTasksForNote(filepath, parsedContent);
     await this.indexManager.saveIndexes();
@@ -303,6 +342,7 @@ class NotesService {
     
     // Read back to get the updated metadata and content
     const { metadata, content } = await this.fileManager.readNote(fullPath);
+    const stat = await this.getFileStat(fullPath);
     
     console.log(`NOTES-SERVICE: About to call updateNoteTokensAndLinks for ${slug}`);
     
@@ -310,7 +350,8 @@ class NotesService {
     this.indexManager.updateNoteTokensAndLinks(
       fullPath, 
       metadata.title || path.basename(fullPath, '.md'), 
-      content
+      content,
+      stat
     );
     
     console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
@@ -392,9 +433,11 @@ class NotesService {
       const { metadata, content } = await this.fileManager.readNote(oldFullPath);
       metadata.title = newTitle;
       await this.fileManager.updateNoteMetadata(oldFullPath, metadata, content);
+      const stat = await this.getFileStat(oldFullPath);
       
       // Update title index (path stays the same)
       this.indexManager.titleIndex[oldSlug] = this.toCollectionRelative(oldFullPath);
+      this.indexManager.setNoteFreshness(oldFullPath, stat, metadata.title || oldSlug, content);
       await this.indexManager.saveIndexes();
       
       const linkStats = this.indexManager.getLinkStats();
@@ -447,9 +490,10 @@ class NotesService {
         if (updatedContent !== blContent) {
           console.log(`NOTES-SERVICE: Updating backlink in ${backlinkSlug}: [[${oldSlug}]] -> [[${newSlug}]]`);
           await this.fileManager.updateNote(backlinkFullPath, updatedContent);
+          const backlinkStat = await this.getFileStat(backlinkFullPath);
           
           // Update the backlink note's indexes
-          this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent);
+          this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent, backlinkStat);
         }
       }
     }
@@ -469,7 +513,8 @@ class NotesService {
     await this.fileManager.deleteNote(oldFullPath);
     
     // Add new note to indexes (use updated content if it was modified)
-    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent);
+    const newNoteStat = await this.getFileStat(newFullPath);
+    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent, newNoteStat);
     this.indexManager.updateLinksForNote(newFullPath, updatedContent);
     this.indexManager.updateTasksForNote(newFullPath, updatedContent);
     
@@ -546,8 +591,9 @@ class NotesService {
         
         if (updatedContent !== content) {
           await this.fileManager.updateNote(fullPath, updatedContent);
+          const updatedStat = await this.getFileStat(fullPath);
           // Update the note's indexes with the new content
-          this.indexManager.updateNoteTokensAndLinks(fullPath, metadata.title || slug, updatedContent);
+          this.indexManager.updateNoteTokensAndLinks(fullPath, metadata.title || slug, updatedContent, updatedStat);
         }
       }
     }
@@ -783,7 +829,8 @@ class NotesService {
     this.indexManager.updateNoteTokensAndLinks(
       fullPath,
       metadata.title || path.basename(fullPath, '.md'),
-      nextContent
+      nextContent,
+      await this.getFileStat(fullPath)
     );
     this.indexManager.updateTaskState(fullPath, taskLine, checked);
     await this.indexManager.saveIndexes();
@@ -920,6 +967,7 @@ class NotesService {
       titleIndex: this.indexManager.titleIndex,
       contentIndex: this.indexManager.contentIndex,
       noteTokens: this.indexManager.noteTokens,
+      noteFreshness: this.indexManager.noteFreshness,
       linkGraph: this.indexManager.linkGraph,
       taskIndex: this.indexManager.taskIndex
     };
@@ -943,10 +991,28 @@ class NotesService {
       } else {
         // add or change
         console.log(`NOTES-SERVICE: Updating indexes for ${slug} due to external ${changeType}`);
-        
-        const { metadata, content } = await this.fileManager.readNote(filePath);
+
+        const snapshot = await this.getExternalFileSnapshot(filePath);
+        if (snapshot.skip) {
+          if (snapshot.detailed) {
+            this.indexManager.noteFreshness[slug] = snapshot.detailed;
+            await this.indexManager.saveIndexes();
+          }
+          console.log(`NOTES-SERVICE: Skipping external ${changeType} for ${slug}; freshness metadata is unchanged`);
+          return {
+            skipped: true,
+            reason: snapshot.detailed ? 'unchanged-content-hash' : 'unchanged-freshness'
+          };
+        }
+
+        const { metadata, content, stat } = snapshot.metadata
+          ? snapshot
+          : {
+              ...(await this.fileManager.readNote(filePath)),
+              stat: snapshot.stat
+            };
         this.indexManager.removeFromIndex(filePath); // safe even if not present
-        this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content);
+        this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content, stat);
         this.indexManager.updateLinksForNote(filePath, content);
         this.indexManager.updateTasksForNote(filePath, content);
         await this.indexManager.saveIndexes();

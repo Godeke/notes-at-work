@@ -497,11 +497,11 @@ function setupWatcher() {
       return;
     }
     console.log('MAIN: Processing external file change');
-    await handleFileAddOrChange(filePath, 'note-updated');
+    await handleFileAddOrChange(filePath, 'change', 'note-updated');
   });
   watcher.on('add', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
-    await handleFileAddOrChange(filePath, 'note-added');
+    await handleFileAddOrChange(filePath, 'add', 'note-added');
   });
   watcher.on('unlink', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
@@ -510,9 +510,9 @@ function setupWatcher() {
   });
 }
 
-async function handleFileAddOrChange(filePath, channel) {
+async function handleFileAddOrChange(filePath, changeType, channel) {
   try {
-    const result = await notesService.handleExternalFileChange(filePath, 'change');
+    const result = await notesService.handleExternalFileChange(filePath, changeType);
     if (result.updated && win && !win.isDestroyed()) {
       emitNotesStateChanged(channel, toNoteRel(filePath));
     }

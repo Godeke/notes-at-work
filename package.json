@@ -6,6 +6,7 @@
   "scripts": {
     "test": "jest --runInBand",
     "test:service": "node cli/test-notes-service.js",
+    "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
     "dev": "electron .",

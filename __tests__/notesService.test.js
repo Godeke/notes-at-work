@@ -54,6 +54,12 @@ describe('NotesService Integration Tests', () => {
       const state = service._getInternalState();
       expect(state.titleIndex['custom-slug']).toBeDefined();
       expect(state.contentIndex['custom']).toContain(result.path);
+      expect(state.noteFreshness['custom-slug']).toEqual(
+        expect.objectContaining({
+          mtimeMs: expect.any(Number),
+          size: expect.any(Number)
+        })
+      );
     });
 
     test('handles duplicate titles with unique slugs', async () => {
@@ -99,6 +105,12 @@ describe('NotesService Integration Tests', () => {
       expect(state.contentIndex['alpha']).toContain(created.path);
       expect(state.contentIndex['gamma']).toContain(created.path);
       expect(state.contentIndex['beta']).toBeUndefined();
+      expect(state.noteFreshness[created.slug]).toEqual(
+        expect.objectContaining({
+          mtimeMs: expect.any(Number),
+          size: expect.any(Number)
+        })
+      );
     });
 
     test('preserves metadata during updates', async () => {
@@ -317,6 +329,76 @@ describe('NotesService Integration Tests', () => {
       // Verify it's in the index
       const state = service._getInternalState();
       expect(state.titleIndex['external']).toBeDefined();
+      expect(state.noteFreshness['external']).toEqual(
+        expect.objectContaining({
+          mtimeMs: expect.any(Number),
+          size: expect.any(Number)
+        })
+      );
+    });
+
+    test('skips external change processing when freshness metadata is unchanged', async () => {
+      const note = await service.createNote('Skip Test', 'Stable content.');
+      const fullPath = path.join(service.collectionRoot, note.path);
+      const readSpy = jest.spyOn(service.fileManager, 'readNote');
+
+      const result = await service.handleExternalFileChange(fullPath, 'change');
+
+      expect(result).toEqual({
+        skipped: true,
+        reason: 'unchanged-freshness'
+      });
+      expect(readSpy).not.toHaveBeenCalled();
+
+      readSpy.mockRestore();
+    });
+
+    test('reprocesses external changes when file metadata changes', async () => {
+      const note = await service.createNote('External Update', 'alpha');
+      const fullPath = path.join(service.collectionRoot, note.path);
+
+      await fs.writeFile(
+        fullPath,
+        '---\ntitle: External Update\ncreated_at: 2026-01-01T00:00:00.000Z\nupdated_at: 2026-01-01T00:00:00.000Z\n---\nalpha beta',
+        'utf8'
+      );
+
+      const result = await service.handleExternalFileChange(fullPath, 'change');
+
+      expect(result.updated).toBe(true);
+      expect(result.linkStats).toBeDefined();
+      expect(service._getInternalState().contentIndex['beta']).toContain(note.path);
+    });
+
+    test('skips harmless rewrites when content hashing is enabled', async () => {
+      const hashedService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir,
+        enable_content_hashing: true
+      });
+      await hashedService.initialize();
+
+      const note = await hashedService.createNote('Hash Test', 'Stable content.');
+      const fullPath = path.join(hashedService.collectionRoot, note.path);
+      const originalFreshness = hashedService._getInternalState().noteFreshness[note.slug];
+      const raw = await fs.readFile(fullPath, 'utf8');
+      const rewritten = raw.replace(
+        /updated_at:\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/,
+        'updated_at: 2026-12-31T23:59:59.999Z'
+      );
+
+      await fs.writeFile(fullPath, rewritten, 'utf8');
+
+      const result = await hashedService.handleExternalFileChange(fullPath, 'change');
+      const nextFreshness = hashedService._getInternalState().noteFreshness[note.slug];
+
+      expect(result).toEqual({
+        skipped: true,
+        reason: 'unchanged-content-hash'
+      });
+      expect(nextFreshness.contentHash).toBe(originalFreshness.contentHash);
+      expect(nextFreshness.mtimeMs).not.toBe(originalFreshness.mtimeMs);
     });
 
     test('handles external file deletions', async () => {
@@ -334,6 +416,7 @@ describe('NotesService Integration Tests', () => {
       // Verify it's removed from index
       state = service._getInternalState();
       expect(state.titleIndex[note.slug]).toBeUndefined();
+      expect(state.noteFreshness[note.slug]).toBeUndefined();
     });
   });
 

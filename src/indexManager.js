@@ -1,5 +1,6 @@
 const fs = require('fs').promises;
 const path = require('path');
+const crypto = require('crypto');
 const yaml = require('js-yaml');
 
 class IndexManager {
@@ -7,7 +8,8 @@ class IndexManager {
     this.settings = Object.assign({
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
-      collection_root: process.cwd()
+      collection_root: process.cwd(),
+      enable_content_hashing: false
     }, settings || {});
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
@@ -17,6 +19,7 @@ class IndexManager {
     this.forwardLinks = {}; // page_name -> array of forward linked page names
     this.backLinks = {}; // page_name -> array of names of pages that link to it
     this.taskIndex = {}; // page_name -> array of markdown task metadata
+    this.noteFreshness = {}; // slug -> { mtimeMs, size, contentHash? }
   }
 
   async ensureDirs() {
@@ -63,6 +66,12 @@ class IndexManager {
       this.taskIndex = JSON.parse(ti);
     } catch (e) {
       this.taskIndex = {};
+    }
+    try {
+      const nf = await fs.readFile(path.join(this.settings.indexes_directory, 'note_freshness.json'), 'utf8');
+      this.noteFreshness = JSON.parse(nf);
+    } catch (e) {
+      this.noteFreshness = {};
     }
     
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
@@ -143,7 +152,8 @@ class IndexManager {
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'task_index.json'), JSON.stringify(this.taskIndex, null, 2), 'utf8')
+      fs.writeFile(path.join(this.settings.indexes_directory, 'task_index.json'), JSON.stringify(this.taskIndex, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'note_freshness.json'), JSON.stringify(this.noteFreshness, null, 2), 'utf8')
     ]);
   }
 
@@ -156,7 +166,55 @@ class IndexManager {
       .slice(0, 500); // limit
   }
 
-  addToIndex(notePath, title, content) {
+  createContentHash(title, content) {
+    return crypto
+      .createHash('sha1')
+      .update(JSON.stringify({ title: title || '', content: content || '' }), 'utf8')
+      .digest('hex');
+  }
+
+  normalizeFreshness(stat, contentHash) {
+    if (!stat) return null;
+    const freshness = {
+      mtimeMs: Number(stat.mtimeMs),
+      size: Number(stat.size)
+    };
+    if (contentHash) freshness.contentHash = contentHash;
+    return freshness;
+  }
+
+  setNoteFreshness(notePath, stat, title, content) {
+    const slug = path.basename(notePath, '.md');
+    const contentHash = this.settings.enable_content_hashing
+      ? this.createContentHash(title, content)
+      : undefined;
+    this.noteFreshness[slug] = this.normalizeFreshness(stat, contentHash);
+    return this.noteFreshness[slug];
+  }
+
+  getNoteFreshness(notePath) {
+    const slug = path.basename(notePath, '.md');
+    return this.noteFreshness[slug] || null;
+  }
+
+  sameFreshness(previous, next) {
+    if (!previous || !next) return false;
+    if (previous.mtimeMs !== next.mtimeMs) return false;
+    if (previous.size !== next.size) return false;
+    if (this.settings.enable_content_hashing) {
+      return previous.contentHash === next.contentHash;
+    }
+    return true;
+  }
+
+  sameContentHash(previous, next) {
+    if (!this.settings.enable_content_hashing) return false;
+    if (!previous || !next) return false;
+    if (!previous.contentHash || !next.contentHash) return false;
+    return previous.contentHash === next.contentHash;
+  }
+
+  addToIndex(notePath, title, content, stat = null) {
     const slug = path.basename(notePath, '.md');
     const relPath = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
     this.titleIndex[slug] = relPath;
@@ -166,6 +224,9 @@ class IndexManager {
     for (const t of tokens) {
       if (!this.contentIndex[t]) this.contentIndex[t] = [];
       if (!this.contentIndex[t].includes(relPath)) this.contentIndex[t].push(relPath);
+    }
+    if (stat) {
+      this.setNoteFreshness(notePath, stat, title, content);
     }
   }
 
@@ -189,6 +250,7 @@ class IndexManager {
       }
     }
     delete this.noteTokens[slug];
+    delete this.noteFreshness[slug];
     
     // Remove from fast backlinks structures
     this.removePageFromFastBacklinks(slug);
@@ -220,12 +282,14 @@ class IndexManager {
     this.forwardLinks = {};
     this.backLinks = {};
     this.taskIndex = {};
+    this.noteFreshness = {};
     
     const files = await fs.readdir(this.settings.notes_directory);
     let processed = 0;
     for (const f of files) {
       if (!f.endsWith('.md')) continue;
       const full = path.join(this.settings.notes_directory, f);
+      const stat = await fs.stat(full);
       const raw = await fs.readFile(full, 'utf8');
       let title = path.basename(f, '.md');
       let content = raw;
@@ -240,7 +304,7 @@ class IndexManager {
           content = raw.substring(end + 5);
         }
       }
-      this.addToIndex(full, title, content);
+      this.addToIndex(full, title, content, stat);
       this.updateLinksForNote(full, content); // Build fast backlinks
       this.updateTasksForNote(full, content);
       processed++;
@@ -649,7 +713,7 @@ class IndexManager {
 
   // Incremental update for a note without destroying inbound backlinks pointing TO this note.
   // Rebuilds tokens + outbound edges only.
-  updateNoteTokensAndLinks(notePath, title, content) {
+  updateNoteTokensAndLinks(notePath, title, content, stat = null) {
     const slug = path.basename(notePath, '.md');
     const rel = path.relative(this.settings.collection_root, notePath).replace(/\\/g,'/');
     
@@ -696,6 +760,9 @@ class IndexManager {
     console.log(`\nINDEX-MANAGER: Calling updateLinksForNote...`);
     this.updateLinksForNote(notePath, content);
     this.updateTasksForNote(notePath, content);
+    if (stat) {
+      this.setNoteFreshness(notePath, stat, title, content);
+    }
     
     // CRITICAL: Restore inbound backlinks after updating
     console.log(`\nINDEX-MANAGER: RESTORATION:`);
