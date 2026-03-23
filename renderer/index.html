@@ -10,6 +10,8 @@
   body.drag-over { outline: 3px dashed #4a90e2; outline-offset:-3px; }
     #sidebar { width:280px; border-right:1px solid #ccc; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
     #search { padding:8px; }
+    #openSearchBtn { width:100%; padding:8px 10px; text-align:left; border:1px solid #cbd5e1; background:#fff; border-radius:6px; cursor:pointer; }
+    #openSearchBtn:hover { background:#f8fafc; }
     #noteList { flex:1; overflow:auto; }
     #noteList button { display:block; width:100%; text-align:left; padding:6px 8px; border:none; background:#fff; border-bottom:1px solid #eee; cursor:pointer; }
     #noteList button:hover { background:#f5f5f5; }
@@ -73,7 +75,7 @@
 <body>
   <div id="sidebar">
     <div id="search">
-      <input id="searchInput" placeholder="Search" style="width:100%;" />
+      <button id="openSearchBtn" type="button">Search Notes... Ctrl+K</button>
       <div style="margin-top:8px; display:flex; gap:4px;">
         <input id="newNoteTitle" placeholder="New note title" style="flex:1;" />
         <button id="createNoteBtn">Create</button>

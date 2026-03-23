@@ -1,41 +1,60 @@
+const path = require('path');
+
 class SearchManager {
   constructor(indexManager, fileManager) {
     this.indexManager = indexManager;
     this.fileManager = fileManager;
   }
 
-  // Simple phrase vs token search
   async search(query) {
     const q = query.trim();
     if (!q) return { titleMatches: [], contentMatches: [], results: [] };
-    const titleMatches = this.indexManager.searchByTitle(q);
-    // phrase search: if query has spaces, filter content results to those containing phrase tokens
-    let contentMatches = this.indexManager.searchByContent(q.toLowerCase());
-    if (q.includes(' ')) {
-      const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-      // naive intersection: keep file if all terms appear via token search individually
-      const perTermSets = terms.map(t => new Set(this.indexManager.searchByContent(t)));
-      contentMatches = contentMatches.filter(f => perTermSets.every(set => set.has(f)));
-    }
 
-    const uniquePaths = Array.from(new Set([...titleMatches, ...contentMatches]));
-    const titlePathSet = new Set(titleMatches);
-    const contentPathSet = new Set(contentMatches);
-    const results = await Promise.all(uniquePaths.map(async (notePath) => {
-      const note = await this.fileManager.readNote(notePath);
-      const title = (note.metadata && note.metadata.title) || notePath.split('/').pop().replace(/\.md$/, '');
-      const snippet = this.buildSnippet(note.content || '', q, title);
-      return {
-        path: notePath,
-        title,
-        snippet,
-        matchType: titlePathSet.has(notePath) && contentPathSet.has(notePath)
-          ? 'title+content'
-          : (titlePathSet.has(notePath) ? 'title' : 'content')
-      };
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const notePaths = this.getSearchableNotePaths();
+    const settledResults = await Promise.all(notePaths.map(async (notePath) => {
+      try {
+        const fullPath = path.isAbsolute(notePath)
+          ? notePath
+          : path.join(this.indexManager.settings.collection_root, notePath);
+        const note = await this.fileManager.readNote(fullPath);
+        const title = (note.metadata && note.metadata.title) || notePath.split('/').pop().replace(/\.md$/, '');
+        const normalizedTitle = title.toLowerCase();
+        const normalizedContent = String(note.content || '').toLowerCase();
+        const titleHit = terms.every(term => normalizedTitle.includes(term));
+        const contentHit = terms.every(term => normalizedContent.includes(term));
+
+        if (!titleHit && !contentHit) {
+          return null;
+        }
+
+        const snippet = this.buildSnippet(note.content || '', q, title);
+        return {
+          path: notePath,
+          title,
+          snippet,
+          matchType: titleHit && contentHit
+            ? 'title+content'
+            : (titleHit ? 'title' : 'content')
+        };
+      } catch (error) {
+        if (error && error.code === 'ENOENT') {
+          return null;
+        }
+        throw error;
+      }
     }));
 
-    return { titleMatches, contentMatches, results };
+    const results = settledResults.filter(Boolean);
+    return {
+      titleMatches: results.filter(result => result.matchType !== 'content').map(result => result.path),
+      contentMatches: results.filter(result => result.matchType !== 'title').map(result => result.path),
+      results
+    };
+  }
+
+  getSearchableNotePaths() {
+    return Array.from(new Set(Object.values(this.indexManager.titleIndex || {})));
   }
 
   buildSnippet(content, query, title) {

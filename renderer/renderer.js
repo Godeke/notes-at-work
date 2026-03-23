@@ -87,7 +87,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
   const previewEl = document.getElementById('preview');
-  const searchInput = document.getElementById('searchInput');
+  const openSearchBtn = document.getElementById('openSearchBtn');
   const newNoteTitleInput = document.getElementById('newNoteTitle');
   const createNoteBtn = document.getElementById('createNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
@@ -401,7 +401,7 @@ window.addEventListener('DOMContentLoaded', () => {
       allNotesCache = notes.map(n => n.slug);
       notesCache = notes;
       updateGlobalSlugToPath(Object.fromEntries(notes.map(n => [n.slug, n.path])));
-      renderFilteredNoteList();
+      renderNoteListWithBadges(notes);
       refreshBacklinksPanel();
 
       const requestedPath = options.preferredPath;
@@ -549,9 +549,22 @@ window.addEventListener('DOMContentLoaded', () => {
       updateGlobalDirty(false);
       saveBtn.disabled = true;
       autosaveStatus.textContent = isEditable ? 'Idle' : 'Derived view';
+      editorEl.scrollTop = 0;
+      previewEl.scrollTop = 0;
       await renderPreview();
       if (findBar && findBar.style.display === 'flex') {
         refreshFindMatches();
+      }
+      const searchOffset = locateSearchOffset(note.content, options.searchQuery);
+      if (searchOffset >= 0) {
+        const selectionLength = String(options.searchQuery || '').trim().length || 0;
+        editorEl.selectionStart = searchOffset;
+        editorEl.selectionEnd = searchOffset + selectionLength;
+        scrollEditorToOffset(searchOffset);
+      } else {
+        editorEl.selectionStart = 0;
+        editorEl.selectionEnd = 0;
+        syncPreviewToEditor();
       }
       
       await refreshAttachments();
@@ -598,9 +611,11 @@ window.addEventListener('DOMContentLoaded', () => {
     refreshFindMatches({ preserveIndex: true, updateSelection: document.activeElement !== editorEl });
   });
 
-  searchInput.addEventListener('input', () => {
-    renderFilteredNoteList();
-  });
+  if (openSearchBtn) {
+    openSearchBtn.addEventListener('click', () => {
+      openGlobalSearchModal();
+    });
+  }
 
   createNoteBtn.onclick = async () => { // Create new note
     const title = (newNoteTitleInput.value||'').trim();
@@ -1200,18 +1215,6 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function renderFilteredNoteList() {
-    const query = (searchInput.value || '').trim().toLowerCase();
-    const filtered = !query
-      ? notesCache
-      : notesCache.filter(note => {
-          const title = (note.title || note.slug || '').toLowerCase();
-          const slug = (note.slug || '').toLowerCase();
-          return title.includes(query) || slug.includes(query);
-        });
-    renderNoteListWithBadges(filtered);
-  }
-
   function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -1311,6 +1314,33 @@ window.addEventListener('DOMContentLoaded', () => {
     selectFindMatch(activeFindIndex + direction);
   }
 
+  function scrollEditorToOffset(offset, options = {}) {
+    const lineHeight = parseFloat(window.getComputedStyle(editorEl).lineHeight) || 20;
+    const before = editorEl.value.slice(0, Math.max(0, offset));
+    const approxLine = before.split('\n').length - 1;
+    editorEl.scrollTop = options.center === false
+      ? Math.max(0, approxLine * lineHeight)
+      : Math.max(0, approxLine * lineHeight - editorEl.clientHeight / 2);
+    syncPreviewToEditor();
+  }
+
+  function locateSearchOffset(content, query) {
+    const normalizedContent = String(content || '').toLowerCase();
+    const rawQuery = String(query || '').trim().toLowerCase();
+    if (!rawQuery) return -1;
+
+    const exactIndex = normalizedContent.indexOf(rawQuery);
+    if (exactIndex !== -1) return exactIndex;
+
+    const terms = rawQuery.split(/\s+/).filter(Boolean);
+    for (const term of terms) {
+      const termIndex = normalizedContent.indexOf(term);
+      if (termIndex !== -1) return termIndex;
+    }
+
+    return -1;
+  }
+
   function openGlobalSearchModal() {
     if (!searchModal) return;
     searchModal.style.display = 'block';
@@ -1361,8 +1391,13 @@ window.addEventListener('DOMContentLoaded', () => {
         globalSearchActiveIndex = index;
         renderGlobalSearchResults(globalSearchItems);
       });
-      btn.addEventListener('click', async () => {
-        await openGlobalSearchSelection(index);
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+      });
+      btn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        await activateGlobalSearchResult(item);
       });
       globalSearchResults.appendChild(btn);
     });
@@ -1389,11 +1424,17 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  async function openGlobalSearchSelection(index = globalSearchActiveIndex) {
-    const item = globalSearchItems[index];
+  async function activateGlobalSearchResult(item) {
     if (!item) return;
+    const query = globalSearchInput.value.trim();
     closeGlobalSearchModal();
-    await openNote(item.path);
+    await openNote(item.path, { searchQuery: query });
+    editorEl.focus();
+  }
+
+  async function openGlobalSearchSelection(index = globalSearchActiveIndex) {
+    const item = globalSearchItems[index] || globalSearchItems[0];
+    await activateGlobalSearchResult(item);
   }
 
   if (findInput) {
