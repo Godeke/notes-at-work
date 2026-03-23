@@ -8,6 +8,7 @@ window.addEventListener('DOMContentLoaded', () => {
   
   const debugArea = document.getElementById('debugArea');
   const debugLines = document.getElementById('debugLines');
+  const scrollMetricsEl = document.getElementById('scrollMetrics');
   function log(msg){
     if(debugLines){
       const line = document.createElement('div');
@@ -119,6 +120,12 @@ window.addEventListener('DOMContentLoaded', () => {
   let openRevision = 0;
   let currentVirtualNote = null;
   const TRACE_MODE = false;
+  const scrollSyncState = {
+    pending: null,
+    frameRequested: false,
+    suppressEditor: false,
+    suppressPreview: false
+  };
   
   // Expose some globals for UI automation
   window.linkStats = linkStats;
@@ -169,6 +176,90 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function trace(msg) {
     if (TRACE_MODE) log(msg);
+  }
+
+  function formatScrollNumber(value) {
+    return Number.isFinite(value) ? Math.round(value) : 0;
+  }
+
+  function formatScrollProgress(value) {
+    return `${(Math.min(Math.max(value, 0), 1) * 100).toFixed(1)}%`;
+  }
+
+  function getScrollableRange(el) {
+    if (!el) return 0;
+    return Math.max(el.scrollHeight - el.clientHeight, 0);
+  }
+
+  function getScrollProgress(el) {
+    const range = getScrollableRange(el);
+    if (range <= 0) return 0;
+    return Math.min(Math.max(el.scrollTop / range, 0), 1);
+  }
+
+  function setScrollProgress(el, progress, suppressKey) {
+    if (!el) return;
+    const range = getScrollableRange(el);
+    const clampedProgress = Math.min(Math.max(progress, 0), 1);
+    const nextScrollTop = range * clampedProgress;
+
+    if (Math.abs(el.scrollTop - nextScrollTop) < 1) return;
+
+    scrollSyncState[suppressKey] = true;
+    el.scrollTop = nextScrollTop;
+    requestAnimationFrame(() => {
+      scrollSyncState[suppressKey] = false;
+    });
+  }
+
+  function flushQueuedScrollSync() {
+    scrollSyncState.frameRequested = false;
+    const pending = scrollSyncState.pending;
+    scrollSyncState.pending = null;
+    if (!pending) return;
+
+    const progress = getScrollProgress(pending.sourceEl);
+    setScrollProgress(pending.targetEl, progress, pending.suppressKey);
+  }
+
+  function queueScrollSync(sourceEl, targetEl, suppressKey) {
+    scrollSyncState.pending = { sourceEl, targetEl, suppressKey };
+    if (scrollSyncState.frameRequested) return;
+
+    scrollSyncState.frameRequested = true;
+    requestAnimationFrame(flushQueuedScrollSync);
+  }
+
+  function syncPreviewToEditor() {
+    queueScrollSync(editorEl, previewEl, 'suppressPreview');
+  }
+
+  function updateScrollDiagnostics(reason = 'idle') {
+    if (!scrollMetricsEl || scrollMetricsEl.style.display === 'none') return;
+
+    const editorRange = getScrollableRange(editorEl);
+    const previewRange = getScrollableRange(previewEl);
+    const editorProgress = getScrollProgress(editorEl);
+    const previewProgress = getScrollProgress(previewEl);
+    const ratio = editorRange > 0 ? previewRange / editorRange : 0;
+
+    scrollMetricsEl.textContent =
+      `Scroll Diagnostics (${reason})\n` +
+      `editor  top=${formatScrollNumber(editorEl.scrollTop)} range=${formatScrollNumber(editorRange)} progress=${formatScrollProgress(editorProgress)}\n` +
+      `preview top=${formatScrollNumber(previewEl.scrollTop)} range=${formatScrollNumber(previewRange)} progress=${formatScrollProgress(previewProgress)}\n` +
+      `range ratio preview/editor=${ratio.toFixed(3)}\n` +
+      `delta progress=${Math.abs(editorProgress - previewProgress).toFixed(4)}`;
+  }
+
+  function bindPreviewScrollSyncObservers() {
+    if (!previewEl) return;
+
+    const images = previewEl.querySelectorAll('img');
+    images.forEach((img) => {
+      if (img.complete) return;
+      img.addEventListener('load', syncPreviewToEditor, { once: true });
+      img.addEventListener('error', syncPreviewToEditor, { once: true });
+    });
   }
 
   function beginStateRevision() {
@@ -222,6 +313,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (attachBtn) attachBtn.disabled = true;
     autosaveStatus.textContent = 'Idle';
     backlinksBody.textContent = 'None';
+    updateScrollDiagnostics('clear');
   }
 
   let currentPath = null;
@@ -335,6 +427,9 @@ window.addEventListener('DOMContentLoaded', () => {
     enhanceTaskLists();
     enhancePreviewLinks();
     await fixAttachmentImages();
+    bindPreviewScrollSyncObservers();
+    syncPreviewToEditor();
+    updateScrollDiagnostics('render');
   }
 
   async function applySyntaxHighlighting() {
@@ -758,7 +853,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   if (debugBtn) {
     debugBtn.onclick = async () => {
-      log('Debug button clicked');
+      toggleDebugWindow();
     };
   }
 
@@ -901,10 +996,13 @@ window.addEventListener('DOMContentLoaded', () => {
   function toggleDebugWindow() {
     if(debugArea.style.display==='none'){
       debugArea.style.display='block';
+      if (scrollMetricsEl) scrollMetricsEl.style.display = 'block';
       document.body.style.paddingBottom='170px';
       log('Debug window shown');
+      updateScrollDiagnostics('debug-on');
     } else {
       debugArea.style.display='none';
+      if (scrollMetricsEl) scrollMetricsEl.style.display = 'none';
       document.body.style.paddingBottom='0';
       log('Debug window hidden');
     }
@@ -1438,6 +1536,18 @@ window.addEventListener('DOMContentLoaded', () => {
     else if(e.key==='ArrowUp'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)-1; if(i<0)i=max-1; highlightItem(i); }
     else if(e.key==='Enter'){ e.preventDefault(); const i=+linkSuggestEl.dataset.activeIndex||0; const slug=linkSuggestEl.children[i]?.textContent; if(slug) applyLinkSuggestion(slug); }
     else if(e.key==='Escape'){ e.preventDefault(); closeLinkSuggest(); }
+  });
+
+  editorEl.addEventListener('scroll', () => {
+    if (scrollSyncState.suppressEditor) return;
+    queueScrollSync(editorEl, previewEl, 'suppressPreview');
+    updateScrollDiagnostics('editor-scroll');
+  });
+
+  previewEl.addEventListener('scroll', () => {
+    if (scrollSyncState.suppressPreview) return;
+    queueScrollSync(previewEl, editorEl, 'suppressEditor');
+    updateScrollDiagnostics('preview-scroll');
   });
 
   // Utility: approximate caret pixel position in textarea
