@@ -52,8 +52,9 @@ describe('IPC Delete Note Handler', () => {
     
     // Verify note exists
     const notesBefore = await service.listNotes();
-    expect(notesBefore.notes).toHaveLength(1);
-    expect(notesBefore.notes[0].slug).toBe('test-note');
+    expect(notesBefore.notes).toHaveLength(2);
+    expect(notesBefore.notes[0].slug).toBe('__incomplete-tasks__');
+    expect(notesBefore.notes[1].slug).toBe('test-note');
     
     // Delete the note (simulating IPC call)
     const deleteResult = await service.deleteNote(createResult.path);
@@ -65,7 +66,8 @@ describe('IPC Delete Note Handler', () => {
     
     // Verify note no longer exists in list
     const notesAfter = await service.listNotes();
-    expect(notesAfter.notes).toHaveLength(0);
+    expect(notesAfter.notes).toHaveLength(1);
+    expect(notesAfter.notes[0].slug).toBe('__incomplete-tasks__');
     
     // Verify file was deleted
     const noteFilePath = path.join(notesDir, 'test-note.md');

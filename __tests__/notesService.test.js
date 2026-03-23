@@ -83,6 +83,24 @@ describe('NotesService Integration Tests', () => {
       expect(state.contentIndex['original']).toBeUndefined(); // Key should not exist since no files contain 'original' anymore
     });
 
+    test('tracks per-note tokens and removes only stale tokens on update', async () => {
+      const created = await service.createNote('Incremental Update Test', 'alpha beta');
+
+      let state = service._getInternalState();
+      expect(state.noteTokens[created.slug]).toEqual(expect.arrayContaining(['incremental', 'update', 'test', 'alpha', 'beta']));
+      expect(state.contentIndex['alpha']).toContain(created.path);
+      expect(state.contentIndex['beta']).toContain(created.path);
+
+      await service.updateNote(created.path, 'alpha gamma');
+
+      state = service._getInternalState();
+      expect(state.noteTokens[created.slug]).toEqual(expect.arrayContaining(['incremental', 'update', 'test', 'alpha', 'gamma']));
+      expect(state.noteTokens[created.slug]).not.toContain('beta');
+      expect(state.contentIndex['alpha']).toContain(created.path);
+      expect(state.contentIndex['gamma']).toContain(created.path);
+      expect(state.contentIndex['beta']).toBeUndefined();
+    });
+
     test('preserves metadata during updates', async () => {
       const created = await service.createNote('Metadata Test', 'Original');
       
@@ -150,6 +168,23 @@ describe('NotesService Integration Tests', () => {
       // Verify indexes were updated
       const state = service._getInternalState();
       expect(state.titleIndex[created.slug]).toBeUndefined();
+    });
+
+    test('deletes note token metadata and token buckets for deleted note', async () => {
+      const created = await service.createNote('Delete Tokens Test', 'orphan-token shared-token');
+      await service.createNote('Shared Tokens Test', 'shared-token');
+
+      let state = service._getInternalState();
+      expect(state.noteTokens[created.slug]).toEqual(expect.arrayContaining(['orphan', 'token', 'shared']));
+
+      const result = await service.deleteNote(created.path);
+      expect(result.ok).toBe(true);
+
+      state = service._getInternalState();
+      expect(state.noteTokens[created.slug]).toBeUndefined();
+      expect(state.contentIndex['orphan']).toBeUndefined();
+      expect(state.contentIndex['shared']).toBeDefined();
+      expect(state.contentIndex['token']).toBeDefined();
     });
   });
 
@@ -319,6 +354,7 @@ describe('NotesService Integration Tests', () => {
       const state = service._getInternalState();
       expect(Object.keys(state.titleIndex)).toHaveLength(2);
       expect(state.contentIndex['keywords']).toHaveLength(2);
+      expect(Object.keys(state.noteTokens)).toHaveLength(2);
     });
   });
 

@@ -63,12 +63,22 @@ window.addEventListener('DOMContentLoaded', () => {
   // Test API availability
   console.log('RENDERER: window.api available:', !!(window.api));
   console.log('RENDERER: window.api.logMessage available:', !!(window.api && window.api.logMessage));
+  console.log('RENDERER: window.api.highlightCode available:', !!(window.api && window.api.highlightCode));
   
   // Direct test of logging API
   if (window.api && window.api.logMessage) {
     window.api.logMessage('log', 'RENDERER: Direct API test - this should appear in logs');
   } else {
     console.log('RENDERER: ERROR - API not available for logging');
+  }
+
+  if (window.api && window.api.highlightCode) {
+    try {
+      const sampleHighlight = window.api.highlightCode('public class Test {}', 'csharp');
+      console.log('RENDERER: highlightCode sample result:', JSON.stringify(sampleHighlight));
+    } catch (error) {
+      console.log('RENDERER: highlightCode sample error:', error.message);
+    }
   }
   
   log('RENDERER: Direct log function test');
@@ -233,7 +243,37 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function createMdInstance() { return window.markdownit && window.markdownit({ html:false, linkify:true, typographer:true }); }
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalizeFenceLanguage(language) {
+    if (!language || typeof language !== 'string') return '';
+
+    const normalized = language.trim().split(/\s+/)[0].toLowerCase();
+    const aliases = {
+      'c#': 'csharp',
+      shellscript: 'bash',
+      zsh: 'bash',
+      console: 'shell',
+      pwsh: 'powershell'
+    };
+
+    return aliases[normalized] || normalized;
+  }
+
+  function createMdInstance() {
+    return window.markdownit && window.markdownit({
+      html:false,
+      linkify:true,
+      typographer:true
+    });
+  }
   let mdInstance = createMdInstance();
   if (!mdInstance) {
     log('ERROR: markdown-it not loaded!');
@@ -291,9 +331,92 @@ window.addEventListener('DOMContentLoaded', () => {
     const html = mdInstance.render(markdown);
     
     previewEl.innerHTML = html;
+    await applySyntaxHighlighting();
     enhanceTaskLists();
     enhancePreviewLinks();
     await fixAttachmentImages();
+  }
+
+  async function applySyntaxHighlighting() {
+    if (!previewEl || !window.api) return;
+
+    const codeBlocks = previewEl.querySelectorAll('pre code');
+    log(`highlight: found ${codeBlocks.length} code blocks`);
+    for (const codeEl of codeBlocks) {
+      const preEl = codeEl.closest('pre');
+      const languageClass = Array.from(codeEl.classList).find(cls => cls.startsWith('language-'));
+      const requestedLanguage = normalizeFenceLanguage(languageClass ? languageClass.slice('language-'.length) : '');
+      if (preEl) {
+        preEl.classList.add('code-block');
+        ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage);
+      }
+      const code = codeEl.textContent || '';
+
+      let highlighted = null;
+      if (requestedLanguage && window.api.highlightCode) {
+        highlighted = await Promise.resolve(window.api.highlightCode(code, requestedLanguage));
+      }
+
+      if (!highlighted && window.api.highlightAuto) {
+        highlighted = await Promise.resolve(window.api.highlightAuto(code));
+      }
+
+      codeEl.classList.add('hljs');
+      if (!highlighted || !highlighted.value) {
+        log(`highlight: fallback plain text; requested=${requestedLanguage || 'auto'} length=${code.length}`);
+        codeEl.innerHTML = escapeHtml(code);
+        continue;
+      }
+
+      log(`highlight: success; requested=${requestedLanguage || 'auto'} detected=${highlighted.language || 'none'} html=${highlighted.value.includes('hljs-')}`);
+      if (highlighted.language && !codeEl.classList.contains(`language-${highlighted.language}`)) {
+        codeEl.classList.add(`language-${highlighted.language}`);
+      }
+      codeEl.innerHTML = highlighted.value;
+    }
+  }
+
+  function ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage) {
+    if (!preEl) return;
+
+    let toolbarEl = preEl.querySelector('.code-block-toolbar');
+    if (!toolbarEl) {
+      toolbarEl = document.createElement('div');
+      toolbarEl.className = 'code-block-toolbar';
+
+      const languageEl = document.createElement('span');
+      languageEl.className = 'code-block-language';
+      toolbarEl.appendChild(languageEl);
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'copy-code-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await window.api.copyText(codeEl.textContent || '');
+          copyBtn.textContent = 'Copied';
+          copyBtn.classList.add('copied');
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy';
+            copyBtn.classList.remove('copied');
+          }, 1200);
+        } catch (error) {
+          log(`copy code error: ${error.message}`);
+          copyBtn.textContent = 'Copy failed';
+          setTimeout(() => {
+            copyBtn.textContent = 'Copy';
+          }, 1200);
+        }
+      });
+      toolbarEl.appendChild(copyBtn);
+      preEl.appendChild(toolbarEl);
+    }
+
+    const languageEl = toolbarEl.querySelector('.code-block-language');
+    if (languageEl) {
+      languageEl.textContent = requestedLanguage || 'code';
+    }
   }
 
   async function openNote(relPath, options = {}){ // Load a note into editor

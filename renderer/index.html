@@ -21,6 +21,36 @@
   #preview a { color:#0645ad; text-decoration:underline; cursor:pointer; }
   #preview a.missing-link { color:#b00; position:relative; }
   #preview a.missing-link::after { content:'?'; font-size:10px; margin-left:4px; color:#b00; }
+  #preview pre.code-block { position:relative; margin:12px 0; overflow:auto; border:1px solid #1f2937; border-radius:8px; background:#0f172a; box-shadow:inset 0 1px 0 rgba(255,255,255,0.04); }
+  #preview pre.code-block code.hljs { display:block; padding:40px 14px 12px; }
+  #preview .code-block-toolbar { position:absolute; top:8px; right:8px; display:flex; gap:8px; align-items:center; z-index:1; }
+  #preview .code-block-language { font-size:11px; line-height:1; color:#94a3b8; text-transform:uppercase; letter-spacing:0.08em; }
+  #preview .copy-code-btn { border:1px solid #334155; background:#111827; color:#e2e8f0; border-radius:6px; font-size:11px; padding:4px 8px; cursor:pointer; }
+  #preview .copy-code-btn:hover { background:#1e293b; }
+  #preview .copy-code-btn.copied { border-color:#14532d; background:#166534; color:#dcfce7; }
+  #preview :not(pre) > code { background:#f6f8fa; border-radius:4px; padding:0.15em 0.35em; }
+  #preview .hljs { color:#e5e7eb; background:#0f172a; }
+  #preview .hljs-comment,
+  #preview .hljs-quote { color:#94a3b8; font-style:italic; }
+  #preview .hljs-keyword,
+  #preview .hljs-selector-tag,
+  #preview .hljs-type { color:#f472b6; }
+  #preview .hljs-title,
+  #preview .hljs-title.class_,
+  #preview .hljs-title.function_ { color:#60a5fa; }
+  #preview .hljs-string,
+  #preview .hljs-meta .hljs-string { color:#86efac; }
+  #preview .hljs-number,
+  #preview .hljs-literal,
+  #preview .hljs-symbol,
+  #preview .hljs-attribute,
+  #preview .hljs-attr { color:#fbbf24; }
+  #preview .hljs-built_in,
+  #preview .hljs-variable,
+  #preview .hljs-variable.language_ { color:#22d3ee; }
+  #preview .hljs-function .hljs-keyword,
+  #preview .hljs-operator,
+  #preview .hljs-punctuation { color:#cbd5e1; }
   #attachments-header { font-weight:bold; margin-right:8px; }
   </style>
 </head>

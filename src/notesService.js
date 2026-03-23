@@ -919,6 +919,7 @@ class NotesService {
     return {
       titleIndex: this.indexManager.titleIndex,
       contentIndex: this.indexManager.contentIndex,
+      noteTokens: this.indexManager.noteTokens,
       linkGraph: this.indexManager.linkGraph,
       taskIndex: this.indexManager.taskIndex
     };

@@ -32,8 +32,10 @@ contextBridge.exposeInMainWorld('api', {
   uiTypeInEditor: (text, append = true) => ipcRenderer.invoke('ui-type-in-editor', text, append),
   uiWaitForAutosave: (timeoutMs = 5000) => ipcRenderer.invoke('ui-wait-for-autosave', timeoutMs),
   uiClickDebugButton: () => ipcRenderer.invoke('ui-click-debug-button'),
-  uiGetDebugLogs: (lastN = 10) => ipcRenderer.invoke('ui-get-debug-logs', lastN)
-  ,
+  uiGetDebugLogs: (lastN = 10) => ipcRenderer.invoke('ui-get-debug-logs', lastN),
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
+  highlightCode: (code, language) => ipcRenderer.invoke('highlight-code', code, language),
+  highlightAuto: (code) => ipcRenderer.invoke('highlight-auto', code),
   // Logging API: send log messages to main process
   logMessage: (level, message) => ipcRenderer.send('renderer-log-message', { level, message })
 });

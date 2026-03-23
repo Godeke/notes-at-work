@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, clipboard } = require('electron');
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
 const chokidar = require('chokidar');
+const hljs = require('highlight.js/lib/common');
 
 const fs = require('fs');
 const logDir = path.join(__dirname, 'logs');
@@ -41,6 +42,53 @@ console.info = (...args) => {
 // Handle renderer log messages
 ipcMain.on('renderer-log-message', (event, { level, message }) => {
   writeLog(`renderer:${level}`, message);
+});
+
+function normalizeHighlightLanguage(language) {
+  if (!language || typeof language !== 'string') return '';
+
+  const normalized = language.trim().toLowerCase();
+  const aliases = {
+    'c#': 'csharp',
+    shellscript: 'bash',
+    zsh: 'bash',
+    console: 'shell',
+    pwsh: 'powershell'
+  };
+
+  return aliases[normalized] || normalized;
+}
+
+ipcMain.handle('highlight-code', async (event, code, language) => {
+  const normalizedLanguage = normalizeHighlightLanguage(language);
+  if (!normalizedLanguage || !hljs.getLanguage(normalizedLanguage)) {
+    return null;
+  }
+
+  const result = hljs.highlight(String(code || ''), {
+    language: normalizedLanguage,
+    ignoreIllegals: true
+  });
+
+  return {
+    language: result.language || normalizedLanguage,
+    value: result.value
+  };
+});
+
+ipcMain.handle('highlight-auto', async (event, code) => {
+  const result = hljs.highlightAuto(String(code || ''));
+  if (!result || !result.value) return null;
+
+  return {
+    language: result.language || '',
+    value: result.value
+  };
+});
+
+ipcMain.handle('copy-text', async (event, text) => {
+  clipboard.writeText(String(text || ''));
+  return true;
 });
 
 let win;

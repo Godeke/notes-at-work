@@ -11,6 +11,7 @@ class IndexManager {
     }, settings || {});
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
+    this.noteTokens = {}; // slug -> array of tokens contributed by that note
     
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
@@ -36,6 +37,12 @@ class IndexManager {
       this.contentIndex = JSON.parse(cit);
     } catch (e) {
       this.contentIndex = {};
+    }
+    try {
+      const nti = await fs.readFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), 'utf8');
+      this.noteTokens = JSON.parse(nti);
+    } catch (e) {
+      this.noteTokens = {};
     }
     
     // Load the fast backlinks structures
@@ -132,6 +139,7 @@ class IndexManager {
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), JSON.stringify(this.noteTokens, null, 2), 'utf8'),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
@@ -150,23 +158,37 @@ class IndexManager {
 
   addToIndex(notePath, title, content) {
     const slug = path.basename(notePath, '.md');
-    this.titleIndex[slug] = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
+    const relPath = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
+    this.titleIndex[slug] = relPath;
 
     const tokens = new Set([...this.tokenize(title), ...this.tokenize(content)]);
+    this.noteTokens[slug] = Array.from(tokens).sort();
     for (const t of tokens) {
       if (!this.contentIndex[t]) this.contentIndex[t] = [];
-      if (!this.contentIndex[t].includes(this.titleIndex[slug])) this.contentIndex[t].push(this.titleIndex[slug]);
+      if (!this.contentIndex[t].includes(relPath)) this.contentIndex[t].push(relPath);
     }
   }
 
   removeFromIndex(notePath) {
     const slug = path.basename(notePath, '.md');
+    const relPath = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
+    const existingTokens = this.noteTokens[slug];
+
     delete this.titleIndex[slug];
     delete this.taskIndex[slug];
-    for (const k of Object.keys(this.contentIndex)) {
-      this.contentIndex[k] = this.contentIndex[k].filter(p => p !== path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/'));
-      if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
+    if (Array.isArray(existingTokens) && existingTokens.length > 0) {
+      for (const token of existingTokens) {
+        if (!this.contentIndex[token]) continue;
+        this.contentIndex[token] = this.contentIndex[token].filter(p => p !== relPath);
+        if (this.contentIndex[token].length === 0) delete this.contentIndex[token];
+      }
+    } else {
+      for (const k of Object.keys(this.contentIndex)) {
+        this.contentIndex[k] = this.contentIndex[k].filter(p => p !== relPath);
+        if (this.contentIndex[k].length === 0) delete this.contentIndex[k];
+      }
     }
+    delete this.noteTokens[slug];
     
     // Remove from fast backlinks structures
     this.removePageFromFastBacklinks(slug);
@@ -193,6 +215,7 @@ class IndexManager {
     await this.ensureDirs();
     this.titleIndex = {};
     this.contentIndex = {};
+    this.noteTokens = {};
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};
@@ -652,18 +675,22 @@ class IndexManager {
     console.log(`  - Preservation count:`, preservedInbound.length);
     
     // Remove any existing token references for this note (but keep inbound relationships intact)
-    for (const k of Object.keys(this.contentIndex)) {
-      const arr = this.contentIndex[k].filter(p => p !== rel);
-      if (arr.length) this.contentIndex[k] = arr; else delete this.contentIndex[k];
+    const previousTokens = new Set(this.noteTokens[slug] || []);
+    const nextTokens = new Set([...this.tokenize(title), ...this.tokenize(content)]);
+
+    for (const token of previousTokens) {
+      if (nextTokens.has(token)) continue;
+      const arr = (this.contentIndex[token] || []).filter(p => p !== rel);
+      if (arr.length) this.contentIndex[token] = arr; else delete this.contentIndex[token];
     }
     // Update title index
     this.titleIndex[slug] = rel;
     // Add new tokens
-    const tokens = new Set([...this.tokenize(title), ...this.tokenize(content)]);
-    for (const t of tokens) {
-      if (!this.contentIndex[t]) this.contentIndex[t] = [];
-      if (!this.contentIndex[t].includes(rel)) this.contentIndex[t].push(rel);
+    for (const token of nextTokens) {
+      if (!this.contentIndex[token]) this.contentIndex[token] = [];
+      if (!this.contentIndex[token].includes(rel)) this.contentIndex[token].push(rel);
     }
+    this.noteTokens[slug] = Array.from(nextTokens).sort();
     
     // Update outbound/inbound edges for this note using fast backlinks
     console.log(`\nINDEX-MANAGER: Calling updateLinksForNote...`);

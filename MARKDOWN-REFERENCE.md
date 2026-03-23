@@ -2,8 +2,9 @@
 
 This is a codebase-specific reference for what the current app supports in the editor and preview. It is based on:
 
-- `renderer/renderer.js`: `markdown-it({ html:false, linkify:true, typographer:true })`
+- `renderer/renderer.js`: `markdown-it({ html:false, linkify:true, typographer:true, highlight })`
 - `renderer/markdown-it.min.js`: bundled `markdown-it 13.0.2`
+- `preload.js`: `highlight.js` bridge used for fenced code blocks
 - custom preview handling for `[[wiki-links]]`
 - attachment insertion and image/file path handling in the renderer
 
@@ -37,6 +38,13 @@ This is a codebase-specific reference for what the current app supports in the e
 fenced code block
 ```
 ```
+
+Behavior in this app:
+
+- Triple-backtick fenced code blocks support language labels like ```` ```csharp ````, ```` ```sql ````, ```` ```python ````, ```` ```bash ````, ```` ```powershell ````, and ```` ```perl ````.
+- If the language label matches a `highlight.js` language or alias, the preview applies syntax highlighting and keeps the `language-...` CSS class on the `<code>` element.
+- If no language label is provided, the preview falls back to automatic language detection.
+- If a language is not bundled in the installed highlighter, the code block still renders correctly as escaped plain code.
 
 ### Links and images
 
@@ -120,7 +128,7 @@ Important:
 
 - `html:false` is set in the renderer, so raw HTML is escaped rather than rendered.
 
-### No Markdown plugins beyond the bundled defaults
+### Markdown plugins are still minimal
 
 There is no code enabling plugins for:
 
@@ -129,7 +137,6 @@ There is no code enabling plugins for:
 - math / LaTeX
 - Mermaid
 - callouts/admonitions
-- syntax highlighting integration
 
 Some of these may appear as plain text or partial plain Markdown, but they are not intentionally supported by this codebase.
 
