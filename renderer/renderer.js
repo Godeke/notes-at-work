@@ -103,6 +103,15 @@ window.addEventListener('DOMContentLoaded', () => {
   const backlinksBody = document.getElementById('backlinks-body');
   const editorCtxMenu = document.getElementById('editorCtxMenu');
   const collectionPathEl = document.getElementById('collectionPath');
+  const findBar = document.getElementById('findBar');
+  const findInput = document.getElementById('findInput');
+  const findStatus = document.getElementById('findStatus');
+  const findPrevBtn = document.getElementById('findPrevBtn');
+  const findNextBtn = document.getElementById('findNextBtn');
+  const findCloseBtn = document.getElementById('findCloseBtn');
+  const searchModal = document.getElementById('searchModal');
+  const globalSearchInput = document.getElementById('globalSearchInput');
+  const globalSearchResults = document.getElementById('globalSearchResults');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -119,6 +128,12 @@ window.addEventListener('DOMContentLoaded', () => {
   let stateRevision = 0;
   let openRevision = 0;
   let currentVirtualNote = null;
+  let notesCache = [];
+  let globalSearchItems = [];
+  let globalSearchActiveIndex = 0;
+  let globalSearchRequestId = 0;
+  let findMatches = [];
+  let activeFindIndex = -1;
   const TRACE_MODE = false;
   const scrollSyncState = {
     pending: null,
@@ -384,8 +399,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
       applyAuthoritativeLinkState(res.linkStats || {}, { clearBacklinks: !currentPath });
       allNotesCache = notes.map(n => n.slug);
+      notesCache = notes;
       updateGlobalSlugToPath(Object.fromEntries(notes.map(n => [n.slug, n.path])));
-      renderNoteListWithBadges(notes);
+      renderFilteredNoteList();
       refreshBacklinksPanel();
 
       const requestedPath = options.preferredPath;
@@ -534,6 +550,9 @@ window.addEventListener('DOMContentLoaded', () => {
       saveBtn.disabled = true;
       autosaveStatus.textContent = isEditable ? 'Idle' : 'Derived view';
       await renderPreview();
+      if (findBar && findBar.style.display === 'flex') {
+        refreshFindMatches();
+      }
       
       await refreshAttachments();
       refreshBacklinksPanel();
@@ -576,24 +595,11 @@ window.addEventListener('DOMContentLoaded', () => {
     renderPreview(); // async but no need to await in input handler
     scheduleAutosave();
     handleLinkSuggestion();
+    refreshFindMatches({ preserveIndex: true, updateSelection: document.activeElement !== editorEl });
   });
 
-  searchInput.addEventListener('input', async () => { // Live search
-    const q = searchInput.value.trim();
-    if(!q){ loadNotes(); return; }
-    try {
-      const res = await window.api.search(q);
-      const paths = new Set([...res.titleMatches, ...res.contentMatches]);
-      noteListEl.innerHTML='';
-      Array.from(paths).forEach(p => {
-        const slug = p.split('/').pop().replace(/\.md$/,'');
-        const btn = document.createElement('button');
-        btn.textContent = slug;
-        btn.onclick = () => openNote(p);
-        noteListEl.appendChild(btn);
-      });
-      log('Search results: ' + paths.size);
-    } catch(e){ log('search error: ' + e.message); }
+  searchInput.addEventListener('input', () => {
+    renderFilteredNoteList();
   });
 
   createNoteBtn.onclick = async () => { // Create new note
@@ -1188,7 +1194,251 @@ window.addEventListener('DOMContentLoaded', () => {
       const slug = btn.dataset.slug;
       if(!slug) return;
       const count = getLinkStatsForSlug(slug).inbound;
-      btn.innerHTML = count > 0 ? `${slug} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : slug;
+      const note = notesCache.find(entry => entry.slug === slug);
+      const label = (note && note.title) || slug;
+      btn.innerHTML = count > 0 ? `${label} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : label;
+    });
+  }
+
+  function renderFilteredNoteList() {
+    const query = (searchInput.value || '').trim().toLowerCase();
+    const filtered = !query
+      ? notesCache
+      : notesCache.filter(note => {
+          const title = (note.title || note.slug || '').toLowerCase();
+          const slug = (note.slug || '').toLowerCase();
+          return title.includes(query) || slug.includes(query);
+        });
+    renderNoteListWithBadges(filtered);
+  }
+
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function openFindBar() {
+    if (!findBar) return;
+    findBar.style.display = 'flex';
+    findInput.value = editorEl.value && editorEl.selectionStart !== editorEl.selectionEnd
+      ? editorEl.value.slice(editorEl.selectionStart, editorEl.selectionEnd)
+      : findInput.value;
+    refreshFindMatches();
+    requestAnimationFrame(() => {
+      findInput.focus();
+      findInput.select();
+    });
+  }
+
+  function closeFindBar() {
+    if (!findBar) return;
+    findBar.style.display = 'none';
+    findMatches = [];
+    activeFindIndex = -1;
+    updateFindStatus();
+    editorEl.focus();
+  }
+
+  function updateFindStatus() {
+    if (!findStatus) return;
+    if (!findMatches.length || activeFindIndex < 0) {
+      findStatus.textContent = '0/0';
+      return;
+    }
+    findStatus.textContent = `${activeFindIndex + 1}/${findMatches.length}`;
+  }
+
+  function refreshFindMatches(options = {}) {
+    const query = (findInput && findInput.value || '').trim();
+    const preserveIndex = !!options.preserveIndex;
+    const updateSelection = options.updateSelection !== false;
+    const previousStart = preserveIndex && activeFindIndex >= 0 ? findMatches[activeFindIndex]?.start : null;
+    findMatches = [];
+    activeFindIndex = -1;
+
+    if (!query) {
+      updateFindStatus();
+      return;
+    }
+
+    const pattern = new RegExp(escapeRegExp(query), 'gi');
+    let match;
+    while ((match = pattern.exec(editorEl.value)) !== null) {
+      findMatches.push({ start: match.index, end: match.index + match[0].length });
+      if (match[0].length === 0) pattern.lastIndex += 1;
+    }
+
+    if (previousStart != null) {
+      const existingIndex = findMatches.findIndex(item => item.start === previousStart);
+      activeFindIndex = existingIndex >= 0 ? existingIndex : (findMatches.length ? 0 : -1);
+    } else if (findMatches.length) {
+      activeFindIndex = 0;
+    }
+
+    if (activeFindIndex >= 0 && updateSelection) {
+      selectFindMatch(activeFindIndex, { focusEditor: false });
+    } else {
+      updateFindStatus();
+    }
+  }
+
+  function selectFindMatch(index, options = {}) {
+    if (!findMatches.length) {
+      activeFindIndex = -1;
+      updateFindStatus();
+      return;
+    }
+
+    const focusEditor = options.focusEditor !== false;
+    activeFindIndex = ((index % findMatches.length) + findMatches.length) % findMatches.length;
+    const match = findMatches[activeFindIndex];
+    if (focusEditor) {
+      editorEl.focus();
+    }
+    editorEl.selectionStart = match.start;
+    editorEl.selectionEnd = match.end;
+    const lineHeight = parseFloat(window.getComputedStyle(editorEl).lineHeight) || 20;
+    const before = editorEl.value.slice(0, match.start);
+    const approxLine = before.split('\n').length - 1;
+    editorEl.scrollTop = Math.max(0, approxLine * lineHeight - editorEl.clientHeight / 2);
+    updateFindStatus();
+  }
+
+  function stepFindMatch(direction) {
+    if (!findMatches.length) {
+      refreshFindMatches();
+      return;
+    }
+    selectFindMatch(activeFindIndex + direction);
+  }
+
+  function openGlobalSearchModal() {
+    if (!searchModal) return;
+    searchModal.style.display = 'block';
+    requestAnimationFrame(() => {
+      globalSearchInput.focus();
+      globalSearchInput.select();
+    });
+  }
+
+  function closeGlobalSearchModal() {
+    if (!searchModal) return;
+    searchModal.style.display = 'none';
+    globalSearchInput.value = '';
+    globalSearchItems = [];
+    globalSearchActiveIndex = 0;
+    renderGlobalSearchResults([]);
+  }
+
+  function renderGlobalSearchResults(results, state = {}) {
+    globalSearchItems = Array.isArray(results) ? results : [];
+    globalSearchActiveIndex = Math.min(globalSearchActiveIndex, Math.max(globalSearchItems.length - 1, 0));
+
+    if (state.loading) {
+      globalSearchResults.innerHTML = '<div class="search-result-empty">Searching...</div>';
+      return;
+    }
+
+    if (!globalSearchInput.value.trim()) {
+      globalSearchResults.innerHTML = '<div class="search-result-empty">Type to search across notes.</div>';
+      return;
+    }
+
+    if (!globalSearchItems.length) {
+      globalSearchResults.innerHTML = '<div class="search-result-empty">No matches found.</div>';
+      return;
+    }
+
+    globalSearchResults.innerHTML = '';
+    globalSearchItems.forEach((item, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `search-result-item${index === globalSearchActiveIndex ? ' active' : ''}`;
+      btn.innerHTML = `
+        <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
+        <div class="search-result-snippet">${escapeHtml(item.snippet || '')}</div>
+      `;
+      btn.addEventListener('mouseenter', () => {
+        globalSearchActiveIndex = index;
+        renderGlobalSearchResults(globalSearchItems);
+      });
+      btn.addEventListener('click', async () => {
+        await openGlobalSearchSelection(index);
+      });
+      globalSearchResults.appendChild(btn);
+    });
+  }
+
+  async function runGlobalSearch() {
+    const query = globalSearchInput.value.trim();
+    const requestId = ++globalSearchRequestId;
+
+    if (!query) {
+      renderGlobalSearchResults([]);
+      return;
+    }
+
+    renderGlobalSearchResults([], { loading: true });
+    try {
+      const response = await window.api.search(query);
+      if (requestId !== globalSearchRequestId) return;
+      renderGlobalSearchResults(response.results || []);
+    } catch (error) {
+      if (requestId !== globalSearchRequestId) return;
+      log('global search error: ' + error.message);
+      globalSearchResults.innerHTML = '<div class="search-result-empty">Search failed.</div>';
+    }
+  }
+
+  async function openGlobalSearchSelection(index = globalSearchActiveIndex) {
+    const item = globalSearchItems[index];
+    if (!item) return;
+    closeGlobalSearchModal();
+    await openNote(item.path);
+  }
+
+  if (findInput) {
+    findInput.addEventListener('input', () => refreshFindMatches());
+    findInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        stepFindMatch(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFindBar();
+      }
+    });
+  }
+
+  if (findPrevBtn) findPrevBtn.addEventListener('click', () => stepFindMatch(-1));
+  if (findNextBtn) findNextBtn.addEventListener('click', () => stepFindMatch(1));
+  if (findCloseBtn) findCloseBtn.addEventListener('click', () => closeFindBar());
+
+  if (globalSearchInput) {
+    globalSearchInput.addEventListener('input', () => {
+      runGlobalSearch();
+    });
+    globalSearchInput.addEventListener('keydown', async (e) => {
+      if (e.key === 'ArrowDown' && globalSearchItems.length) {
+        e.preventDefault();
+        globalSearchActiveIndex = (globalSearchActiveIndex + 1) % globalSearchItems.length;
+        renderGlobalSearchResults(globalSearchItems);
+      } else if (e.key === 'ArrowUp' && globalSearchItems.length) {
+        e.preventDefault();
+        globalSearchActiveIndex = (globalSearchActiveIndex - 1 + globalSearchItems.length) % globalSearchItems.length;
+        renderGlobalSearchResults(globalSearchItems);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        await openGlobalSearchSelection();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeGlobalSearchModal();
+      }
+    });
+  }
+
+  if (searchModal) {
+    searchModal.addEventListener('click', (e) => {
+      if (e.target === searchModal) closeGlobalSearchModal();
     });
   }
 
@@ -1536,6 +1786,20 @@ window.addEventListener('DOMContentLoaded', () => {
     else if(e.key==='ArrowUp'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)-1; if(i<0)i=max-1; highlightItem(i); }
     else if(e.key==='Enter'){ e.preventDefault(); const i=+linkSuggestEl.dataset.activeIndex||0; const slug=linkSuggestEl.children[i]?.textContent; if(slug) applyLinkSuggestion(slug); }
     else if(e.key==='Escape'){ e.preventDefault(); closeLinkSuggest(); }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      openGlobalSearchModal();
+      return;
+    }
+    if (e.key.toLowerCase() === 'f') {
+      if (searchModal && searchModal.style.display === 'block') return;
+      e.preventDefault();
+      openFindBar();
+    }
   });
 
   editorEl.addEventListener('scroll', () => {

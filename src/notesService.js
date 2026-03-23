@@ -39,7 +39,7 @@ class NotesService {
       enable_content_hashing: this.settings.enable_content_hashing
     });
     
-    this.searchManager = new SearchManager(this.indexManager);
+    this.searchManager = new SearchManager(this.indexManager, this.fileManager);
     
     this.slugManager = new SlugManager(this.settings.notes_directory);
   }
