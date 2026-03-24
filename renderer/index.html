@@ -26,6 +26,9 @@
     textarea { flex:1; font-family: monospace; font-size:14px; padding:8px; border:none; outline:none; }
     #preview { flex:1; overflow:auto; padding:8px; border-left:1px solid #ddd; width:50%; min-width:0; min-height:0; box-sizing:border-box; }
     #contentWrap { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
+    #backlinks { border-bottom:1px solid #ddd; padding:6px 8px; font-size:12px; background:#f5f5f5; display:flex; align-items:flex-start; gap:6px; max-height:120px; overflow-y:auto; flex:0 0 auto; flex-wrap:wrap; }
+    #backlinks-title { font-weight:bold; white-space:nowrap; }
+    #backlinks-body { color:#777; }
   #preview a { color:#0645ad; text-decoration:underline; cursor:pointer; }
   #preview a.missing-link { color:#b00; position:relative; }
   #preview a.missing-link::after { content:'?'; font-size:10px; margin-left:4px; color:#b00; }
@@ -104,12 +107,12 @@
       </div>
       <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
     </div>
+    <div id="backlinks">
+      <span id="backlinks-title">Backlinks:</span>
+      <span id="backlinks-body">None</span>
+    </div>
     <div id="contentWrap">
       <div id="editorPane">
-      <div id="backlinks" style="border-bottom:1px solid #ddd; padding:6px 8px; font-size:12px; background:#f5f5f5; display:flex; flex-direction:column; gap:4px; max-height:120px; overflow-y:auto; flex-shrink:0;">
-          <div style="font-weight:bold;">Backlinks:</div>
-          <div id="backlinks-body" style="color:#777;">None</div>
-        </div>
         <div id="findBar" class="find-bar">
           <input id="findInput" type="text" placeholder="Find in current note" />
           <span id="findStatus" class="find-status">0/0</span>
