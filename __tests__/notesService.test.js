@@ -161,6 +161,20 @@ describe('NotesService Integration Tests', () => {
       const source = await service.readNote(note.path);
       expect(source.content).toContain('- [x] first item');
     });
+
+    test('lists notes by most recently edited first after the virtual note', async () => {
+      const first = await service.createNoteWithSlug('First', 'first', 'alpha');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const second = await service.createNoteWithSlug('Second', 'second', 'beta');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await service.updateNote(first.path, 'alpha updated');
+
+      const list = await service.listNotes();
+      const slugs = list.notes.map(note => note.slug);
+
+      expect(slugs[0]).toBe('__incomplete-tasks__');
+      expect(slugs.indexOf('first')).toBeLessThan(slugs.indexOf('second'));
+    });
   });
 
   describe('Note Deletion', () => {
@@ -487,6 +501,33 @@ describe('NotesService Integration Tests', () => {
       // Should have no links
       linkStats = service.getLinkStats();
       expect(linkStats['source'].inbound).toBe(0);
+    });
+
+    test('rename preserves inbound backlinks on the renamed note', async () => {
+      const target = await service.createNoteWithSlug('Example', 'example', 'Original note body.');
+      const linkerA = await service.createNoteWithSlug('Linker A', 'linker-a', 'Points at [[example]].');
+      const linkerB = await service.createNoteWithSlug('Linker B', 'linker-b', 'Also points at [[example]].');
+
+      let linkStats = service.getLinkStats();
+      expect(linkStats['example'].inbound).toBe(2);
+      expect(linkStats['example'].inboundFrom).toEqual(['linker-a', 'linker-b']);
+
+      const renamed = await service.renameNote(target.path, 'Xample');
+
+      expect(renamed.ok).toBe(true);
+      expect(renamed.oldSlug).toBe('example');
+      expect(renamed.newSlug).toBe('xample');
+
+      linkStats = service.getLinkStats();
+      expect(linkStats['xample'].inbound).toBe(2);
+      expect(linkStats['xample'].inboundFrom).toEqual(['linker-a', 'linker-b']);
+
+      const linkerAContent = await service.readNote(linkerA.path);
+      const linkerBContent = await service.readNote(linkerB.path);
+      expect(linkerAContent.content).toContain('[[xample]]');
+      expect(linkerAContent.content).not.toContain('[[example]]');
+      expect(linkerBContent.content).toContain('[[xample]]');
+      expect(linkerBContent.content).not.toContain('[[example]]');
     });
   });
 

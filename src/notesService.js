@@ -187,10 +187,19 @@ class NotesService {
   async listNotes() {
     console.log('NOTES-SERVICE: listNotes called');
     
-    const notes = Object.entries(this.indexManager.titleIndex).map(([slug, relPath]) => ({ 
-      slug, 
-      path: relPath 
-    }));
+    const notes = Object.entries(this.indexManager.titleIndex)
+      .map(([slug, relPath]) => ({
+        slug,
+        path: relPath,
+        freshness: this.indexManager.noteFreshness[slug] || null
+      }))
+      .sort((a, b) => {
+        const aMtime = Number(a.freshness?.mtimeMs || 0);
+        const bMtime = Number(b.freshness?.mtimeMs || 0);
+        if (bMtime !== aMtime) return bMtime - aMtime;
+        return a.slug.localeCompare(b.slug);
+      })
+      .map(({ freshness, ...note }) => note);
     notes.unshift({
       slug: INCOMPLETE_TASKS_SLUG,
       path: INCOMPLETE_TASKS_PATH,
@@ -472,6 +481,7 @@ class NotesService {
     // Update all notes that link to the old slug
     const linkStats = this.indexManager.getLinkStats();
     const backlinks = linkStats[oldSlug]?.inboundFrom || [];
+    const preservedInboundBacklinks = backlinks.map(slug => slug === oldSlug ? newSlug : slug);
     
     console.log(`NOTES-SERVICE: Updating ${backlinks.length} backlinks from ${oldSlug} to ${newSlug}`);
     
@@ -517,6 +527,7 @@ class NotesService {
     this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent, newNoteStat);
     this.indexManager.updateLinksForNote(newFullPath, updatedContent);
     this.indexManager.updateTasksForNote(newFullPath, updatedContent);
+    this.indexManager.restoreInboundBacklinks(newSlug, preservedInboundBacklinks);
     
     // Move attachments if they exist
     await this.fileManager.moveAttachments(oldSlug, newSlug);
