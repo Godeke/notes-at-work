@@ -87,6 +87,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const noteListEl = document.getElementById('noteList');
   const editorEl = document.getElementById('editor');
   const previewEl = document.getElementById('preview');
+  const editorPaneEl = document.getElementById('editorPane');
   const openSearchBtn = document.getElementById('openSearchBtn');
   const openNewNoteBtn = document.getElementById('openNewNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
@@ -1909,6 +1910,26 @@ window.addEventListener('DOMContentLoaded', () => {
     linkSuggestActive=false; linkTriggerPos=-1; linkQuery='';
     if(linkSuggestEl){ linkSuggestEl.style.display='none'; linkSuggestEl.innerHTML=''; }
   }
+
+  function focusEditorFromPointerEvent(event) {
+    if (!editorEl || editorEl.disabled) return;
+    if (event.button != null && event.button !== 0) return;
+
+    const target = event.target;
+    if (linkSuggestEl && linkSuggestEl.contains(target)) return;
+    if (editorCtxMenu && editorCtxMenu.contains(target)) return;
+
+    // Force focus back into the textarea when the editor surface is clicked.
+    if (document.activeElement !== editorEl) {
+      editorEl.focus({ preventScroll: true });
+    }
+  }
+
+  if (editorPaneEl) {
+    editorPaneEl.addEventListener('pointerdown', focusEditorFromPointerEvent);
+  }
+
+  editorEl.addEventListener('click', focusEditorFromPointerEvent);
 
   // Keyboard navigation for suggestion list
   editorEl.addEventListener('keydown', (e)=>{
