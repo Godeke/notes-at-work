@@ -88,8 +88,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorEl = document.getElementById('editor');
   const previewEl = document.getElementById('preview');
   const openSearchBtn = document.getElementById('openSearchBtn');
-  const newNoteTitleInput = document.getElementById('newNoteTitle');
-  const createNoteBtn = document.getElementById('createNoteBtn');
+  const openNewNoteBtn = document.getElementById('openNewNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
   const renameBtn = document.getElementById('renameBtn');
   const deleteBtn = document.getElementById('deleteBtn');
@@ -112,6 +111,10 @@ window.addEventListener('DOMContentLoaded', () => {
   const searchModal = document.getElementById('searchModal');
   const globalSearchInput = document.getElementById('globalSearchInput');
   const globalSearchResults = document.getElementById('globalSearchResults');
+  const newNoteModal = document.getElementById('newNoteModal');
+  const newNoteInput = document.getElementById('newNoteInput');
+  const newNoteConfirmBtn = document.getElementById('newNoteConfirmBtn');
+  const newNoteCancelBtn = document.getElementById('newNoteCancelBtn');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -617,19 +620,107 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  createNoteBtn.onclick = async () => { // Create new note
-    const title = (newNoteTitleInput.value||'').trim();
-    if(!title){ log('No title'); return; }
+  if (openNewNoteBtn) {
+    openNewNoteBtn.addEventListener('click', () => {
+      showNewNoteModal();
+    });
+  }
+
+  async function createNoteWithTitle(title) {
+    const trimmedTitle = String(title || '').trim();
+    if (!trimmedTitle) {
+      log('No title');
+      return false;
+    }
+
     try {
       const revision = beginStateRevision();
-      const created = await window.api.createNote(title);
+      const created = await window.api.createNote(trimmedTitle);
       if (!isActiveStateRevision(revision)) return;
       applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
       await loadNotes({ revision, preferredPath: created.currentPath || created.path });
-      newNoteTitleInput.value='';
       log('Created note');
-    } catch(e){ log('create note error: ' + e.message); }
-  };
+      return true;
+    } catch(e){
+      log('create note error: ' + e.message);
+      return false;
+    }
+  }
+
+  function showNewNoteModal() {
+    if (!newNoteModal || !newNoteInput || !newNoteConfirmBtn || !newNoteCancelBtn) {
+      log('New note modal elements not found');
+      return;
+    }
+
+    let isSubmitting = false;
+    newNoteInput.value = '';
+    newNoteConfirmBtn.disabled = false;
+    newNoteCancelBtn.disabled = false;
+    newNoteModal.style.display = 'block';
+
+    setTimeout(() => {
+      newNoteInput.focus();
+      newNoteInput.select();
+    }, 100);
+
+    const hideNewNoteModal = () => {
+      newNoteModal.style.display = 'none';
+      newNoteConfirmBtn.onclick = null;
+      newNoteCancelBtn.onclick = null;
+      newNoteModal.onclick = null;
+      document.removeEventListener('keydown', handleKeyDown);
+      newNoteInput.removeEventListener('keydown', handleInputKeyDown);
+    };
+
+    const handleConfirm = async () => {
+      if (isSubmitting) return;
+      const title = String(newNoteInput.value || '').trim();
+      if (!title) {
+        log('No title');
+        newNoteInput.focus();
+        return;
+      }
+
+      isSubmitting = true;
+      newNoteConfirmBtn.disabled = true;
+      newNoteCancelBtn.disabled = true;
+      hideNewNoteModal();
+      await createNoteWithTitle(title);
+    };
+
+    const handleCancel = () => {
+      if (isSubmitting) return;
+      hideNewNoteModal();
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleCancel();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirm();
+      }
+    };
+
+    const handleInputKeyDown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirm();
+      }
+    };
+
+    newNoteConfirmBtn.onclick = handleConfirm;
+    newNoteCancelBtn.onclick = handleCancel;
+    document.addEventListener('keydown', handleKeyDown);
+    newNoteInput.addEventListener('keydown', handleInputKeyDown);
+
+    newNoteModal.onclick = (e) => {
+      if (e.target === newNoteModal) {
+        handleCancel();
+      }
+    };
+  }
 
   saveBtn.onclick = async () => { // Manual save
     if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
@@ -1834,6 +1925,11 @@ window.addEventListener('DOMContentLoaded', () => {
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openGlobalSearchModal();
+      return;
+    }
+    if (e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      showNewNoteModal();
       return;
     }
     if (e.key.toLowerCase() === 'f') {
