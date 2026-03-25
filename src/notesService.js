@@ -4,6 +4,13 @@ const SearchManager = require('./searchManager');
 const SlugManager = require('./slugManager');
 const fs = require('fs').promises;
 const path = require('path');
+const {
+  decodeLogseqTitle,
+  stripLogseqImageAnnotations,
+  rewriteWikiLinks,
+  rewriteAssetLinks,
+  validateLogseqImportSourceShape
+} = require('./logseqImport');
 
 const INCOMPLETE_TASKS_SLUG = '__incomplete-tasks__';
 const INCOMPLETE_TASKS_PATH = '__virtual__/incomplete-tasks.md';
@@ -777,6 +784,132 @@ class NotesService {
    */
   async search(query) {
     return this.searchManager.search(query);
+  }
+
+  async importLogseqNotes(sourceRoot) {
+    const sourceStat = await fs.stat(sourceRoot);
+    const sourceEntries = await fs.readdir(sourceRoot, { withFileTypes: true });
+    const validation = validateLogseqImportSourceShape(sourceRoot, sourceStat, sourceEntries);
+    if (!validation.valid) {
+      throw new Error(validation.error);
+    }
+
+    const pagesDir = path.join(sourceRoot, 'pages');
+    const pageEntries = (await fs.readdir(pagesDir, { withFileTypes: true }))
+      .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const reservedSlugs = new Set(Object.keys(this.indexManager.titleIndex));
+    const titleToSlug = new Map();
+    const importPlan = [];
+    const globalWarnings = [];
+
+    const reserveSlug = (baseSlug) => {
+      const normalizedBase = baseSlug || 'imported-note';
+      let candidate = normalizedBase;
+      let index = 1;
+      while (reservedSlugs.has(candidate)) {
+        candidate = `${normalizedBase}-${index++}`;
+      }
+      reservedSlugs.add(candidate);
+      return candidate;
+    };
+
+    for (const entry of pageEntries) {
+      const fileBaseName = path.basename(entry.name, '.md');
+      const title = decodeLogseqTitle(fileBaseName);
+      const desiredSlug = this.slugManager.slugify(title) || 'imported-note';
+      const slug = reserveSlug(desiredSlug);
+
+      if (slug !== desiredSlug) {
+        globalWarnings.push({
+          type: 'slug-collision',
+          noteTitle: title,
+          desiredSlug,
+          slug
+        });
+      }
+
+      titleToSlug.set(title, slug);
+      titleToSlug.set(title.toLowerCase(), slug);
+      titleToSlug.set(fileBaseName, slug);
+      titleToSlug.set(fileBaseName.toLowerCase(), slug);
+
+      importPlan.push({
+        sourceFile: path.join(pagesDir, entry.name),
+        sourceName: entry.name,
+        title,
+        slug
+      });
+    }
+
+    const report = {
+      source: sourceRoot,
+      importedAt: new Date().toISOString(),
+      notesImported: 0,
+      assetsCopied: 0,
+      notesSkipped: [],
+      notesWithWarnings: [],
+      warnings: [...globalWarnings]
+    };
+
+    for (const note of importPlan) {
+      const noteWarnings = [];
+
+      try {
+        let content = await fs.readFile(note.sourceFile, 'utf8');
+        content = stripLogseqImageAnnotations(content);
+        content = rewriteWikiLinks(content, titleToSlug, noteWarnings, note.title);
+
+        if (content.includes('data:image/')) {
+          noteWarnings.push({
+            type: 'inline-base64-image',
+            noteTitle: note.title
+          });
+        }
+
+        const assetRewrite = await rewriteAssetLinks(content, {
+          sourceRoot,
+          noteSlug: note.slug,
+          attachmentsDirectory: this.fileManager.settings.attachments_directory,
+          warnings: noteWarnings,
+          noteTitle: note.title
+        });
+
+        const targetPath = path.join(this.fileManager.settings.notes_directory, `${note.slug}.md`);
+        await this.fileManager.createNoteFromMetadata(targetPath, { title: note.title }, assetRewrite.content);
+
+        report.notesImported += 1;
+        report.assetsCopied += assetRewrite.assetsCopied;
+
+        if (noteWarnings.length > 0) {
+          report.notesWithWarnings.push({
+            title: note.title,
+            slug: note.slug,
+            warnings: noteWarnings
+          });
+          report.warnings.push(...noteWarnings);
+        }
+      } catch (error) {
+        report.notesSkipped.push({
+          sourceFile: note.sourceName,
+          title: note.title,
+          error: error.message
+        });
+      }
+    }
+
+    const importsDir = path.join(this.collectionRoot, 'imports');
+    await fs.mkdir(importsDir, { recursive: true });
+    await fs.writeFile(
+      path.join(importsDir, 'logseq-import-report.json'),
+      JSON.stringify(report, null, 2),
+      'utf8'
+    );
+
+    await this.rebuildIndexes();
+
+    return report;
   }
 
   /**

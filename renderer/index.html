@@ -17,14 +17,18 @@
     .sidebar-action-btn.primary { flex:1 1 auto; min-width:0; }
     .sidebar-action-btn.secondary { flex:0 0 auto; white-space:nowrap; }
     #noteList { flex:1; overflow:auto; }
-    #noteList button { display:block; width:100%; text-align:left; padding:6px 8px; border:none; background:#fff; border-bottom:1px solid #eee; cursor:pointer; }
+    #noteList button { display:block; width:100%; text-align:left; padding:6px 8px; border:none; background:#fff; border-bottom:1px solid #eee; cursor:pointer; color:#111827; }
     #noteList button:hover { background:#f5f5f5; }
+    #noteList button.selected { background:#dbeafe; box-shadow:inset 3px 0 0 #2563eb; font-weight:600; }
+    #noteList button.selected:hover { background:#bfdbfe; }
+    #noteList button:focus-visible { outline:2px solid #93c5fd; outline-offset:-2px; position:relative; }
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
     #editorPane { display:flex; flex-direction:column; width:50%; min-width:0; min-height:0; }
-    #editor { flex:1; width:100%; min-width:0; min-height:0; resize:none; overflow:auto; box-sizing:border-box; }
+    #editor { flex:1; width:100%; min-width:0; min-height:0; height:100%; resize:none; overflow:auto; box-sizing:border-box; background:#fff; }
     #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; }
     textarea { flex:1; font-family: monospace; font-size:14px; padding:8px; border:none; outline:none; }
-    #preview { flex:1; overflow:auto; padding:8px; border-left:1px solid #ddd; width:50%; min-width:0; min-height:0; box-sizing:border-box; }
+    #previewPane { position:relative; flex:1; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
+    #preview { position:relative; z-index:1; height:100%; overflow:auto; padding:8px; width:100%; min-width:0; min-height:0; box-sizing:border-box; }
     #contentWrap { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
     #backlinks { border-bottom:1px solid #ddd; padding:6px 8px; font-size:12px; background:#f5f5f5; display:flex; align-items:flex-start; gap:6px; max-height:120px; overflow-y:auto; flex:0 0 auto; flex-wrap:wrap; }
     #backlinks-title { font-weight:bold; white-space:nowrap; }
@@ -115,15 +119,20 @@
       <div id="editorPane">
         <div id="findBar" class="find-bar">
           <input id="findInput" type="text" placeholder="Find in current note" />
+          <input id="replaceInput" type="text" placeholder="Replace with" style="display:none;" />
           <span id="findStatus" class="find-status">0/0</span>
           <button id="findPrevBtn" type="button">Prev</button>
           <button id="findNextBtn" type="button">Next</button>
+          <button id="replaceBtn" type="button" style="display:none;">Replace</button>
+          <button id="replaceAllBtn" type="button" style="display:none;">Replace All</button>
           <button id="findCloseBtn" type="button">Close</button>
         </div>
-        <textarea id="editor" disabled></textarea>
+        <textarea id="editor" disabled wrap="off"></textarea>
       </div>
-      <div id="preview"></div>
-    </div>
+        <div id="previewPane">
+          <div id="preview"></div>
+        </div>
+      </div>
   </div>
   <script src="markdown-it.min.js"></script>
   <script src="debug-images.js"></script>

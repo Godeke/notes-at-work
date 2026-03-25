@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, shell, Menu, dialog, clipboard } = require('electron');
+const { Worker } = require('worker_threads');
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
@@ -96,6 +97,8 @@ let notesService;
 const configManager = new ConfigManager();
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
+let autosaveQueue = Promise.resolve();
+const INTERNAL_SAVE_IGNORE_MS = 5000;
 
 function getCollectionRoot() {
   return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
@@ -109,6 +112,42 @@ function emitNotesStateChanged(reason, relPath = null) {
   if (win && !win.isDestroyed()) {
     win.webContents.send('notes-state-changed', { reason, relPath });
   }
+}
+
+function runAutosaveWorker(relPath, bodyContent) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, 'src', 'workers', 'autosaveWorker.js'), {
+      workerData: {
+        settings: notesService.settings,
+        relPath,
+        bodyContent,
+        indexState: notesService.indexManager.serializeState()
+      }
+    });
+
+    let settled = false;
+    const finish = (handler) => (value) => {
+      if (settled) return;
+      settled = true;
+      handler(value);
+    };
+
+    worker.once('message', finish((message) => {
+      if (message && message.error) {
+        reject(new Error(message.error));
+        return;
+      }
+
+      notesService.indexManager.hydrateState(message.indexState || {});
+      resolve(message.result);
+    }));
+
+    worker.once('error', finish(reject));
+    worker.once('exit', finish((code) => {
+      if (code === 0) return;
+      reject(new Error(`Autosave worker exited with code ${code}`));
+    }));
+  });
 }
 
 // TEST: Main process startup logging
@@ -221,9 +260,17 @@ function createMenu() {
       label: 'File',
       submenu: [
         {
+          label: 'New Collection...',
+          click: newCollectionDialog
+        },
+        {
           label: 'Open Collection...',
           accelerator: 'CmdOrCtrl+O',
           click: openCollectionDialog
+        },
+        {
+          label: 'Import Logseq Notes...',
+          click: importLogseqNotesDialog
         },
         {
           label: 'Recent Collections',
@@ -256,6 +303,26 @@ function createMenu() {
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
+        { type: 'separator' },
+        {
+          label: 'Find in Note',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'find-in-note');
+            }
+          }
+        },
+        {
+          label: 'Replace in Note',
+          accelerator: 'CmdOrCtrl+H',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'replace-in-note');
+            }
+          }
+        },
+        { type: 'separator' },
         { role: 'selectall' }
       ]
     },
@@ -333,6 +400,49 @@ async function openCollectionDialog() {
   if (!result.canceled && result.filePaths.length > 0) {
     const selectedPath = result.filePaths[0];
     await openCollection(selectedPath);
+  }
+}
+
+async function newCollectionDialog() {
+  const result = await dialog.showOpenDialog(win, {
+    title: 'New Notes Collection',
+    properties: ['openDirectory', 'createDirectory'],
+    message: 'Select or create an empty folder for a new notes collection'
+  });
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return;
+  }
+
+  const selectedPath = result.filePaths[0];
+
+  try {
+    const validation = await configManager.validateCollection(selectedPath);
+
+    if (!validation.valid) {
+      await dialog.showErrorBox(
+        'Invalid New Collection Folder',
+        `Cannot create collection here: ${validation.error}`
+      );
+      return;
+    }
+
+    if (!validation.isEmpty) {
+      await dialog.showErrorBox(
+        'Folder Not Empty',
+        'New Collection requires an empty folder. Use Open Collection... for an existing notes folder.'
+      );
+      return;
+    }
+
+    await configManager.initializeCollection(selectedPath);
+    await openCollection(selectedPath);
+  } catch (error) {
+    console.error('MAIN: Error creating new collection:', error);
+    await dialog.showErrorBox(
+      'Error Creating Collection',
+      `Failed to create collection: ${error.message}`
+    );
   }
 }
 
@@ -434,17 +544,24 @@ ipcMain.handle('read-note', async (e, relPath) => {
   return await notesService.readNote(relPath);
 });
 
-ipcMain.handle('create-note', async (e, title) => {
-  return await notesService.createNote(title);
+ipcMain.handle('create-note', async (e, title, content = '') => {
+  return await notesService.createNote(title, content);
 });
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal save for:', fullPath);
-  const result = await notesService.updateNote(relPath, bodyContent);
-  console.log('MAIN: Internal save completed for:', fullPath);
-  return result;
+
+  const savePromise = autosaveQueue.then(async () => {
+    const result = await runAutosaveWorker(relPath, bodyContent);
+    recentInternalSaves.set(fullPath, Date.now());
+    console.log('MAIN: Internal save completed for:', fullPath);
+    return result;
+  });
+
+  autosaveQueue = savePromise.catch(() => {});
+  return savePromise;
 });
 
 ipcMain.handle('toggle-task', async (e, relPath, taskLine, checked) => {
@@ -488,11 +605,11 @@ function setupWatcher() {
   };
   watcher.on('change', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
-    // Ignore very recent internal save (within 1.5s)
+    // Ignore very recent internal save to avoid reloading the current note after autosave.
     const resolvedPath = path.resolve(filePath);
     const ts = recentInternalSaves.get(resolvedPath);
     console.log('MAIN: File change detected:', resolvedPath, 'Recent save?', ts ? `${Date.now() - ts}ms ago` : 'No');
-    if (ts && Date.now() - ts < 1500) {
+    if (ts && Date.now() - ts < INTERNAL_SAVE_IGNORE_MS) {
       console.log('MAIN: Ignoring internal save');
       return;
     }
@@ -508,6 +625,66 @@ function setupWatcher() {
     await notesService.handleExternalFileChange(filePath, 'unlink');
     emitNotesStateChanged('note-removed', toRel(filePath));
   });
+}
+
+async function importLogseqNotesDialog() {
+  if (!win || win.isDestroyed()) return;
+
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Import Logseq Notes',
+    properties: ['openDirectory'],
+    message: 'Select the Logseq graph folder that contains pages/'
+  });
+
+  if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+    return;
+  }
+
+  const sourcePath = result.filePaths[0];
+  const validation = await configManager.validateLogseqImportSource(sourcePath);
+  if (!validation.valid) {
+    dialog.showErrorBox('Invalid Logseq Source', validation.error);
+    return;
+  }
+
+  const confirm = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'Import Logseq Notes',
+    message: `Import page notes from:\n${sourcePath}\n\ninto current collection:\n${getCollectionRoot()}?`,
+    buttons: ['Import', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1
+  });
+
+  if (confirm.response !== 0) {
+    return;
+  }
+
+  try {
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+
+    const report = await notesService.importLogseqNotes(sourcePath);
+    setupWatcher();
+    emitNotesStateChanged('logseq-import');
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('indexes-rebuilt');
+    }
+
+    await dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'Logseq Import Complete',
+      message: `Imported ${report.notesImported} notes and copied ${report.assetsCopied} assets.`,
+      detail: report.notesSkipped.length > 0 || report.notesWithWarnings.length > 0
+        ? `Skipped: ${report.notesSkipped.length}\nWarnings: ${report.notesWithWarnings.length}\nReport: ${path.join(getCollectionRoot(), 'imports', 'logseq-import-report.json')}`
+        : `Report: ${path.join(getCollectionRoot(), 'imports', 'logseq-import-report.json')}`
+    });
+  } catch (error) {
+    setupWatcher();
+    dialog.showErrorBox('Logseq Import Failed', error.message || 'Import failed');
+  }
 }
 
 async function handleFileAddOrChange(filePath, changeType, channel) {

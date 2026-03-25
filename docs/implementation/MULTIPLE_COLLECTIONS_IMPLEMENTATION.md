@@ -10,6 +10,12 @@ This implementation adds support for multiple note collections to the Notes at W
 - Validates the selected folder structure
 - Shows appropriate confirmation/error messages
 
+### 1a. "New Collection" in File Menu ✅
+- Added **File → New Collection...** menu item
+- Lets the user select or create an empty folder for a new collection
+- Initializes the native collection structure automatically
+- Opens the new collection immediately after initialization
+
 ### 2. Most Recently Used (MRU) List ✅
 - Added **File → Recent Collections** submenu
 - Displays up to 10 most recently used collections
@@ -81,6 +87,7 @@ This implementation adds support for multiple note collections to the Notes at W
 ### Menu Structure
 ```
 File
+├── New Collection...
 ├── Open Collection...    (Ctrl+O)
 ├── Recent Collections    ►
 │   ├── Collection 1 (C:\path\to\collection1)
@@ -123,6 +130,12 @@ Run tests with: `node test-collections.js`
 ## Usage Examples
 
 ### Opening a New Collection
+1. File → New Collection...
+2. Select or create an empty folder
+3. Application initializes the native collection structure
+4. Folder added to MRU list and becomes current collection
+
+### Opening an Existing Collection
 1. File → Open Collection...
 2. Select folder → Application validates
 3. Empty folder: "Empty folder - will be initialized as a new collection" → Click Initialize

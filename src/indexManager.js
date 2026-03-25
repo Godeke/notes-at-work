@@ -22,6 +22,29 @@ class IndexManager {
     this.noteFreshness = {}; // slug -> { mtimeMs, size, contentHash? }
   }
 
+  serializeState() {
+    return JSON.parse(JSON.stringify({
+      titleIndex: this.titleIndex,
+      contentIndex: this.contentIndex,
+      noteTokens: this.noteTokens,
+      forwardLinks: this.forwardLinks,
+      backLinks: this.backLinks,
+      taskIndex: this.taskIndex,
+      noteFreshness: this.noteFreshness
+    }));
+  }
+
+  hydrateState(state = {}) {
+    const cloned = JSON.parse(JSON.stringify(state || {}));
+    this.titleIndex = cloned.titleIndex || {};
+    this.contentIndex = cloned.contentIndex || {};
+    this.noteTokens = cloned.noteTokens || {};
+    this.forwardLinks = cloned.forwardLinks || {};
+    this.backLinks = cloned.backLinks || {};
+    this.taskIndex = cloned.taskIndex || {};
+    this.noteFreshness = cloned.noteFreshness || {};
+  }
+
   async ensureDirs() {
     await fs.mkdir(this.settings.indexes_directory, { recursive: true });
     await fs.mkdir(this.settings.notes_directory, { recursive: true });

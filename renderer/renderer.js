@@ -105,9 +105,12 @@ window.addEventListener('DOMContentLoaded', () => {
   const collectionPathEl = document.getElementById('collectionPath');
   const findBar = document.getElementById('findBar');
   const findInput = document.getElementById('findInput');
+  const replaceInput = document.getElementById('replaceInput');
   const findStatus = document.getElementById('findStatus');
   const findPrevBtn = document.getElementById('findPrevBtn');
   const findNextBtn = document.getElementById('findNextBtn');
+  const replaceBtn = document.getElementById('replaceBtn');
+  const replaceAllBtn = document.getElementById('replaceAllBtn');
   const findCloseBtn = document.getElementById('findCloseBtn');
   const searchModal = document.getElementById('searchModal');
   const globalSearchInput = document.getElementById('globalSearchInput');
@@ -138,6 +141,9 @@ window.addEventListener('DOMContentLoaded', () => {
   let globalSearchRequestId = 0;
   let findMatches = [];
   let activeFindIndex = -1;
+  let replaceMode = false;
+  let currentCollectionKey = '__default_collection__';
+  const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const TRACE_MODE = false;
   const scrollSyncState = {
     pending: null,
@@ -145,7 +151,6 @@ window.addEventListener('DOMContentLoaded', () => {
     suppressEditor: false,
     suppressPreview: false
   };
-  
   // Expose some globals for UI automation
   window.linkStats = linkStats;
   window.currentPath = null;
@@ -157,25 +162,98 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       const collectionInfo = await window.api.getCurrentCollection();
       if (collectionInfo.path) {
+        currentCollectionKey = collectionInfo.path;
         const displayPath = collectionInfo.path.length > 40 
           ? '...' + collectionInfo.path.slice(-37)
           : collectionInfo.path;
         collectionPathEl.textContent = displayPath;
         collectionPathEl.title = collectionInfo.path;
       } else {
+        currentCollectionKey = '__default_collection__';
         collectionPathEl.textContent = 'Default Collection';
         collectionPathEl.title = 'Using default collection';
       }
     } catch (error) {
+      currentCollectionKey = '__default_collection__';
       collectionPathEl.textContent = 'Collection Error';
       collectionPathEl.title = 'Error loading collection info';
       log('Error updating collection display: ' + error.message);
     }
   }
+
+  function getRecentViewsStore() {
+    try {
+      const raw = window.localStorage.getItem(RECENT_VIEWS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function setRecentViewsStore(store) {
+    try {
+      window.localStorage.setItem(RECENT_VIEWS_STORAGE_KEY, JSON.stringify(store));
+    } catch (error) {
+      log('Failed to persist recent views: ' + error.message);
+    }
+  }
+
+  function getCurrentCollectionRecentViews() {
+    const store = getRecentViewsStore();
+    return store[currentCollectionKey] && typeof store[currentCollectionKey] === 'object'
+      ? store[currentCollectionKey]
+      : {};
+  }
+
+  function sortNotesByRecentViews(notes) {
+    const recentViews = getCurrentCollectionRecentViews();
+    return (Array.isArray(notes) ? notes : [])
+      .map((note, index) => ({ note, index }))
+      .sort((a, b) => {
+        const aPinned = a.note && a.note.slug === '__incomplete-tasks__';
+        const bPinned = b.note && b.note.slug === '__incomplete-tasks__';
+        if (aPinned !== bPinned) return aPinned ? -1 : 1;
+
+        const aViewedAt = Number(recentViews[a.note.path] || 0);
+        const bViewedAt = Number(recentViews[b.note.path] || 0);
+        if (bViewedAt !== aViewedAt) return bViewedAt - aViewedAt;
+        return a.index - b.index;
+      })
+      .map(entry => entry.note);
+  }
+
+  function markNoteViewed(pathValue) {
+    if (!pathValue || String(pathValue).startsWith('__virtual__/')) return;
+
+    const store = getRecentViewsStore();
+    const recentViews = {
+      ...(store[currentCollectionKey] || {}),
+      [pathValue]: Date.now()
+    };
+
+    const limitedEntries = Object.entries(recentViews)
+      .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0))
+      .slice(0, 200);
+
+    store[currentCollectionKey] = Object.fromEntries(limitedEntries);
+    setRecentViewsStore(store);
+
+    notesCache = sortNotesByRecentViews(notesCache);
+    renderNoteListWithBadges(notesCache);
+  }
+
+  function updateNoteListSelection() {
+    const buttons = noteListEl.querySelectorAll('button[data-path]');
+    buttons.forEach(btn => {
+      btn.classList.toggle('selected', !!currentPath && btn.dataset.path === currentPath);
+      btn.setAttribute('aria-current', btn.dataset.path === currentPath ? 'true' : 'false');
+    });
+  }
   
   function updateGlobalCurrentPath(path) {
     currentPath = path;
     window.currentPath = currentPath;
+    updateNoteListSelection();
   }
   
   function updateGlobalSlugToPath(mapping) {
@@ -295,6 +373,24 @@ window.addEventListener('DOMContentLoaded', () => {
     return pathValue.split('/').pop().replace(/\.md$/, '');
   }
 
+  function captureEditorSelectionState() {
+    return {
+      start: editorEl.selectionStart,
+      end: editorEl.selectionEnd,
+      scrollTop: editorEl.scrollTop,
+      scrollLeft: editorEl.scrollLeft
+    };
+  }
+
+  function restoreEditorSelectionState(selectionState) {
+    if (!selectionState) return;
+    const maxOffset = editorEl.value.length;
+    editorEl.selectionStart = Math.min(selectionState.start, maxOffset);
+    editorEl.selectionEnd = Math.min(selectionState.end, maxOffset);
+    editorEl.scrollTop = selectionState.scrollTop;
+    editorEl.scrollLeft = selectionState.scrollLeft;
+  }
+
   function getLinkStatsForSlug(slug) {
     const stats = (slug && linkStats[slug]) || {};
     return {
@@ -398,7 +494,8 @@ window.addEventListener('DOMContentLoaded', () => {
       if(!window.api){ log('window.api missing'); return; }
       const res = await window.api.listNotes();
       if (!isActiveStateRevision(revision)) return null;
-      const notes = Array.isArray(res) ? res : (res.notes || []);
+      const rawNotes = Array.isArray(res) ? res : (res.notes || []);
+      const notes = sortNotesByRecentViews(rawNotes);
       trace(`loadNotes: received ${notes.length} notes`);
 
       applyAuthoritativeLinkState(res.linkStats || {}, { clearBacklinks: !currentPath });
@@ -424,6 +521,26 @@ window.addEventListener('DOMContentLoaded', () => {
       return res;
     } catch(e){ log('loadNotes error: ' + e.message); }
     return null;
+  }
+
+  async function ensureHomeNoteOnStartup() {
+    const homeSlug = 'home';
+    const autoCreatedHomeText = 'This is the home document and will be loaded at startup';
+    const revision = beginStateRevision();
+    const res = await loadNotes({ revision });
+    if (!isActiveStateRevision(revision) || !res) return;
+
+    const notes = Array.isArray(res.notes) ? res.notes : [];
+    const homeNote = notes.find(note => note && note.slug === homeSlug);
+    if (homeNote && homeNote.path) {
+      await openNote(homeNote.path, { revision });
+      return;
+    }
+
+    const created = await window.api.createNote(homeSlug, autoCreatedHomeText);
+    if (!isActiveStateRevision(revision) || !created) return;
+    applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
+    await loadNotes({ revision, preferredPath: created.currentPath || created.path });
   }
 
   async function renderPreview(){
@@ -539,6 +656,12 @@ window.addEventListener('DOMContentLoaded', () => {
     const myOpenRevision = ++openRevision;
     try {
       trace(`openNote: loading ${relPath}`);
+      const preserveEditorSelection =
+        options.preserveEditorSelection !== false &&
+        relPath === currentPath &&
+        document.activeElement === editorEl &&
+        !options.searchQuery;
+      const previousSelection = preserveEditorSelection ? captureEditorSelectionState() : null;
       const note = await window.api.readNote(relPath);
       if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) return;
       updateGlobalCurrentPath(relPath);
@@ -565,6 +688,8 @@ window.addEventListener('DOMContentLoaded', () => {
         editorEl.selectionStart = searchOffset;
         editorEl.selectionEnd = searchOffset + selectionLength;
         scrollEditorToOffset(searchOffset);
+      } else if (preserveEditorSelection) {
+        restoreEditorSelectionState(previousSelection);
       } else {
         editorEl.selectionStart = 0;
         editorEl.selectionEnd = 0;
@@ -573,6 +698,7 @@ window.addEventListener('DOMContentLoaded', () => {
       
       await refreshAttachments();
       refreshBacklinksPanel();
+      markNoteViewed(relPath);
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -1055,7 +1181,7 @@ window.addEventListener('DOMContentLoaded', () => {
   deleteBtn.disabled = true;
   if (window.api) { 
     updateCollectionDisplay();
-    loadNotes(); 
+    ensureHomeNoteOnStartup();
     log('Ready'); 
   } else { 
     log('window.api missing'); 
@@ -1066,6 +1192,16 @@ window.addEventListener('DOMContentLoaded', () => {
     window.api.onMenuCommand((command) => {
       if (command === 'toggle-debug') {
         toggleDebugWindow();
+        return;
+      }
+      if (command === 'find-in-note') {
+        if (searchModal && searchModal.style.display === 'block') return;
+        openFindBar('find');
+        return;
+      }
+      if (command === 'replace-in-note') {
+        if (searchModal && searchModal.style.display === 'block') return;
+        openFindBar('replace');
       }
     });
   }
@@ -1094,7 +1230,7 @@ window.addEventListener('DOMContentLoaded', () => {
       updateCollectionDisplay();
       
       // Reload notes from new collection
-      loadNotes();
+      ensureHomeNoteOnStartup();
       log('Collection switched successfully');
     });
   }
@@ -1290,10 +1426,12 @@ window.addEventListener('DOMContentLoaded', () => {
       const count = getLinkStatsForSlug(slug).inbound;
       const label = n.title || slug;
       btn.dataset.slug = slug;
+      btn.dataset.path = n.path;
       btn.innerHTML = count > 0 ? `${label} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : label;
       btn.onclick = () => openNote(n.path);
       noteListEl.appendChild(btn);
     });
+    updateNoteListSelection();
   }
 
   function updateNoteListBadges(){
@@ -1311,21 +1449,33 @@ window.addEventListener('DOMContentLoaded', () => {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function openFindBar() {
+  function setReplaceMode(enabled) {
+    replaceMode = !!enabled;
+    if (replaceInput) replaceInput.style.display = replaceMode ? '' : 'none';
+    if (replaceBtn) replaceBtn.style.display = replaceMode ? '' : 'none';
+    if (replaceAllBtn) replaceAllBtn.style.display = replaceMode ? '' : 'none';
+  }
+
+  function openFindBar(mode = 'find') {
     if (!findBar) return;
+    setReplaceMode(mode === 'replace');
     findBar.style.display = 'flex';
     findInput.value = editorEl.value && editorEl.selectionStart !== editorEl.selectionEnd
       ? editorEl.value.slice(editorEl.selectionStart, editorEl.selectionEnd)
       : findInput.value;
     refreshFindMatches();
     requestAnimationFrame(() => {
-      findInput.focus();
-      findInput.select();
+      const targetInput = replaceMode && replaceInput && findInput.value.trim()
+        ? replaceInput
+        : findInput;
+      targetInput.focus();
+      targetInput.select();
     });
   }
 
   function closeFindBar() {
     if (!findBar) return;
+    setReplaceMode(false);
     findBar.style.display = 'none';
     findMatches = [];
     activeFindIndex = -1;
@@ -1406,6 +1556,53 @@ window.addEventListener('DOMContentLoaded', () => {
     selectFindMatch(activeFindIndex + direction);
   }
 
+  function updateEditorAfterReplace() {
+    updateGlobalDirty(true);
+    saveBtn.disabled = false;
+    autosaveStatus.textContent = 'Editing...';
+    renderPreview();
+    scheduleAutosave();
+  }
+
+  function replaceCurrentMatch() {
+    if (editorEl.disabled || !findMatches.length || activeFindIndex < 0) return false;
+
+    const replacement = replaceInput ? replaceInput.value : '';
+    const match = findMatches[activeFindIndex];
+    if (!match) return false;
+
+    editorEl.value =
+      editorEl.value.slice(0, match.start) +
+      replacement +
+      editorEl.value.slice(match.end);
+
+    editorEl.selectionStart = match.start;
+    editorEl.selectionEnd = match.start + replacement.length;
+    updateEditorAfterReplace();
+    refreshFindMatches();
+    if (findMatches.length) {
+      const nextIndex = Math.min(activeFindIndex, findMatches.length - 1);
+      selectFindMatch(nextIndex);
+    }
+    return true;
+  }
+
+  function replaceAllMatches() {
+    const query = (findInput && findInput.value || '').trim();
+    if (editorEl.disabled || !query) return 0;
+
+    const replacement = replaceInput ? replaceInput.value : '';
+    const pattern = new RegExp(escapeRegExp(query), 'gi');
+    const matches = editorEl.value.match(pattern);
+    if (!matches || matches.length === 0) return 0;
+
+    editorEl.value = editorEl.value.replace(pattern, replacement);
+    editorEl.selectionStart = editorEl.selectionEnd = 0;
+    updateEditorAfterReplace();
+    refreshFindMatches();
+    return matches.length;
+  }
+
   function scrollEditorToOffset(offset, options = {}) {
     const lineHeight = parseFloat(window.getComputedStyle(editorEl).lineHeight) || 20;
     const before = editorEl.value.slice(0, Math.max(0, offset));
@@ -1475,13 +1672,14 @@ window.addEventListener('DOMContentLoaded', () => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `search-result-item${index === globalSearchActiveIndex ? ' active' : ''}`;
+      btn.dataset.searchIndex = String(index);
       btn.innerHTML = `
         <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
         <div class="search-result-snippet">${escapeHtml(item.snippet || '')}</div>
       `;
       btn.addEventListener('mouseenter', () => {
         globalSearchActiveIndex = index;
-        renderGlobalSearchResults(globalSearchItems);
+        updateGlobalSearchActiveState();
       });
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault();
@@ -1492,6 +1690,14 @@ window.addEventListener('DOMContentLoaded', () => {
         await activateGlobalSearchResult(item);
       });
       globalSearchResults.appendChild(btn);
+    });
+  }
+
+  function updateGlobalSearchActiveState() {
+    if (!globalSearchResults) return;
+    const buttons = globalSearchResults.querySelectorAll('.search-result-item');
+    buttons.forEach((btn, index) => {
+      btn.classList.toggle('active', index === globalSearchActiveIndex);
     });
   }
 
@@ -1520,7 +1726,17 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!item) return;
     const query = globalSearchInput.value.trim();
     closeGlobalSearchModal();
-    await openNote(item.path, { searchQuery: query });
+    const revision = beginStateRevision();
+    await loadNotes({ revision, preferredPath: item.path });
+    if (currentPath === item.path) {
+      const searchOffset = locateSearchOffset(editorEl.value || '', query);
+      if (searchOffset >= 0) {
+        const selectionLength = String(query || '').trim().length || 0;
+        editorEl.selectionStart = searchOffset;
+        editorEl.selectionEnd = searchOffset + selectionLength;
+        scrollEditorToOffset(searchOffset);
+      }
+    }
     editorEl.focus();
   }
 
@@ -1542,8 +1758,26 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  if (replaceInput) {
+    replaceInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          replaceAllMatches();
+        } else {
+          replaceCurrentMatch();
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFindBar();
+      }
+    });
+  }
+
   if (findPrevBtn) findPrevBtn.addEventListener('click', () => stepFindMatch(-1));
   if (findNextBtn) findNextBtn.addEventListener('click', () => stepFindMatch(1));
+  if (replaceBtn) replaceBtn.addEventListener('click', () => replaceCurrentMatch());
+  if (replaceAllBtn) replaceAllBtn.addEventListener('click', () => replaceAllMatches());
   if (findCloseBtn) findCloseBtn.addEventListener('click', () => closeFindBar());
 
   if (globalSearchInput) {
@@ -1943,22 +2177,34 @@ window.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey)) return;
+    const lowerKey = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    const code = typeof e.code === 'string' ? e.code : '';
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      e.stopPropagation();
       openGlobalSearchModal();
       return;
     }
-    if (e.key.toLowerCase() === 'n') {
+    if (lowerKey === 'n' || code === 'KeyN') {
       e.preventDefault();
+      e.stopPropagation();
       showNewNoteModal();
       return;
     }
-    if (e.key.toLowerCase() === 'f') {
+    if (lowerKey === 'f' || code === 'KeyF') {
       if (searchModal && searchModal.style.display === 'block') return;
       e.preventDefault();
-      openFindBar();
+      e.stopPropagation();
+      openFindBar('find');
+      return;
     }
-  });
+    if (lowerKey === 'h' || code === 'KeyH') {
+      if (searchModal && searchModal.style.display === 'block') return;
+      e.preventDefault();
+      e.stopPropagation();
+      openFindBar('replace');
+    }
+  }, true);
 
   editorEl.addEventListener('scroll', () => {
     if (scrollSyncState.suppressEditor) return;
@@ -1968,6 +2214,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   previewEl.addEventListener('scroll', () => {
     if (scrollSyncState.suppressPreview) return;
+    if (document.activeElement === editorEl) return;
     queueScrollSync(previewEl, editorEl, 'suppressEditor');
     updateScrollDiagnostics('preview-scroll');
   });
@@ -1992,7 +2239,12 @@ window.addEventListener('DOMContentLoaded', () => {
     div.appendChild(span);
     document.body.appendChild(div);
     const rect = span.getBoundingClientRect();
-    const result = { top: rect.top - div.getBoundingClientRect().top + textarea.scrollTop, left: rect.left - div.getBoundingClientRect().left - textarea.scrollLeft };
+    const divRect = div.getBoundingClientRect();
+    const result = {
+      // Visible caret position within the textarea viewport.
+      top: rect.top - divRect.top - textarea.scrollTop,
+      left: rect.left - divRect.left - textarea.scrollLeft
+    };
     document.body.removeChild(div);
     return result;
   }

@@ -1,6 +1,7 @@
 const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
+const { validateLogseqImportSourceShape } = require('./logseqImport');
 
 /**
  * ConfigManager - Handles application configuration including
@@ -161,6 +162,24 @@ class ConfigManager {
       return { 
         valid: false, 
         error: `Cannot access folder: ${error.message}` 
+      };
+    }
+  }
+
+  /**
+   * Validate a Logseq source folder for one-way note import.
+   * @param {string} folderPath
+   * @returns {object}
+   */
+  async validateLogseqImportSource(folderPath) {
+    try {
+      const stat = await fs.stat(folderPath);
+      const entries = await fs.readdir(folderPath, { withFileTypes: true });
+      return validateLogseqImportSourceShape(folderPath, stat, entries);
+    } catch (error) {
+      return {
+        valid: false,
+        error: `Cannot access folder: ${error.message}`
       };
     }
   }

@@ -54,6 +54,10 @@
   - No code for reading/writing settings.json.
   - Task: Implement settings management (read/write/update).
 
+- [ ] **Logseq Note Import**
+  - Requirement: Import Logseq page notes into the native notes collection so they are searchable through the existing index.
+  - Task: Add Logseq source validation for `pages/`, note import into `data/notes`, asset-copy/link-rewrite support for imported notes, and an `Import Logseq Notes...` flow with import reporting.
+
 ## UI
 
 - [ ] **Tag Browsing UI** (Future Extension)
