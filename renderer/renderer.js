@@ -222,6 +222,35 @@ window.addEventListener('DOMContentLoaded', () => {
       .map(entry => entry.note);
   }
 
+  function sortSearchResultsBySidebarOrder(results) {
+    const recentViews = getCurrentCollectionRecentViews();
+    const sidebarOrderByPath = new Map(
+      (Array.isArray(notesCache) ? notesCache : []).map((note, index) => [note.path, index])
+    );
+
+    return (Array.isArray(results) ? results : [])
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => {
+        const aSidebarIndex = sidebarOrderByPath.get(a.item.path);
+        const bSidebarIndex = sidebarOrderByPath.get(b.item.path);
+        const aInSidebar = Number.isInteger(aSidebarIndex);
+        const bInSidebar = Number.isInteger(bSidebarIndex);
+
+        if (aInSidebar && bInSidebar && aSidebarIndex !== bSidebarIndex) {
+          return aSidebarIndex - bSidebarIndex;
+        }
+
+        const aViewedAt = Number(recentViews[a.item.path] || 0);
+        const bViewedAt = Number(recentViews[b.item.path] || 0);
+        if (bViewedAt !== aViewedAt) return bViewedAt - aViewedAt;
+
+        if (aInSidebar !== bInSidebar) return aInSidebar ? -1 : 1;
+        if (aInSidebar && bInSidebar) return aSidebarIndex - bSidebarIndex;
+        return a.index - b.index;
+      })
+      .map(entry => entry.item);
+  }
+
   function markNoteViewed(pathValue) {
     if (!pathValue || String(pathValue).startsWith('__virtual__/')) return;
 
@@ -649,6 +678,52 @@ window.addEventListener('DOMContentLoaded', () => {
     if (languageEl) {
       languageEl.textContent = requestedLanguage || 'code';
     }
+  }
+
+  const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
+    '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'
+  ]);
+
+  function isRelativeAttachmentPath(value) {
+    return typeof value === 'string' && value.startsWith('data/attachments/');
+  }
+
+  function isImageAttachmentPath(value) {
+    if (typeof value !== 'string') return false;
+    const cleanValue = value.split(/[?#]/, 1)[0].toLowerCase();
+    const extIndex = cleanValue.lastIndexOf('.');
+    if (extIndex < 0) return false;
+    return IMAGE_ATTACHMENT_EXTENSIONS.has(cleanValue.slice(extIndex));
+  }
+
+  async function openNativeAttachment(relPath) {
+    if (!isRelativeAttachmentPath(relPath) || !window.api?.openAttachment) return false;
+    return window.api.openAttachment(relPath);
+  }
+
+  function createAttachmentOpenButton(relPath, label) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label || relPath.split('/').pop() || 'Open attachment';
+    button.title = 'Open attachment';
+    button.dataset.attachmentPath = relPath;
+    button.style.cssText = 'display:inline-flex; align-items:center; gap:6px; border:1px solid #bbb; background:#fff; padding:4px 8px; cursor:pointer; font-size:12px; border-radius:4px; margin:8px 0;';
+    button.addEventListener('click', async () => {
+      await openNativeAttachment(relPath);
+    });
+    return button;
+  }
+
+  function replaceNonImageAttachmentImage(img) {
+    if (!img) return false;
+    const src = img.getAttribute('src');
+    if (!isRelativeAttachmentPath(src) || isImageAttachmentPath(src)) return false;
+
+    const alt = (img.getAttribute('alt') || '').trim();
+    const label = alt || src.split('/').pop() || 'Open attachment';
+    const button = createAttachmentOpenButton(src, label);
+    img.replaceWith(button);
+    return true;
   }
 
   async function openNote(relPath, options = {}){ // Load a note into editor
@@ -1380,8 +1455,8 @@ window.addEventListener('DOMContentLoaded', () => {
         pill.textContent = att.name;
         pill.style.cssText = 'border:1px solid #bbb; background:#fff; padding:2px 6px; cursor:pointer; font-size:12px; border-radius:4px;';
         pill.title = 'Open attachment';
-        pill.onclick = () => {
-      window.open(att.fileUrl || att.path);
+        pill.onclick = async () => {
+          await openNativeAttachment(att.path);
         };
         attachmentsEl.appendChild(pill);
       });
@@ -1714,7 +1789,7 @@ window.addEventListener('DOMContentLoaded', () => {
     try {
       const response = await window.api.search(query);
       if (requestId !== globalSearchRequestId) return;
-      renderGlobalSearchResults(response.results || []);
+      renderGlobalSearchResults(sortSearchResultsBySidebarOrder(response.results || []));
     } catch (error) {
       if (requestId !== globalSearchRequestId) return;
       log('global search error: ' + error.message);
@@ -2039,6 +2114,10 @@ window.addEventListener('DOMContentLoaded', () => {
       images.forEach((img, index) => {
         const src = img.getAttribute('src');
         if (!src) return;
+
+        if (replaceNonImageAttachmentImage(img)) {
+          return;
+        }
 
         // Only adjust if this is a relative attachment path
         if (src.startsWith('data/attachments/')) {

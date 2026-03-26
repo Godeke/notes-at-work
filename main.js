@@ -197,6 +197,7 @@ async function createWindow() {
   win = new BrowserWindow({
     width: 1100,
     height: 800,
+    spellcheck: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false, // Best practice: disable nodeIntegration
