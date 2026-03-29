@@ -26,6 +26,17 @@ describe('IndexManager', () => {
     expect(Object.keys(im.titleIndex).length).toBe(2);
     expect(im.contentIndex['project']).toBeDefined();
     expect(im.contentIndex['sprint']).toBeDefined();
+    expect(im.searchDocuments.a).toEqual(
+      expect.objectContaining({
+        title: 'A',
+        path: expect.stringContaining('a.md'),
+        fields: expect.objectContaining({
+          titleTerms: expect.arrayContaining(['a']),
+          bodyTerms: expect.arrayContaining(['project', 'content'])
+        })
+      })
+    );
+    expect(im.searchPostings.body.project).toEqual(expect.arrayContaining([expect.stringContaining('a.md')]));
   });
 
   test('searchByTitle finds by slug', () => {
@@ -62,6 +73,9 @@ describe('IndexManager', () => {
           ]
         })
       ])
+    );
+    expect(im.searchDocuments.tasks.fields.taskTerms).toEqual(
+      expect.arrayContaining(['open', 'item', 'closed', 'numbered'])
     );
   });
 });

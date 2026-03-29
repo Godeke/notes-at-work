@@ -2,6 +2,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
 const yaml = require('js-yaml');
+const { buildSearchDocument } = require('./searchDocumentBuilder');
 
 class IndexManager {
   constructor(settings) {
@@ -14,6 +15,8 @@ class IndexManager {
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
     this.noteTokens = {}; // slug -> array of tokens contributed by that note
+    this.searchDocuments = {}; // slug -> structured search document
+    this.searchPostings = {}; // field -> token -> [paths]
     
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
@@ -27,6 +30,8 @@ class IndexManager {
       titleIndex: this.titleIndex,
       contentIndex: this.contentIndex,
       noteTokens: this.noteTokens,
+      searchDocuments: this.searchDocuments,
+      searchPostings: this.searchPostings,
       forwardLinks: this.forwardLinks,
       backLinks: this.backLinks,
       taskIndex: this.taskIndex,
@@ -39,6 +44,8 @@ class IndexManager {
     this.titleIndex = cloned.titleIndex || {};
     this.contentIndex = cloned.contentIndex || {};
     this.noteTokens = cloned.noteTokens || {};
+    this.searchDocuments = cloned.searchDocuments || {};
+    this.searchPostings = cloned.searchPostings || {};
     this.forwardLinks = cloned.forwardLinks || {};
     this.backLinks = cloned.backLinks || {};
     this.taskIndex = cloned.taskIndex || {};
@@ -70,6 +77,18 @@ class IndexManager {
     } catch (e) {
       this.noteTokens = {};
     }
+    try {
+      const sdi = await fs.readFile(path.join(this.settings.indexes_directory, 'search_documents.json'), 'utf8');
+      this.searchDocuments = JSON.parse(sdi);
+    } catch (e) {
+      this.searchDocuments = {};
+    }
+    try {
+      const spi = await fs.readFile(path.join(this.settings.indexes_directory, 'search_postings.json'), 'utf8');
+      this.searchPostings = JSON.parse(spi);
+    } catch (e) {
+      this.searchPostings = {};
+    }
     
     // Load the fast backlinks structures
     try {
@@ -99,6 +118,7 @@ class IndexManager {
     
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
     await this.repairFastBacklinks();
+    await this.repairSearchIndexes();
     
     // Validate link graph after loading
     console.log(`\n========== INDEX-MANAGER: VALIDATION AFTER LOAD ==========`);
@@ -172,6 +192,8 @@ class IndexManager {
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), JSON.stringify(this.noteTokens, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'search_documents.json'), JSON.stringify(this.searchDocuments, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'search_postings.json'), JSON.stringify(this.searchPostings, null, 2), 'utf8'),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
@@ -237,7 +259,82 @@ class IndexManager {
     return previous.contentHash === next.contentHash;
   }
 
-  addToIndex(notePath, title, content, stat = null) {
+  getSearchDocument(notePath) {
+    const slug = path.basename(notePath, '.md');
+    return this.searchDocuments[slug] || null;
+  }
+
+  removeSearchDocument(notePathOrSlug) {
+    const slug = String(notePathOrSlug || '').endsWith('.md')
+      ? path.basename(notePathOrSlug, '.md')
+      : String(notePathOrSlug || '');
+    const existing = this.searchDocuments[slug];
+    if (!existing) return;
+
+    const relPath = existing.path;
+    for (const [field, postings] of Object.entries(this.searchPostings)) {
+      for (const token of Object.keys(postings || {})) {
+        const nextPaths = (postings[token] || []).filter(candidate => candidate !== relPath);
+        if (nextPaths.length > 0) {
+          postings[token] = nextPaths;
+        } else {
+          delete postings[token];
+        }
+      }
+      if (Object.keys(postings || {}).length === 0) {
+        delete this.searchPostings[field];
+      }
+    }
+
+    delete this.searchDocuments[slug];
+  }
+
+  upsertSearchDocument(notePath, title, content, metadata = {}, stat = null) {
+    const slug = path.basename(notePath, '.md');
+    this.removeSearchDocument(slug);
+
+    const document = buildSearchDocument({
+      notePath,
+      collectionRoot: this.settings.collection_root,
+      title,
+      content,
+      metadata,
+      links: this.extractLinks(content),
+      tasks: this.extractTasks(content)
+    });
+
+    this.searchDocuments[slug] = document;
+    const relPath = document.path;
+
+    const fieldMap = {
+      title: document.fields.titleTerms,
+      titleExact: document.fields.titleExactTerms,
+      body: document.fields.bodyTerms,
+      heading: document.fields.headingTerms,
+      tag: document.fields.tagTerms,
+      link: document.fields.linkTerms,
+      task: document.fields.taskTerms,
+      command: document.fields.commandTerms,
+      code: document.fields.codeTerms,
+      identifier: document.fields.identifierTerms
+    };
+
+    for (const [field, terms] of Object.entries(fieldMap)) {
+      if (!this.searchPostings[field]) this.searchPostings[field] = {};
+      for (const term of terms || []) {
+        if (!this.searchPostings[field][term]) this.searchPostings[field][term] = [];
+        if (!this.searchPostings[field][term].includes(relPath)) {
+          this.searchPostings[field][term].push(relPath);
+        }
+      }
+    }
+
+    if (stat) {
+      this.setNoteFreshness(notePath, stat, title, content);
+    }
+  }
+
+  addToIndex(notePath, title, content, stat = null, metadata = {}) {
     const slug = path.basename(notePath, '.md');
     const relPath = path.relative(this.settings.collection_root, notePath).replace(/\\/g, '/');
     this.titleIndex[slug] = relPath;
@@ -251,6 +348,7 @@ class IndexManager {
     if (stat) {
       this.setNoteFreshness(notePath, stat, title, content);
     }
+    this.upsertSearchDocument(notePath, title, content, metadata, stat);
   }
 
   removeFromIndex(notePath) {
@@ -274,6 +372,7 @@ class IndexManager {
     }
     delete this.noteTokens[slug];
     delete this.noteFreshness[slug];
+    this.removeSearchDocument(slug);
     
     // Remove from fast backlinks structures
     this.removePageFromFastBacklinks(slug);
@@ -301,6 +400,8 @@ class IndexManager {
     this.titleIndex = {};
     this.contentIndex = {};
     this.noteTokens = {};
+    this.searchDocuments = {};
+    this.searchPostings = {};
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};
@@ -315,19 +416,20 @@ class IndexManager {
       const stat = await fs.stat(full);
       const raw = await fs.readFile(full, 'utf8');
       let title = path.basename(f, '.md');
+      let metadata = {};
       let content = raw;
       if (raw.startsWith('---')) {
         const end = raw.indexOf('\n---', 3);
         if (end !== -1) {
           const yamlText = raw.substring(3, end + 1);
           try {
-            const m = yaml.load(yamlText) || {};
-            if (m.title) title = m.title;
+            metadata = yaml.load(yamlText) || {};
+            if (metadata.title) title = metadata.title;
           } catch (e) {}
           content = raw.substring(end + 5);
         }
       }
-      this.addToIndex(full, title, content, stat);
+      this.addToIndex(full, title, content, stat, metadata);
       this.updateLinksForNote(full, content); // Build fast backlinks
       this.updateTasksForNote(full, content);
       processed++;
@@ -601,6 +703,45 @@ class IndexManager {
     }
   }
 
+  async repairSearchIndexes() {
+    const hasDocuments = Object.keys(this.searchDocuments || {}).length > 0;
+    const hasPostings = Object.keys(this.searchPostings || {}).length > 0;
+    const hasNotes = Object.keys(this.titleIndex || {}).length > 0;
+
+    if (!hasNotes || (hasDocuments && hasPostings)) {
+      return;
+    }
+
+    this.searchDocuments = {};
+    this.searchPostings = {};
+
+    for (const relPath of Object.values(this.titleIndex)) {
+      try {
+        const fullPath = path.join(this.settings.collection_root, relPath);
+        const raw = await fs.readFile(fullPath, 'utf8');
+        let metadata = {};
+        let title = path.basename(fullPath, '.md');
+        let content = raw;
+
+        if (raw.startsWith('---')) {
+          const end = raw.indexOf('\n---', 3);
+          if (end !== -1) {
+            const yamlText = raw.substring(3, end + 1);
+            try {
+              metadata = yaml.load(yamlText) || {};
+              if (metadata.title) title = metadata.title;
+            } catch (e) {}
+            content = raw.substring(end + 5);
+          }
+        }
+
+        this.upsertSearchDocument(fullPath, title, content, metadata);
+      } catch (e) {
+        // Skip files that can no longer be read.
+      }
+    }
+  }
+
   /**
    * Preserve inbound backlinks for a note before updating.
    * This captures the current list of notes that link TO this note.
@@ -736,7 +877,7 @@ class IndexManager {
 
   // Incremental update for a note without destroying inbound backlinks pointing TO this note.
   // Rebuilds tokens + outbound edges only.
-  updateNoteTokensAndLinks(notePath, title, content, stat = null) {
+  updateNoteTokensAndLinks(notePath, title, content, stat = null, metadata = {}) {
     const slug = path.basename(notePath, '.md');
     const rel = path.relative(this.settings.collection_root, notePath).replace(/\\/g,'/');
     
@@ -778,6 +919,7 @@ class IndexManager {
       if (!this.contentIndex[token].includes(rel)) this.contentIndex[token].push(rel);
     }
     this.noteTokens[slug] = Array.from(nextTokens).sort();
+    this.upsertSearchDocument(notePath, title, content, metadata, stat);
     
     // Update outbound/inbound edges for this note using fast backlinks
     console.log(`\nINDEX-MANAGER: Calling updateLinksForNote...`);

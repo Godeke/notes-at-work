@@ -300,6 +300,62 @@ describe('NotesService Integration Tests', () => {
       expect(results.titleMatches).toHaveLength(0);
       expect(results.contentMatches).toHaveLength(0);
     });
+
+    test('matches terms split across title and body', async () => {
+      const results = await service.search('alpha deadlines');
+
+      expect(results.results[0]).toEqual(
+        expect.objectContaining({
+          path: 'notes/project-alpha.md'
+        })
+      );
+    });
+
+    test('searches headings, tasks, and links through structured search documents', async () => {
+      await service.createNoteWithSlug(
+        'Ops Runbook',
+        'ops-runbook',
+        '# Deploy Checklist\n- [ ] verify backup\nSee [[project-alpha]] before deploy.'
+      );
+
+      const headingResults = await service.search('deploy checklist');
+      const taskResults = await service.search('verify backup');
+      const linkResults = await service.search('project alpha');
+
+      expect(headingResults.results.some(result => result.path === 'notes/ops-runbook.md')).toBe(true);
+      expect(taskResults.results.some(result => result.path === 'notes/ops-runbook.md')).toBe(true);
+      expect(linkResults.results.some(result => result.path === 'notes/ops-runbook.md')).toBe(true);
+    });
+
+    test('prefers exact identifier and command matches over prose partial matches', async () => {
+      await service.createNoteWithSlug(
+        'SQL View',
+        'sql-view',
+        '```sql\nselect PolicyProspectGuid from Policy.PolicyProspect;\n```'
+      );
+      await service.createNoteWithSlug(
+        'Prose Mention',
+        'prose-mention',
+        'This note mentions policy prospect guidance in prose.'
+      );
+
+      const identifierResults = await service.search('PolicyProspectGuid');
+      expect(identifierResults.results[0].path).toBe('notes/sql-view.md');
+
+      await service.createNoteWithSlug(
+        'Deploy Command',
+        'deploy-command',
+        '$ sf deploy metadata --target-org prod'
+      );
+      await service.createNoteWithSlug(
+        'Deploy Reminder',
+        'deploy-reminder',
+        'Remember the target org before you deploy.'
+      );
+
+      const commandResults = await service.search('--target-org');
+      expect(commandResults.results[0].path).toBe('notes/deploy-command.md');
+    });
   });
 
   describe('Attachment Management', () => {

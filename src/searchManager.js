@@ -1,72 +1,78 @@
-const path = require('path');
+const { analyzeQuery } = require('./searchQueryAnalyzer');
+const SearchRanker = require('./searchRanker');
 
 class SearchManager {
   constructor(indexManager, fileManager) {
     this.indexManager = indexManager;
     this.fileManager = fileManager;
+    this.ranker = new SearchRanker();
   }
 
   async search(query) {
-    const q = query.trim();
-    if (!q) return { titleMatches: [], contentMatches: [], results: [] };
+    const analysis = analyzeQuery(query);
+    if (!analysis.raw) return { titleMatches: [], contentMatches: [], results: [] };
 
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const notePaths = this.getSearchableNotePaths();
-    const settledResults = await Promise.all(notePaths.map(async (notePath) => {
-      try {
-        const fullPath = path.isAbsolute(notePath)
-          ? notePath
-          : path.join(this.indexManager.settings.collection_root, notePath);
-        const note = await this.fileManager.readNote(fullPath);
-        const title = (note.metadata && note.metadata.title) || notePath.split('/').pop().replace(/\.md$/, '');
-        const normalizedTitle = title.toLowerCase();
-        const normalizedContent = String(note.content || '').toLowerCase();
-        const titleHit = terms.every(term => normalizedTitle.includes(term));
-        const contentHit = terms.every(term => normalizedContent.includes(term));
+    const results = Object.values(this.indexManager.searchDocuments || {})
+      .map(document => {
+        const ranking = this.ranker.scoreDocument(document, analysis);
+        if (!ranking) return null;
 
-        if (!titleHit && !contentHit) {
-          return null;
-        }
-
-        const snippet = this.buildSnippet(note.content || '', q, title);
         return {
-          path: notePath,
-          title,
-          snippet,
-          matchType: titleHit && contentHit
-            ? 'title+content'
-            : (titleHit ? 'title' : 'content')
+          path: document.path,
+          title: document.title,
+          snippet: this.buildSnippet(document, analysis, ranking),
+          matchType: ranking.matchType,
+          score: ranking.score,
+          matchedTerms: ranking.matchedTerms
         };
-      } catch (error) {
-        if (error && error.code === 'ENOENT') {
-          return null;
-        }
-        throw error;
-      }
-    }));
+      })
+      .filter(Boolean)
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.title.localeCompare(b.title);
+      });
 
-    const results = settledResults.filter(Boolean);
     return {
-      titleMatches: results.filter(result => result.matchType !== 'content').map(result => result.path),
+      titleMatches: results.filter(result => result.matchType === 'title').map(result => result.path),
       contentMatches: results.filter(result => result.matchType !== 'title').map(result => result.path),
       results
     };
   }
 
   getSearchableNotePaths() {
-    return Array.from(new Set(Object.values(this.indexManager.titleIndex || {})));
+    return Array.from(new Set(Object.keys(this.indexManager.searchDocuments || {})));
   }
 
-  buildSnippet(content, query, title) {
-    const normalized = String(content || '').replace(/\s+/g, ' ').trim();
-    if (!normalized) return title || '';
+  buildSnippet(document, analysis, ranking) {
+    const fallback = String(document.plainContent || '').replace(/\s+/g, ' ').trim();
+    const bestField = ranking.matchType;
 
-    const lowerContent = normalized.toLowerCase();
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (bestField === 'heading' && document.headings && document.headings.length > 0) {
+      return document.headings[0];
+    }
+    if (bestField === 'task' && document.tasks && document.tasks.length > 0) {
+      return document.tasks[0];
+    }
+    if (bestField === 'link' && document.links && document.links.length > 0) {
+      return `Linked notes: ${document.links.join(', ')}`;
+    }
+    if (bestField === 'command' && document.commandLines && document.commandLines.length > 0) {
+      return document.commandLines[0];
+    }
+    if (bestField === 'code' && document.codeBlocks && document.codeBlocks.length > 0) {
+      const code = String(document.codeBlocks[0].text || '').replace(/\s+/g, ' ').trim();
+      return code.length > 140 ? `${code.slice(0, 140)}...` : code;
+    }
+    if (!fallback) return document.title || '';
+
+    const searchTerms = (analysis.exactTerms.length ? analysis.exactTerms : analysis.normalizedTerms)
+      .map(term => String(term || '').toLowerCase())
+      .filter(Boolean);
+    const lowerContent = fallback.toLowerCase();
     let matchIndex = -1;
     let matchLength = 0;
 
-    for (const term of terms) {
+    for (const term of searchTerms) {
       const idx = lowerContent.indexOf(term);
       if (idx !== -1 && (matchIndex === -1 || idx < matchIndex)) {
         matchIndex = idx;
@@ -75,16 +81,15 @@ class SearchManager {
     }
 
     if (matchIndex === -1) {
-      const fallback = normalized.slice(0, 140).trim();
-      return normalized.length > 140 ? `${fallback}...` : fallback;
+      return fallback.length > 140 ? `${fallback.slice(0, 140)}...` : fallback;
     }
 
     const radius = 70;
     const start = Math.max(0, matchIndex - radius);
-    const end = Math.min(normalized.length, matchIndex + matchLength + radius);
+    const end = Math.min(fallback.length, matchIndex + matchLength + radius);
     const prefix = start > 0 ? '...' : '';
-    const suffix = end < normalized.length ? '...' : '';
-    return `${prefix}${normalized.slice(start, end).trim()}${suffix}`;
+    const suffix = end < fallback.length ? '...' : '';
+    return `${prefix}${fallback.slice(start, end).trim()}${suffix}`;
   }
 }
 

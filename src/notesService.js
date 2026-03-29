@@ -269,7 +269,7 @@ class NotesService {
     const stat = await this.getFileStat(filepath);
     
     // Update indexes immediately - this is more efficient than rebuilding everything
-    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat);
+    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat, metadata);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     this.indexManager.updateTasksForNote(filepath, parsedContent);
     
@@ -314,7 +314,7 @@ class NotesService {
     const stat = await this.getFileStat(filepath);
     
     // Update indexes immediately
-    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat);
+    this.indexManager.addToIndex(filepath, metadata.title || title, parsedContent, stat, metadata);
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     this.indexManager.updateTasksForNote(filepath, parsedContent);
     await this.indexManager.saveIndexes();
@@ -371,7 +371,8 @@ class NotesService {
       fullPath, 
       metadata.title || path.basename(fullPath, '.md'), 
       content,
-      stat
+      stat,
+      metadata
     );
     
     console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
@@ -514,7 +515,7 @@ class NotesService {
           const backlinkStat = await this.getFileStat(backlinkFullPath);
           
           // Update the backlink note's indexes
-          this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent, backlinkStat);
+          this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent, backlinkStat, blMetadata);
         }
       }
     }
@@ -535,7 +536,7 @@ class NotesService {
     
     // Add new note to indexes (use updated content if it was modified)
     const newNoteStat = await this.getFileStat(newFullPath);
-    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent, newNoteStat);
+    this.indexManager.addToIndex(newFullPath, metadata.title || newTitle, updatedContent, newNoteStat, metadata);
     this.indexManager.updateLinksForNote(newFullPath, updatedContent);
     this.indexManager.updateTasksForNote(newFullPath, updatedContent);
     this.indexManager.restoreInboundBacklinks(newSlug, preservedInboundBacklinks);
@@ -615,7 +616,7 @@ class NotesService {
           await this.fileManager.updateNote(fullPath, updatedContent);
           const updatedStat = await this.getFileStat(fullPath);
           // Update the note's indexes with the new content
-          this.indexManager.updateNoteTokensAndLinks(fullPath, metadata.title || slug, updatedContent, updatedStat);
+          this.indexManager.updateNoteTokensAndLinks(fullPath, metadata.title || slug, updatedContent, updatedStat, metadata);
         }
       }
     }
@@ -978,7 +979,8 @@ class NotesService {
       fullPath,
       metadata.title || path.basename(fullPath, '.md'),
       nextContent,
-      await this.getFileStat(fullPath)
+      await this.getFileStat(fullPath),
+      metadata
     );
     this.indexManager.updateTaskState(fullPath, taskLine, checked);
     await this.indexManager.saveIndexes();
@@ -1116,6 +1118,8 @@ class NotesService {
       contentIndex: this.indexManager.contentIndex,
       noteTokens: this.indexManager.noteTokens,
       noteFreshness: this.indexManager.noteFreshness,
+      searchDocuments: this.indexManager.searchDocuments,
+      searchPostings: this.indexManager.searchPostings,
       linkGraph: this.indexManager.linkGraph,
       taskIndex: this.indexManager.taskIndex
     };
@@ -1160,7 +1164,7 @@ class NotesService {
               stat: snapshot.stat
             };
         this.indexManager.removeFromIndex(filePath); // safe even if not present
-        this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content, stat);
+        this.indexManager.addToIndex(filePath, metadata.title || path.basename(filePath, '.md'), content, stat, metadata);
         this.indexManager.updateLinksForNote(filePath, content);
         this.indexManager.updateTasksForNote(filePath, content);
         await this.indexManager.saveIndexes();
