@@ -144,6 +144,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let replaceMode = false;
   let currentCollectionKey = '__default_collection__';
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
+  const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
   const TRACE_MODE = false;
   const scrollSyncState = {
     pending: null,
@@ -205,14 +206,119 @@ window.addEventListener('DOMContentLoaded', () => {
       : {};
   }
 
+  function getPinnedNotesStore() {
+    try {
+      const raw = window.localStorage.getItem(PINNED_NOTES_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function setPinnedNotesStore(store) {
+    try {
+      window.localStorage.setItem(PINNED_NOTES_STORAGE_KEY, JSON.stringify(store));
+    } catch (error) {
+      log('Failed to persist pinned notes: ' + error.message);
+    }
+  }
+
+  function getCurrentCollectionPinnedNotes() {
+    const store = getPinnedNotesStore();
+    return store[currentCollectionKey] && typeof store[currentCollectionKey] === 'object'
+      ? store[currentCollectionKey]
+      : {};
+  }
+
+  function isFixedPinnedNote(note) {
+    const slug = note && note.slug;
+    return slug === '__incomplete-tasks__' || slug === 'home';
+  }
+
+  function isUserPinnedNote(note) {
+    if (!note || !note.path || isFixedPinnedNote(note)) return false;
+    const pinnedNotes = getCurrentCollectionPinnedNotes();
+    return Number(pinnedNotes[note.path] || 0) > 0;
+  }
+
+  function getPinnedRank(note) {
+    if (note && note.slug === '__incomplete-tasks__') return 0;
+    if (note && note.slug === 'home') return 1;
+    if (isUserPinnedNote(note)) return 2;
+    return 3;
+  }
+
+  function syncPinnedNotesStore(notes) {
+    const pinnedStore = getPinnedNotesStore();
+    const currentPinned = pinnedStore[currentCollectionKey];
+    if (!currentPinned || typeof currentPinned !== 'object') return;
+
+    const validPaths = new Set(
+      (Array.isArray(notes) ? notes : [])
+        .map(note => note && note.path)
+        .filter(Boolean)
+    );
+
+    let changed = false;
+    const nextPinned = {};
+    Object.entries(currentPinned).forEach(([pathValue, pinnedAt]) => {
+      if (validPaths.has(pathValue) && Number(pinnedAt || 0) > 0) {
+        nextPinned[pathValue] = Number(pinnedAt);
+      } else {
+        changed = true;
+      }
+    });
+
+    if (!changed) return;
+
+    if (Object.keys(nextPinned).length > 0) {
+      pinnedStore[currentCollectionKey] = nextPinned;
+    } else {
+      delete pinnedStore[currentCollectionKey];
+    }
+    setPinnedNotesStore(pinnedStore);
+  }
+
+  function togglePinnedNote(note) {
+    if (!note || !note.path || isFixedPinnedNote(note)) return;
+
+    const pinnedStore = getPinnedNotesStore();
+    const currentPinned = {
+      ...(pinnedStore[currentCollectionKey] || {})
+    };
+
+    if (currentPinned[note.path]) {
+      delete currentPinned[note.path];
+    } else {
+      currentPinned[note.path] = Date.now();
+    }
+
+    if (Object.keys(currentPinned).length > 0) {
+      pinnedStore[currentCollectionKey] = currentPinned;
+    } else {
+      delete pinnedStore[currentCollectionKey];
+    }
+
+    setPinnedNotesStore(pinnedStore);
+    notesCache = sortNotesByRecentViews(notesCache);
+    renderNoteListWithBadges(notesCache);
+  }
+
   function sortNotesByRecentViews(notes) {
     const recentViews = getCurrentCollectionRecentViews();
+    const pinnedNotes = getCurrentCollectionPinnedNotes();
     return (Array.isArray(notes) ? notes : [])
       .map((note, index) => ({ note, index }))
       .sort((a, b) => {
-        const aPinned = a.note && a.note.slug === '__incomplete-tasks__';
-        const bPinned = b.note && b.note.slug === '__incomplete-tasks__';
-        if (aPinned !== bPinned) return aPinned ? -1 : 1;
+        const aPinnedRank = getPinnedRank(a.note);
+        const bPinnedRank = getPinnedRank(b.note);
+        if (aPinnedRank !== bPinnedRank) return aPinnedRank - bPinnedRank;
+
+        if (aPinnedRank === 2 && bPinnedRank === 2) {
+          const aPinnedAt = Number(pinnedNotes[a.note.path] || 0);
+          const bPinnedAt = Number(pinnedNotes[b.note.path] || 0);
+          if (bPinnedAt !== aPinnedAt) return bPinnedAt - aPinnedAt;
+        }
 
         const aViewedAt = Number(recentViews[a.note.path] || 0);
         const bViewedAt = Number(recentViews[b.note.path] || 0);
@@ -220,6 +326,10 @@ window.addEventListener('DOMContentLoaded', () => {
         return a.index - b.index;
       })
       .map(entry => entry.note);
+  }
+
+  function isPinnedNote(note) {
+    return isFixedPinnedNote(note) || isUserPinnedNote(note);
   }
 
   function sortSearchResultsBySidebarOrder(results) {
@@ -524,6 +634,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const res = await window.api.listNotes();
       if (!isActiveStateRevision(revision)) return null;
       const rawNotes = Array.isArray(res) ? res : (res.notes || []);
+      syncPinnedNotesStore(rawNotes);
       const notes = sortNotesByRecentViews(rawNotes);
       trace(`loadNotes: received ${notes.length} notes`);
 
@@ -1037,8 +1148,10 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       
       log(`Note renamed successfully: ${result.oldSlug} → ${result.newSlug}`);
-      applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath || result.newPath });
-      await loadNotes({ revision, preferredPath: result.currentPath || result.newPath });
+      const renamedPath = result.currentPath || result.newPath;
+      applyAuthoritativeLinkState(result.linkStats, { currentPath: renamedPath });
+      updateGlobalCurrentPath(renamedPath);
+      await loadNotes({ revision, preferredPath: renamedPath });
       
       log('Rename completed and UI updated');
     } catch (e) {
@@ -1333,6 +1446,8 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   // ---- Formatting helpers ----
+  const MARKDOWN_INDENT = '    ';
+
   function applyWrap(prefix, suffix, placeholder){
     if(editorEl.disabled) return;
     const start = editorEl.selectionStart;
@@ -1361,6 +1476,76 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
     }
     updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+  }
+
+  function adjustSelectedLineIndent(outdent = false){
+    if(editorEl.disabled) return false;
+
+    const value = editorEl.value;
+    const selectionStart = editorEl.selectionStart;
+    const selectionEnd = editorEl.selectionEnd;
+    const lineStart = value.lastIndexOf('\n', Math.max(0, selectionStart - 1)) + 1;
+    const blockSelectionEnd = (
+      selectionEnd > selectionStart &&
+      value.charAt(selectionEnd - 1) === '\n'
+    )
+      ? selectionEnd - 1
+      : selectionEnd;
+    let lineEnd = value.indexOf('\n', blockSelectionEnd);
+    if (lineEnd === -1) lineEnd = value.length;
+
+    const selectedBlock = value.slice(lineStart, lineEnd);
+    const lines = selectedBlock.split('\n');
+    let removedBeforeSelection = 0;
+    let changed = false;
+
+    const updatedLines = lines.map((line, index) => {
+      if (!outdent) {
+        changed = true;
+        return MARKDOWN_INDENT + line;
+      }
+
+      let removeCount = 0;
+      if (line.startsWith(MARKDOWN_INDENT)) {
+        removeCount = MARKDOWN_INDENT.length;
+      } else {
+        const leadingSpaces = line.match(/^ +/);
+        if (leadingSpaces) {
+          removeCount = Math.min(leadingSpaces[0].length, MARKDOWN_INDENT.length);
+        } else if (line.startsWith('\t')) {
+          removeCount = 1;
+        }
+      }
+
+      if (removeCount > 0) {
+        changed = true;
+        if (index === 0) {
+          removedBeforeSelection = Math.min(removeCount, selectionStart - lineStart);
+        }
+        return line.slice(removeCount);
+      }
+
+      return line;
+    });
+
+    if (!changed) return false;
+
+    const updatedBlock = updatedLines.join('\n');
+    editorEl.value = value.slice(0, lineStart) + updatedBlock + value.slice(lineEnd);
+
+    if (!outdent) {
+      const indentDelta = MARKDOWN_INDENT.length;
+      const selectionLineCount = updatedLines.length;
+      editorEl.selectionStart = selectionStart + indentDelta;
+      editorEl.selectionEnd = selectionEnd + (indentDelta * selectionLineCount);
+    } else {
+      const removedTotal = selectedBlock.length - updatedBlock.length;
+      editorEl.selectionStart = Math.max(lineStart, selectionStart - removedBeforeSelection);
+      editorEl.selectionEnd = Math.max(editorEl.selectionStart, selectionEnd - removedTotal);
+    }
+
+    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    return true;
   }
 
   // Inline functions for context menu actions (no toolbar buttons now)
@@ -1493,30 +1678,80 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
 
+  function getPinToggleIconMarkup(isPinned) {
+    if (isPinned) {
+      return '<span class="pin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M15 3a1 1 0 0 1 1 1v2.59l2.7 2.7a1 1 0 0 1-.7 1.71H13v5.59l1.7 1.7a1 1 0 0 1-1.41 1.41L12 18.41l-1.29 1.29a1 1 0 0 1-1.41-1.41L11 16.59V11H6a1 1 0 0 1-.7-1.71L8 6.59V4a1 1 0 0 1 1-1z"></path></svg></span>';
+    }
+
+    return '<span class="pin-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M15 3a1 1 0 0 1 1 1v2.59l2.7 2.7a1 1 0 0 1-.7 1.71H13v5.59l1.7 1.7a1 1 0 0 1-1.41 1.41L12 18.41l-1.29 1.29a1 1 0 0 1-1.41-1.41L11 16.59V11H6a1 1 0 0 1-.7-1.71L8 6.59V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path></svg></span>';
+  }
+
   function renderNoteListWithBadges(notes){
     noteListEl.innerHTML='';
     notes.forEach(n => {
+      const row = document.createElement('div');
       const btn = document.createElement('button');
+      const pinBtn = document.createElement('button');
       const slug = n.slug;
       const count = getLinkStatsForSlug(slug).inbound;
       const label = n.title || slug;
+      const pinned = isPinnedNote(n);
+      const fixedPinned = isFixedPinnedNote(n);
+      const userPinned = isUserPinnedNote(n);
+      row.className = 'note-list-row';
+      btn.type = 'button';
+      btn.className = 'note-open-btn';
       btn.dataset.slug = slug;
       btn.dataset.path = n.path;
-      btn.innerHTML = count > 0 ? `${label} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : label;
+      btn.classList.toggle('pinned', pinned);
+      btn.title = pinned ? 'Pinned note' : '';
+      btn.innerHTML = `${label}${pinned ? ' <span class="pin-badge">Pinned</span>' : ''}${count > 0 ? ` <span class="inbound-badge">${count}</span>` : ''}`;
       btn.onclick = () => openNote(n.path);
-      noteListEl.appendChild(btn);
+      pinBtn.type = 'button';
+      pinBtn.className = 'note-pin-toggle';
+      pinBtn.classList.toggle('active', userPinned);
+      pinBtn.classList.toggle('fixed', fixedPinned);
+      pinBtn.innerHTML = getPinToggleIconMarkup(userPinned || fixedPinned);
+      pinBtn.title = fixedPinned ? 'This note is always pinned' : (userPinned ? 'Unpin note' : 'Pin note');
+      pinBtn.disabled = fixedPinned;
+      pinBtn.setAttribute('aria-label', pinBtn.title);
+      pinBtn.setAttribute('aria-pressed', (userPinned || fixedPinned) ? 'true' : 'false');
+      pinBtn.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        togglePinnedNote(n);
+      };
+      row.appendChild(btn);
+      row.appendChild(pinBtn);
+      noteListEl.appendChild(row);
     });
     updateNoteListSelection();
   }
 
   function updateNoteListBadges(){
-    [...noteListEl.querySelectorAll('button')].forEach(btn => {
+    [...noteListEl.querySelectorAll('.note-open-btn')].forEach(btn => {
       const slug = btn.dataset.slug;
       if(!slug) return;
       const count = getLinkStatsForSlug(slug).inbound;
       const note = notesCache.find(entry => entry.slug === slug);
       const label = (note && note.title) || slug;
-      btn.innerHTML = count > 0 ? `${label} <span class="inbound-badge" style="float:right; background:#eef; color:#225; padding:0 4px; border-radius:10px; font-size:10px;">${count}</span>` : label;
+      const pinned = isPinnedNote(note);
+      const fixedPinned = isFixedPinnedNote(note);
+      const userPinned = isUserPinnedNote(note);
+      const row = btn.closest('.note-list-row');
+      const pinBtn = row && row.querySelector('.note-pin-toggle');
+      btn.classList.toggle('pinned', pinned);
+      btn.title = pinned ? 'Pinned note' : '';
+      btn.innerHTML = `${label}${pinned ? ' <span class="pin-badge">Pinned</span>' : ''}${count > 0 ? ` <span class="inbound-badge">${count}</span>` : ''}`;
+      if (pinBtn) {
+        pinBtn.classList.toggle('active', userPinned);
+        pinBtn.classList.toggle('fixed', fixedPinned);
+        pinBtn.innerHTML = getPinToggleIconMarkup(userPinned || fixedPinned);
+        pinBtn.title = fixedPinned ? 'This note is always pinned' : (userPinned ? 'Unpin note' : 'Pin note');
+        pinBtn.disabled = fixedPinned;
+        pinBtn.setAttribute('aria-label', pinBtn.title);
+        pinBtn.setAttribute('aria-pressed', (userPinned || fixedPinned) ? 'true' : 'false');
+      }
     });
   }
 
@@ -2246,6 +2481,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Keyboard navigation for suggestion list
   editorEl.addEventListener('keydown', (e)=>{
+    if(e.key === 'Tab'){
+      e.preventDefault();
+      adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
+      return;
+    }
     if(!linkSuggestActive || linkSuggestEl.style.display==='none') return;
     const max = linkSuggestEl.children.length;
     if(e.key==='ArrowDown'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)+1; if(i>=max)i=0; highlightItem(i); }

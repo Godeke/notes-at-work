@@ -7,14 +7,32 @@ const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
 const fs = require('fs');
-const logDir = path.join(__dirname, 'logs');
-const logFile = path.join(logDir, 'app.log');
+
+function getWritableAppRoot() {
+  try {
+    return app.getPath('userData');
+  } catch (error) {
+    return __dirname;
+  }
+}
+
+function getLogFilePath() {
+  return path.join(getWritableAppRoot(), 'logs', 'app.log');
+}
 
 function writeLog(level, message) {
   const ts = new Date().toISOString();
   const line = `[${ts}] [${level}] ${message}\n`;
-  fs.appendFile(logFile, line, err => {
-    if (err) console.error('Failed to write log:', err);
+  const logFile = getLogFilePath();
+  fs.mkdir(path.dirname(logFile), { recursive: true }, (mkdirError) => {
+    if (mkdirError) {
+      origError('Failed to create log directory:', mkdirError);
+      return;
+    }
+
+    fs.appendFile(logFile, line, err => {
+      if (err) origError('Failed to write log:', err);
+    });
   });
 }
 
@@ -152,7 +170,7 @@ function runAutosaveWorker(relPath, bodyContent) {
 
 // TEST: Main process startup logging
 console.log('MAIN: Main process starting up');
-console.log('MAIN: Log file path:', logFile);
+console.log('MAIN: Log file path:', getLogFilePath());
 
 async function createWindow() {
   console.log('MAIN: createWindow called');
@@ -216,9 +234,16 @@ async function createWindow() {
 
 async function initializeDefaultCollection() {
   const defaultPath = process.cwd();
-  console.log('MAIN: Initializing default collection at:', defaultPath);
+  const packagedDefaultCollectionPath = path.join(app.getPath('userData'), 'default-collection');
+  console.log('MAIN: Initializing default collection. cwd:', defaultPath, 'default collection:', packagedDefaultCollectionPath);
   
   try {
+    if (app.isPackaged) {
+      await configManager.initializeCollection(packagedDefaultCollectionPath);
+      await configManager.setCurrentCollection(packagedDefaultCollectionPath);
+      return new NotesService(configManager.getCollectionPaths(packagedDefaultCollectionPath));
+    }
+
     // Check if this is the original project structure (has data/notes already)
     const originalNotesPath = path.join(defaultPath, 'data', 'notes');
     const fs = require('fs').promises;

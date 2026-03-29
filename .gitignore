@@ -69,3 +69,4 @@ jest-html-reporters-*/
 
 # Misc
 .tmp/
+.sfdx/

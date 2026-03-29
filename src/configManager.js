@@ -295,7 +295,8 @@ class ConfigManager {
     return {
       notes_directory: path.join(collectionPath, 'data', 'notes'),
       indexes_directory: path.join(collectionPath, 'data', 'indexes'),
-      attachments_directory: path.join(collectionPath, 'data', 'attachments')
+      attachments_directory: path.join(collectionPath, 'data', 'attachments'),
+      collection_root: collectionPath
     };
   }
 }

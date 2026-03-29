@@ -10,7 +10,9 @@
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
     "dev": "electron .",
-    "lint": "echo 'no linter configured'"
+    "lint": "echo 'no linter configured'",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win dir"
   },
   "author": "",
   "license": "MIT",
@@ -22,7 +24,45 @@
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {
+    "electron-builder": "^26.0.12",
     "fast-check": "^4.5.3",
     "jest": "^30.1.3"
+  },
+  "build": {
+    "appId": "com.notesatwork.copilot",
+    "productName": "NotesAtWorkCopilot",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "renderer/**/*",
+      "src/**/*",
+      "cli/**/*"
+    ],
+    "extraMetadata": {
+      "main": "main.js"
+    },
+    "asarUnpack": [
+      "src/workers/*.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

@@ -201,6 +201,10 @@ class NotesService {
         freshness: this.indexManager.noteFreshness[slug] || null
       }))
       .sort((a, b) => {
+        const aHome = a.slug === 'home';
+        const bHome = b.slug === 'home';
+        if (aHome !== bHome) return aHome ? -1 : 1;
+
         const aMtime = Number(a.freshness?.mtimeMs || 0);
         const bMtime = Number(b.freshness?.mtimeMs || 0);
         if (bMtime !== aMtime) return bMtime - aMtime;

@@ -162,7 +162,9 @@ describe('NotesService Integration Tests', () => {
       expect(source.content).toContain('- [x] first item');
     });
 
-    test('lists notes by most recently edited first after the virtual note', async () => {
+    test('lists notes by most recently edited first after the virtual note and pinned home note', async () => {
+      await service.createNoteWithSlug('Home', 'home', 'welcome');
+      await new Promise(resolve => setTimeout(resolve, 20));
       const first = await service.createNoteWithSlug('First', 'first', 'alpha');
       await new Promise(resolve => setTimeout(resolve, 20));
       const second = await service.createNoteWithSlug('Second', 'second', 'beta');
@@ -173,6 +175,7 @@ describe('NotesService Integration Tests', () => {
       const slugs = list.notes.map(note => note.slug);
 
       expect(slugs[0]).toBe('__incomplete-tasks__');
+      expect(slugs[1]).toBe('home');
       expect(slugs.indexOf('first')).toBeLessThan(slugs.indexOf('second'));
     });
   });

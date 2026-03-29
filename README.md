@@ -44,3 +44,12 @@ npm start
 ```
 
 Notes directory will be created at `./data/notes` on first note creation.
+
+Production installer build:
+
+```powershell
+npm install
+npm run dist
+```
+
+Installer output is written to `./dist`. Packaged builds create their default writable collection under the app's Electron `userData` directory instead of the installation folder.
