@@ -26,20 +26,25 @@ Search must still work well when enrichment is missing, stale, or disabled.
 
 ## Current State
 
-The current implementation is intentionally simple:
+The current implementation has completed the deterministic lexical foundation described in this design.
 
-- `SearchManager.search()` scans all indexed note paths and rereads each note file at query time.
-- Query terms are matched with `includes()` against the full title or the full content.
-- `IndexManager.tokenize()` lowercases text, removes punctuation, and splits on whitespace.
-- `IndexManager` already maintains rebuildable JSON indexes plus useful note metadata such as links, tasks, and freshness.
+Implemented now:
 
-Current limitations:
+- `SearchManager.search()` operates on structured in-memory search documents instead of rereading note files at query time.
+- `IndexManager` persists rebuildable `search_documents.json` and `search_postings.json` alongside the existing JSON indexes.
+- notes are indexed into field-aware structures covering title, body, headings, tags, links, tasks, commands, code, and identifiers.
+- multi-term queries can match across fields, including title-plus-body cases.
+- note-type heuristics are in place for `operational`, `prose`, `code`, `link-task`, and `mixed`.
+- exact, phrase, prefix, substring, and fuzzy matching are ranked and explained.
+- typo recovery is implemented using search-postings-driven fuzzy lookup with an in-memory bucket cache keyed by token length and first character.
+- result snippets are field-aware and prefer the actual matching heading, task, link, command line, or code block when possible.
 
-- no stemming, synonym handling, or typo tolerance
-- no ranking beyond whether a note matched
-- multi-term queries can fail when one term is in the title and another is in the body
-- punctuation-heavy tokens such as CLI flags, paths, identifiers, and SQL fragments are degraded by the tokenizer
-- note files are reread on every search instead of using a richer in-memory index
+Remaining limitations:
+
+- there is still no background enrichment queue or enrichment storage
+- there is still no semantic retrieval for long-form notes
+- there is no matched-term highlighting in the UI yet
+- stemming, synonym expansion, and concept-level recall are still future work
 
 ## Observed Note Shapes
 
@@ -224,27 +229,23 @@ Shape:
 
 This keeps the current JSON model but allows weighted scoring by field.
 
-### Fuzzy assist index
+### Fuzzy assist structure
 
-Add a lightweight typo-tolerance structure for tokens longer than a small threshold.
+The current implementation uses a lightweight in-memory typo-tolerance structure derived from `searchPostings`.
 
-Recommended file:
+Current shape:
 
-- `data/indexes/search_ngrams.json`
-
-Store character trigrams or similar fuzzy keys for tokens such as:
-
-- `salesforce`
-- `policyhistory`
-- `deployment`
+- a cached bucket map grouped by field
+- then by token length
+- then by first character, with a length-only fallback
 
 This supports:
 
 - minor typos
-- pluralization misses
-- near-match recovery
+- prefix-friendly fuzzy narrowing
+- bounded Levenshtein checks over a much smaller candidate set
 
-This index should not be consulted first for command-like queries.
+This remains an implementation detail rather than a persisted on-disk index. If future measurement shows startup or fuzzy-query costs are too high, a persisted fuzzy structure can still be added later.
 
 ## Layer 2: Note-Type-Aware Extraction
 
@@ -544,10 +545,10 @@ Each result should report:
 
 Examples:
 
-- `Title exact`
-- `Heading + body`
-- `Command exact`
-- `Keyword expansion`
+- `Title match`
+- `Command phrase match`
+- `Prefix task match`
+- `Fuzzy identifier match`
 - `Semantic section match`
 
 Snippet generation should prefer the best matching field:
@@ -557,7 +558,7 @@ Snippet generation should prefer the best matching field:
 - code fence excerpt for code matches
 - summarized sentence or matched paragraph for prose matches
 
-This is better than the current first-match body excerpt.
+This is better than a generic first-match body excerpt and is now the implemented behavior for deterministic search.
 
 ## Eventual Consistency Model
 
@@ -587,12 +588,11 @@ data/indexes/
   note_freshness.json
   search_documents.json
   search_postings.json
-  search_ngrams.json
   search_enrichment.json
   search_chunks.json
 ```
 
-Phase 1 does not need all of these files. They are listed as the target shape.
+The current implementation uses the first six files above. `search_enrichment.json` and `search_chunks.json` remain future phases.
 
 ## Save and Rebuild Flow
 
@@ -656,12 +656,20 @@ Add tests in three groups.
 
 ### Phase 1: Better Lexical Search
 
-- introduce fielded search documents
-- add field-aware posting indexes
-- fix mixed-field matching
-- add note classification
-- add exact-ish query handling
-- add ranking and explanations
+Completed:
+
+- introduced fielded search documents
+- added field-aware posting indexes
+- fixed mixed-field matching
+- added note classification
+- added exact-ish query handling
+- added ranking, explanations, and field-aware snippets
+- added typo recovery using postings-driven fuzzy lookup
+
+Remaining polish:
+
+- matched-term highlighting in the UI
+- optional additional ranking refinement if manual spot checks expose weak cases
 
 ### Phase 2: Background Enrichment
 
@@ -685,13 +693,13 @@ Add tests in three groups.
 
 ## Recommendation
 
-The best next step is not full semantic search and not query-time summarization.
+The deterministic lexical layer is now in place, so the best next step is no longer base retrieval work.
 
 The best next step is:
 
-1. strengthen deterministic lexical retrieval
-2. classify notes by type
-3. precompute background enrichment as optional metadata
-4. add semantic retrieval only for long-form note chunks
+1. add background enrichment as optional metadata
+2. keep enrichment freshness-gated and eventually consistent
+3. add semantic retrieval only for long-form note chunks
+4. optionally improve UI affordances such as matched-term highlighting
 
 This fits the current Electron and JSON-backed architecture, preserves exact behavior for commands and code, and improves recall for brainstorming-style notes without making search dependent on background jobs.

@@ -23,19 +23,42 @@ Rules for execution:
 - keep new behavior behind internal feature flags until tests pass
 - extend existing test suites where practical and add focused new suites for new search components
 
+## Status Summary
+
+Current status:
+
+- Phase 1 is substantially complete and committed.
+- deterministic search documents and fielded postings are persisted and rebuilt from disk
+- search no longer rereads note files at query time
+- note classification, query analysis, ranking, explanations, and field-aware snippets are implemented
+- typo recovery is implemented and optimized with a postings-derived fuzzy bucket cache
+
+Remaining active work:
+
+- small Phase 1 polish such as matched-term highlighting in the UI
+- Phase 2 background enrichment
+- Phase 3 optional semantic retrieval
+- Phase 4 storage abstraction and measurement
+
 ## Phase 1: Deterministic Search Foundation
 
 ## Objective
 
 Replace the current boolean substring search with a ranked, field-aware lexical search that still works entirely from deterministic data.
 
-## Scope
+## Status
 
-- add per-note search documents
-- add fielded posting indexes
-- add query classification for exact-ish vs natural-language queries
-- add ranked results and field-aware explanations
-- keep search fully functional with no enrichment data present
+Completed, with only minor UI polish remaining.
+
+## Delivered
+
+- added per-note search documents
+- added fielded posting indexes
+- added query classification for exact-ish vs natural-language queries
+- added ranked results and field-aware explanations
+- kept search fully functional with no enrichment data present
+- added typo recovery with postings-driven fuzzy candidate generation
+- added field-aware snippets that prefer the actual matching line or block
 
 ## Code Areas
 
@@ -45,43 +68,51 @@ Primary files to change:
 - `src/searchManager.js`
 - `src/notesService.js`
 
-Recommended new modules:
+Implemented new modules:
 
 - `src/searchDocumentBuilder.js`
 - `src/searchQueryAnalyzer.js`
 - `src/searchRanker.js`
 
-Optional UI-touching files if result explanations are surfaced:
+Updated UI-touching files:
 
 - `renderer/renderer.js`
-- `preload.js`
-- `main.js`
+- `renderer/index.html`
 
-## Implementation Tasks
+## Completed Work
 
-1. Add a structured search document per note.
-   Include title, slug, path, headings, tags, links, tasks, note type, exact terms, normalized terms, command lines, and code-block metadata.
+1. Added a structured search document per note.
+   This includes title, slug, path, headings, tags, links, tasks, note type, exact terms, normalized terms, command lines, and code-block metadata.
 
-2. Add fielded postings.
-   Replace single-field lookup assumptions with indexed fields such as `title`, `body`, `heading`, `tag`, `link`, `task`, `command`, `code`, and `identifier`.
+2. Added fielded postings.
+   Search now indexes `title`, `body`, `heading`, `tag`, `link`, `task`, `command`, `code`, and `identifier`.
 
-3. Refactor tokenization.
-   Keep a normalized prose path and an exact token path so punctuation-sensitive queries still work.
+3. Refactored tokenization.
+   The implementation keeps a normalized prose path and an exact token path so punctuation-sensitive queries still work.
 
-4. Add note-type heuristics.
-   Support at least `operational`, `prose`, `code`, `link-task`, and `mixed`.
+4. Added note-type heuristics.
+   The implementation supports `operational`, `prose`, `code`, `link-task`, and `mixed`.
 
-5. Add query analysis.
-   Detect exact-ish queries and avoid over-normalizing them.
+5. Added query analysis.
+   Exact-ish queries are detected and not over-normalized.
 
-6. Add ranking.
-   Return results ordered by weighted match quality rather than only matched/not matched.
+6. Added ranking.
+   Results are ordered by weighted match quality rather than only matched/not matched.
 
-7. Add match explanations and better snippets.
-   Snippets should come from the strongest matching field, not only the first body occurrence.
+7. Added match explanations and better snippets.
+   Snippets now come from the strongest matching field and prefer the actual matched heading, task, link, command line, or code block where possible.
 
-8. Preserve current API shape where possible.
-   Continue returning `titleMatches`, `contentMatches`, and `results`, even if internals become richer.
+8. Preserved the current API shape where practical.
+   The search response still returns `titleMatches`, `contentMatches`, and `results`.
+
+9. Added typo recovery optimization.
+   Fuzzy lookup now uses a postings-derived in-memory bucket cache keyed by token length and first character, with version-based invalidation.
+
+## Remaining Phase 1 Work
+
+- add matched-term highlighting in the search UI
+- optionally add a dedicated `__tests__/searchRanker.test.js` suite if ranking logic keeps growing
+- do one broader manual relevance pass over real notes before declaring Phase 1 fully closed
 
 ## Acceptance Criteria
 
@@ -91,22 +122,19 @@ Optional UI-touching files if result explanations are surfaced:
 - search no longer rereads all notes on every query
 - result ordering is stable and explainable
 - search works with no enrichment files present
+- fuzzy lookup avoids full posting scans in the common case
 
 ## Test Coverage
 
-Extend existing tests:
+Implemented test coverage:
 
 - `__tests__/indexManager.test.js`
 - `__tests__/notesService.test.js`
-
-Add new test suites:
-
 - `__tests__/searchManager.test.js`
 - `__tests__/searchQueryAnalyzer.test.js`
-- `__tests__/searchRanker.test.js`
 - `__tests__/searchDocumentBuilder.test.js`
 
-Required tests:
+Covered behaviors:
 
 - mixed-field query matches when one term is in title and another is in body
 - title exact outranks body-only match
@@ -117,8 +145,14 @@ Required tests:
 - `[[links]]` are indexed and surfaced
 - typo recovery does not outrank strong exact matches
 - empty enrichment state does not break search
+- fuzzy cache invalidates after postings change
+- field-aware snippets use the actual matching command or task line
 
 ## Phase 2: Background Enrichment Queue
+
+## Status
+
+Not started.
 
 ## Objective
 
@@ -211,6 +245,10 @@ Required tests:
 
 ## Phase 3: Optional Semantic Retrieval
 
+## Status
+
+Not started.
+
 ## Objective
 
 Improve recall for long-form prose notes by indexing chunks for semantic retrieval while keeping exact and lexical ranking dominant for code-like queries.
@@ -279,6 +317,10 @@ Required tests:
 - semantic absence falls back cleanly to lexical search
 
 ## Phase 4: Storage Abstraction and Measurement
+
+## Status
+
+Not started.
 
 ## Objective
 
@@ -383,34 +425,27 @@ Recommended commands:
 node .\node_modules\jest\bin\jest.js __tests__/indexManager.test.js --runInBand
 node .\node_modules\jest\bin\jest.js __tests__/notesService.test.js --runInBand
 node .\node_modules\jest\bin\jest.js __tests__/searchManager.test.js --runInBand
+node .\node_modules\jest\bin\jest.js __tests__/searchQueryAnalyzer.test.js __tests__/searchDocumentBuilder.test.js --runInBand
 ```
 
 As new suites are added, expand the targeted runs before using the full test suite.
 
 ## Recommended Build Order
 
-Use this order unless implementation details prove a dependency mismatch:
+Use this order for the remaining work unless implementation details prove a dependency mismatch:
 
-1. `searchDocumentBuilder`
-2. fielded index persistence in `IndexManager`
-3. `searchQueryAnalyzer`
-4. `searchRanker`
-5. `SearchManager` refactor to use the new index structures
-6. tests for deterministic retrieval
-7. enrichment queue and worker abstraction
-8. enrichment apply logic and tests
-9. chunking and semantic retrieval
-10. storage abstraction and benchmarking
+1. matched-term highlighting polish
+2. enrichment queue and worker abstraction
+3. enrichment apply logic and tests
+4. chunking and semantic retrieval
+5. storage abstraction and benchmarking
 
 ## Recommendation
 
-Start by delivering Phase 1 completely, including tests, before writing any enrichment worker code.
+Phase 1 has already delivered the largest deterministic search improvements and its core test coverage is in place.
 
-That phase will already fix the largest current search weaknesses:
+The next meaningful implementation step is Phase 2, because the remaining deterministic work is mostly polish:
 
-- title/body split misses
-- poor exact handling for identifiers and commands
-- lack of ranking
-- lack of field-aware retrieval
-
-Once Phase 1 is stable and covered, Phase 2 can safely add background enrichment without making search correctness depend on it.
+- add enrichment queue orchestration
+- keep save-path indexing authoritative
+- apply freshness-gated enrichment as optional metadata
