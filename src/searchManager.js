@@ -1,5 +1,6 @@
 const { analyzeQuery } = require('./searchQueryAnalyzer');
 const SearchRanker = require('./searchRanker');
+const { boundedLevenshtein } = require('./searchTextUtils');
 
 class SearchManager {
   constructor(indexManager, fileManager) {
@@ -12,12 +13,12 @@ class SearchManager {
     const analysis = analyzeQuery(query);
     if (!analysis.raw) return { titleMatches: [], contentMatches: [], results: [] };
 
-    const candidatePaths = this.getCandidatePaths(analysis);
-    const results = candidatePaths
-      .map(candidatePath => this.findDocumentByPath(candidatePath))
-      .map(document => {
+    const candidateInfo = this.getCandidateInfo(analysis);
+    const results = Array.from(candidateInfo.entries())
+      .map(([candidatePath, meta]) => {
+        const document = this.findDocumentByPath(candidatePath);
         if (!document) return null;
-        const ranking = this.ranker.scoreDocument(document, analysis);
+        const ranking = this.ranker.scoreDocument(document, analysis, meta);
         if (!ranking) return null;
 
         return {
@@ -25,6 +26,7 @@ class SearchManager {
           title: document.title,
           snippet: this.buildSnippet(document, analysis, ranking),
           matchType: ranking.matchType,
+          explanation: this.humanizeExplanation(ranking.explanation),
           score: ranking.score,
           matchedTerms: ranking.matchedTerms
         };
@@ -51,16 +53,36 @@ class SearchManager {
     return documents.find(document => document && document.path === candidatePath) || null;
   }
 
-  getCandidatePaths(analysis) {
+  getCandidateInfo(analysis) {
     const postings = this.indexManager.searchPostings || {};
-    const candidates = new Set();
+    const candidates = new Map();
+
+    const markCandidate = (candidatePath, meta = {}) => {
+      const current = candidates.get(candidatePath) || { fuzzyMatched: false };
+      candidates.set(candidatePath, {
+        fuzzyMatched: current.fuzzyMatched || !!meta.fuzzyMatched
+      });
+    };
 
     const collect = (field, term) => {
       const fieldPostings = postings[field] || {};
       for (const [postedTerm, paths] of Object.entries(fieldPostings)) {
         if (!postedTerm || !Array.isArray(paths)) continue;
-        if (postedTerm === term || postedTerm.includes(term) || term.includes(postedTerm)) {
-          paths.forEach(candidatePath => candidates.add(candidatePath));
+        if (postedTerm === term || postedTerm.startsWith(term) || (term.length >= 4 && postedTerm.includes(term))) {
+          paths.forEach(candidatePath => markCandidate(candidatePath));
+        }
+      }
+    };
+
+    const collectFuzzy = (field, term) => {
+      const fieldPostings = postings[field] || {};
+      const maxDistance = term.length >= 5 ? 2 : 1;
+      for (const [postedTerm, paths] of Object.entries(fieldPostings)) {
+        if (!postedTerm || !Array.isArray(paths)) continue;
+        if (postedTerm.length < 4 || term.length < 4) continue;
+        if (Math.abs(postedTerm.length - term.length) > maxDistance) continue;
+        if (boundedLevenshtein(postedTerm, term, maxDistance) <= maxDistance) {
+          paths.forEach(candidatePath => markCandidate(candidatePath, { fuzzyMatched: true }));
         }
       }
     };
@@ -85,10 +107,51 @@ class SearchManager {
     }
 
     if (candidates.size === 0) {
-      return Object.values(this.indexManager.searchDocuments || {}).map(document => document.path);
+      for (const term of analysis.normalizedTerms || []) {
+        collectFuzzy('title', term);
+        collectFuzzy('body', term);
+        collectFuzzy('heading', term);
+        collectFuzzy('task', term);
+        collectFuzzy('link', term);
+        collectFuzzy('command', term);
+        collectFuzzy('code', term);
+        collectFuzzy('identifier', term);
+      }
     }
 
-    return Array.from(candidates);
+    if (candidates.size === 0) {
+      Object.values(this.indexManager.searchDocuments || {}).forEach(document => {
+        if (document && document.path) {
+          markCandidate(document.path);
+        }
+      });
+    }
+
+    return candidates;
+  }
+
+  humanizeExplanation(explanation) {
+    const value = String(explanation || 'body');
+    const normalized = value.replace(/\s+/g, ' ').trim();
+    const mapped = {
+      title: 'Title match',
+      body: 'Body match',
+      heading: 'Heading match',
+      task: 'Task match',
+      link: 'Linked note match',
+      command: 'Command match',
+      code: 'Code match',
+      identifier: 'Identifier match',
+      'fuzzy title': 'Fuzzy title match',
+      'fuzzy body': 'Fuzzy body match',
+      'fuzzy heading': 'Fuzzy heading match',
+      'fuzzy task': 'Fuzzy task match',
+      'fuzzy link': 'Fuzzy linked note match',
+      'fuzzy command': 'Fuzzy command match',
+      'fuzzy code': 'Fuzzy code match',
+      'fuzzy identifier': 'Fuzzy identifier match'
+    };
+    return mapped[normalized] || normalized;
   }
 
   buildSnippet(document, analysis, ranking) {

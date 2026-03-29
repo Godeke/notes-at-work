@@ -1,5 +1,7 @@
+const { boundedLevenshtein } = require('./searchTextUtils');
+
 class SearchRanker {
-  scoreDocument(document, analysis) {
+  scoreDocument(document, analysis, options = {}) {
     if (!document || !analysis || !analysis.raw) return null;
 
     const title = String(document.title || '');
@@ -23,6 +25,17 @@ class SearchRanker {
       code: new Set(fields.codeTerms || []),
       identifier: new Set(fields.identifierTerms || [])
     };
+    const allTerms = Object.values(termSources).flatMap(set => Array.from(set || []));
+    const rawFieldValues = {
+      title: lowerTitle,
+      body: lowerContent,
+      heading: lowerHeadings.join('\n'),
+      task: lowerTasks.join('\n'),
+      link: lowerLinks.join('\n'),
+      command: lowerCommands.join('\n'),
+      code: lowerCodeBlocks.join('\n'),
+      identifier: (fields.identifierTerms || []).join('\n').toLowerCase()
+    };
 
     let score = 0;
     let bestField = null;
@@ -36,50 +49,73 @@ class SearchRanker {
       if (term) matchedTerms.add(term);
     };
 
-    if (analysis.lower && lowerTitle.includes(analysis.lower)) {
-      addSignal('title', 120, analysis.lower);
-    }
-
-    if (analysis.lower && lowerContent.includes(analysis.lower)) {
-      addSignal('body', 35, analysis.lower);
-    }
-
-    if (analysis.isExactish) {
-      if (lowerCommands.some(line => line.includes(analysis.lower))) {
-        addSignal('command', 100, analysis.lower);
-      }
-      if (lowerCodeBlocks.some(block => block.includes(analysis.lower))) {
-        addSignal('code', 85, analysis.lower);
-      }
-      if ((fields.identifierTerms || []).some(term => term.includes(analysis.lower))) {
-        addSignal('identifier', 95, analysis.lower);
-      }
-    }
+    const phraseSignals = [
+      ['title', lowerTitle.includes(analysis.lower), 120],
+      ['heading', lowerHeadings.some(line => line.includes(analysis.lower)), 96],
+      ['task', lowerTasks.some(line => line.includes(analysis.lower)), 82],
+      ['link', lowerLinks.some(line => line.includes(analysis.lower)), 78],
+      ['command', lowerCommands.some(line => line.includes(analysis.lower)), 100],
+      ['code', lowerCodeBlocks.some(block => block.includes(analysis.lower)), 85],
+      ['identifier', (fields.identifierTerms || []).some(term => term.includes(analysis.lower)), 95],
+      ['body', lowerContent.includes(analysis.lower), 35]
+    ];
+    phraseSignals.forEach(([field, matched, amount]) => {
+      if (matched) addSignal(field, amount, analysis.lower);
+    });
 
     const weights = {
-      title: 24,
-      heading: 18,
-      tag: 18,
-      command: 18,
-      code: 16,
-      identifier: 16,
-      body: 10,
-      task: 14,
-      link: 12
+      title: { exact: 24, prefix: 18, substring: 12 },
+      heading: { exact: 18, prefix: 14, substring: 10 },
+      tag: { exact: 18, prefix: 14, substring: 10 },
+      command: { exact: 18, prefix: 15, substring: 11 },
+      code: { exact: 16, prefix: 13, substring: 10 },
+      identifier: { exact: 16, prefix: 15, substring: 12 },
+      body: { exact: 10, prefix: 7, substring: 5 },
+      task: { exact: 14, prefix: 11, substring: 8 },
+      link: { exact: 12, prefix: 10, substring: 8 }
+    };
+    const prefixMinimumLength = 3;
+    const substringMinimumLength = 4;
+
+    const findFieldMatch = (field, term) => {
+      const values = Array.from(termSources[field] || []);
+      if (values.includes(term)) return 'exact';
+      if (term.length >= prefixMinimumLength && values.some(value => value.startsWith(term))) {
+        return 'prefix';
+      }
+      if (term.length >= substringMinimumLength && values.some(value => value.includes(term))) {
+        return 'substring';
+      }
+      return null;
     };
 
     for (const term of analysis.normalizedTerms || []) {
       let matched = false;
       Object.entries(termSources).forEach(([field, set]) => {
-        if (set.has(term)) {
-          addSignal(field, weights[field] || 10, term);
+        const matchKind = findFieldMatch(field, term);
+        if (matchKind) {
+          addSignal(field, (weights[field] && weights[field][matchKind]) || 10, term);
           matched = true;
         }
       });
       if (!matched && analysis.isExactish && analysis.exactTerms.includes(term)) {
-        if (lowerTitle.includes(term) || lowerContent.includes(term)) {
-          addSignal('body', 6, term);
+        if (Object.values(rawFieldValues).some(value => value.includes(term))) {
+          addSignal('identifier', 12, term);
           matched = true;
+        }
+      }
+      if (!matched) {
+        if (options.fuzzyMatched) {
+          const maxDistance = term.length >= 5 ? 2 : 1;
+          const fuzzyHit = allTerms.some(candidate => (
+            candidate.length >= 4 &&
+            Math.abs(candidate.length - term.length) <= maxDistance &&
+            boundedLevenshtein(candidate, term, maxDistance) <= maxDistance
+          ));
+          if (fuzzyHit) {
+            addSignal('body', 4, term);
+            matched = true;
+          }
         }
       }
       if (!matched) {
@@ -90,9 +126,16 @@ class SearchRanker {
     if (!score) return null;
 
     const matchType = bestField ? bestField.name : 'body';
+    let explanation = bestField ? bestField.name : 'body';
+    if (options.fuzzyMatched) {
+      explanation = `fuzzy ${explanation}`;
+      score -= 8;
+    }
+
     return {
       score,
       matchType,
+      explanation,
       matchedTerms: Array.from(matchedTerms)
     };
   }

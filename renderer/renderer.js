@@ -1985,6 +1985,7 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.dataset.searchIndex = String(index);
       btn.innerHTML = `
         <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
+        <div class="search-result-reason">${escapeHtml(item.explanation || '')}</div>
         <div class="search-result-snippet">${escapeHtml(item.snippet || '')}</div>
       `;
       btn.addEventListener('mouseenter', () => {

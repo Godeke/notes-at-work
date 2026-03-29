@@ -94,5 +94,158 @@ describe('SearchManager', () => {
     const result = await searchManager.search('--target-org');
     expect(result.results[0].path).toBe('notes/command.md');
     expect(result.results[0].matchType).toBe('command');
+    expect(result.results[0].explanation).toBe('Command match');
+  });
+
+  test('recovers minor typos with fuzzy candidate generation', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        alpha: {
+          path: 'notes/project-alpha.md',
+          title: 'Project Alpha',
+          plainContent: 'This note tracks deadlines.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['project', 'alpha'],
+            titleExactTerms: ['project', 'alpha'],
+            bodyTerms: ['this', 'note', 'tracks', 'deadlines'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          alpha: ['notes/project-alpha.md']
+        },
+        body: {
+          deadlines: ['notes/project-alpha.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('alpah deadlins');
+    expect(result.results[0].path).toBe('notes/project-alpha.md');
+    expect(result.results[0].explanation).toMatch(/Fuzzy/i);
+  });
+
+  test('keeps prefix matches instead of dropping them during ranking', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        command: {
+          path: 'notes/deploy-command.md',
+          title: 'Deploy Metadata Command',
+          plainContent: 'Use the deploy metadata command for production.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: ['sf deploy metadata --target-org prod'],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['deploy', 'metadata', 'command'],
+            titleExactTerms: ['deploy', 'metadata', 'command'],
+            bodyTerms: ['use', 'the', 'deploy', 'metadata', 'command', 'for', 'production'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: ['sf', 'deploy', 'metadata', 'target', 'org', 'prod'],
+            codeTerms: [],
+            identifierTerms: ['sf', 'deploy', 'metadata', '--target-org', 'prod']
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          deploy: ['notes/deploy-command.md'],
+          metadata: ['notes/deploy-command.md'],
+          command: ['notes/deploy-command.md']
+        },
+        command: {
+          deploy: ['notes/deploy-command.md'],
+          metadata: ['notes/deploy-command.md']
+        },
+        identifier: {
+          '--target-org': ['notes/deploy-command.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('depl meta');
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].path).toBe('notes/deploy-command.md');
+    expect(result.results[0].explanation).toMatch(/Title|Command/i);
+  });
+
+  test('ranks exact title phrases ahead of prefix-only title matches', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        exact: {
+          path: 'notes/deploy-metadata.md',
+          title: 'Deploy Metadata',
+          plainContent: 'Exact command reference.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['deploy', 'metadata'],
+            titleExactTerms: ['deploy', 'metadata'],
+            bodyTerms: ['exact', 'command', 'reference'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        },
+        prefix: {
+          path: 'notes/deployment-metadata.md',
+          title: 'Deployment Metadata Notes',
+          plainContent: 'Prefix-style title overlap.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['deployment', 'metadata', 'notes'],
+            titleExactTerms: ['deployment', 'metadata', 'notes'],
+            bodyTerms: ['prefix', 'style', 'title', 'overlap'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          deploy: ['notes/deploy-metadata.md'],
+          deployment: ['notes/deployment-metadata.md'],
+          metadata: ['notes/deploy-metadata.md', 'notes/deployment-metadata.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('deploy metadata');
+    expect(result.results).toHaveLength(2);
+    expect(result.results[0].path).toBe('notes/deploy-metadata.md');
+    expect(result.results[1].path).toBe('notes/deployment-metadata.md');
   });
 });
