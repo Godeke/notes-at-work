@@ -12,8 +12,11 @@ class SearchManager {
     const analysis = analyzeQuery(query);
     if (!analysis.raw) return { titleMatches: [], contentMatches: [], results: [] };
 
-    const results = Object.values(this.indexManager.searchDocuments || {})
+    const candidatePaths = this.getCandidatePaths(analysis);
+    const results = candidatePaths
+      .map(candidatePath => this.findDocumentByPath(candidatePath))
       .map(document => {
+        if (!document) return null;
         const ranking = this.ranker.scoreDocument(document, analysis);
         if (!ranking) return null;
 
@@ -41,6 +44,51 @@ class SearchManager {
 
   getSearchableNotePaths() {
     return Array.from(new Set(Object.keys(this.indexManager.searchDocuments || {})));
+  }
+
+  findDocumentByPath(candidatePath) {
+    const documents = Object.values(this.indexManager.searchDocuments || {});
+    return documents.find(document => document && document.path === candidatePath) || null;
+  }
+
+  getCandidatePaths(analysis) {
+    const postings = this.indexManager.searchPostings || {};
+    const candidates = new Set();
+
+    const collect = (field, term) => {
+      const fieldPostings = postings[field] || {};
+      for (const [postedTerm, paths] of Object.entries(fieldPostings)) {
+        if (!postedTerm || !Array.isArray(paths)) continue;
+        if (postedTerm === term || postedTerm.includes(term) || term.includes(postedTerm)) {
+          paths.forEach(candidatePath => candidates.add(candidatePath));
+        }
+      }
+    };
+
+    for (const term of analysis.normalizedTerms || []) {
+      collect('title', term);
+      collect('body', term);
+      collect('heading', term);
+      collect('tag', term);
+      collect('link', term);
+      collect('task', term);
+      collect('command', term);
+      collect('code', term);
+      collect('identifier', term);
+    }
+
+    for (const term of analysis.exactTerms || []) {
+      collect('titleExact', term);
+      collect('identifier', term);
+      collect('command', term);
+      collect('code', term);
+    }
+
+    if (candidates.size === 0) {
+      return Object.values(this.indexManager.searchDocuments || {}).map(document => document.path);
+    }
+
+    return Array.from(candidates);
   }
 
   buildSnippet(document, analysis, ranking) {

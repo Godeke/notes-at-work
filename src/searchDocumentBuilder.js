@@ -31,9 +31,44 @@ function extractCodeBlocks(content) {
 function extractCommandLines(content) {
   const lines = String(content || '').split(/\r?\n/);
   const commandPattern = /^\s*(\$|git\b|npm\b|npx\b|node\b|pnpm\b|yarn\b|sfdx\b|sf\b|curl\b|sqlcmd\b|select\b|with\b|create\b|alter\b|update\b|insert\b|delete\b|drop\b|go\b)/i;
-  return lines
-    .map(line => line.trim())
-    .filter(line => line && commandPattern.test(line));
+  const commands = [];
+  let inCodeBlock = false;
+
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock) continue;
+
+    const trimmed = line.trim();
+    if (trimmed && commandPattern.test(trimmed)) {
+      commands.push(trimmed);
+    }
+  }
+
+  return commands;
+}
+
+function extractTasks(content) {
+  return String(content || '')
+    .split(/\r?\n/)
+    .map(line => {
+      const match = line.match(/^(\s*)([-*+]|\d+\.)\s+\[( |x|X)\]\s+(.*)$/);
+      return match ? { text: match[4] } : null;
+    })
+    .filter(Boolean);
+}
+
+function extractLinks(content) {
+  const links = [];
+  const pattern = /\[\[([^\]]+)\]\]/g;
+  let match;
+  while ((match = pattern.exec(String(content || ''))) !== null) {
+    const slug = String(match[1] || '').trim();
+    if (slug) links.push(slug);
+  }
+  return Array.from(new Set(links));
 }
 
 function detectNoteType(content, headings, commandLines, codeBlocks, links, tasks) {
@@ -77,10 +112,12 @@ function buildSearchDocument({
   const commandLines = extractCommandLines(content);
   const tagValues = Array.isArray(metadata.tags) ? metadata.tags.map(tag => String(tag)) : [];
   const plainContent = String(content || '').replace(/\r/g, '').trim();
-  const noteType = detectNoteType(plainContent, headings, commandLines, codeBlocks, links, tasks);
+  const normalizedTasks = Array.isArray(tasks) && tasks.length > 0 ? tasks : extractTasks(content);
+  const normalizedLinks = Array.isArray(links) && links.length > 0 ? Array.from(new Set(links)) : extractLinks(content);
+  const noteType = detectNoteType(plainContent, headings, commandLines, codeBlocks, normalizedLinks, normalizedTasks);
   const codeText = codeBlocks.map(block => block.text).join('\n');
-  const taskText = tasks.map(task => task.text).join('\n');
-  const linkText = links.join('\n');
+  const taskText = normalizedTasks.map(task => task.text).join('\n');
+  const linkText = normalizedLinks.join('\n');
   const commandText = commandLines.join('\n');
   const identifierTerms = uniqueTerms([
     ...extractExactTerms(title),
@@ -96,8 +133,8 @@ function buildSearchDocument({
     noteType,
     headings,
     tags: tagValues,
-    links: Array.from(new Set(links)),
-    tasks: tasks.map(task => task.text),
+    links: normalizedLinks,
+    tasks: normalizedTasks.map(task => task.text),
     commandLines,
     codeBlocks,
     plainContent,
@@ -120,5 +157,7 @@ module.exports = {
   buildSearchDocument,
   extractCodeBlocks,
   extractCommandLines,
-  extractHeadings
+  extractHeadings,
+  extractLinks,
+  extractTasks
 };
