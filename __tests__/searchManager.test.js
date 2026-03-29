@@ -94,7 +94,7 @@ describe('SearchManager', () => {
     const result = await searchManager.search('--target-org');
     expect(result.results[0].path).toBe('notes/command.md');
     expect(result.results[0].matchType).toBe('command');
-    expect(result.results[0].explanation).toBe('Command match');
+    expect(result.results[0].explanation).toBe('Command phrase match');
   });
 
   test('recovers minor typos with fuzzy candidate generation', async () => {
@@ -183,7 +183,7 @@ describe('SearchManager', () => {
     const result = await searchManager.search('depl meta');
     expect(result.results).toHaveLength(1);
     expect(result.results[0].path).toBe('notes/deploy-command.md');
-    expect(result.results[0].explanation).toMatch(/Title|Command/i);
+    expect(result.results[0].explanation).toMatch(/Prefix (title|command) match/i);
   });
 
   test('ranks exact title phrases ahead of prefix-only title matches', async () => {
@@ -247,5 +247,89 @@ describe('SearchManager', () => {
     expect(result.results).toHaveLength(2);
     expect(result.results[0].path).toBe('notes/deploy-metadata.md');
     expect(result.results[1].path).toBe('notes/deployment-metadata.md');
+  });
+
+  test('uses the matched command line for the snippet', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        command: {
+          path: 'notes/commands.md',
+          title: 'Operations Commands',
+          plainContent: 'Two production commands are listed here.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [
+            'sf org list --all',
+            'sf deploy metadata --target-org prod'
+          ],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['operations', 'commands'],
+            titleExactTerms: ['operations', 'commands'],
+            bodyTerms: ['two', 'production', 'commands', 'are', 'listed', 'here'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: ['sf', 'org', 'list', 'all', 'deploy', 'metadata', 'target', 'org', 'prod'],
+            codeTerms: [],
+            identifierTerms: ['sf', 'org', 'list', '--all', 'deploy', 'metadata', '--target-org', 'prod']
+          }
+        }
+      },
+      searchPostings: {
+        command: {
+          deploy: ['notes/commands.md'],
+          metadata: ['notes/commands.md']
+        },
+        identifier: {
+          '--target-org': ['notes/commands.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('--target-org');
+    expect(result.results[0].snippet).toBe('sf deploy metadata --target-org prod');
+  });
+
+  test('uses the matched task line for the snippet', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        runbook: {
+          path: 'notes/runbook.md',
+          title: 'Ops Runbook',
+          plainContent: 'Checklist for release work.',
+          headings: ['Prep'],
+          tasks: ['Confirm backup completed', 'Deploy metadata to prod'],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['ops', 'runbook'],
+            titleExactTerms: ['ops', 'runbook'],
+            bodyTerms: ['checklist', 'for', 'release', 'work'],
+            headingTerms: ['prep'],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: ['confirm', 'backup', 'completed', 'deploy', 'metadata', 'to', 'prod'],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        task: {
+          deploy: ['notes/runbook.md'],
+          metadata: ['notes/runbook.md'],
+          prod: ['notes/runbook.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('deploy meta');
+    expect(result.results[0].explanation).toBe('Task phrase match');
+    expect(result.results[0].snippet).toBe('Deploy metadata to prod');
   });
 });

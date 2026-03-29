@@ -41,10 +41,16 @@ class SearchRanker {
     let bestField = null;
     const matchedTerms = new Set();
 
-    const addSignal = (field, amount, term) => {
+    const addSignal = (field, amount, term, kind = 'exact', value = null) => {
       score += amount;
       if (!bestField || amount > bestField.score) {
-        bestField = { name: field, score: amount };
+        bestField = {
+          name: field,
+          score: amount,
+          kind,
+          term,
+          value
+        };
       }
       if (term) matchedTerms.add(term);
     };
@@ -60,7 +66,7 @@ class SearchRanker {
       ['body', lowerContent.includes(analysis.lower), 35]
     ];
     phraseSignals.forEach(([field, matched, amount]) => {
-      if (matched) addSignal(field, amount, analysis.lower);
+      if (matched) addSignal(field, amount, analysis.lower, 'phrase', analysis.lower);
     });
 
     const weights = {
@@ -79,28 +85,38 @@ class SearchRanker {
 
     const findFieldMatch = (field, term) => {
       const values = Array.from(termSources[field] || []);
-      if (values.includes(term)) return 'exact';
-      if (term.length >= prefixMinimumLength && values.some(value => value.startsWith(term))) {
-        return 'prefix';
+      const exactValue = values.find(value => value === term);
+      if (exactValue) return { kind: 'exact', value: exactValue };
+
+      const prefixValue = term.length >= prefixMinimumLength
+        ? values.find(value => value.startsWith(term))
+        : null;
+      if (prefixValue) {
+        return { kind: 'prefix', value: prefixValue };
       }
-      if (term.length >= substringMinimumLength && values.some(value => value.includes(term))) {
-        return 'substring';
+
+      const substringValue = term.length >= substringMinimumLength
+        ? values.find(value => value.includes(term))
+        : null;
+      if (substringValue) {
+        return { kind: 'substring', value: substringValue };
       }
+
       return null;
     };
 
     for (const term of analysis.normalizedTerms || []) {
       let matched = false;
-      Object.entries(termSources).forEach(([field, set]) => {
-        const matchKind = findFieldMatch(field, term);
-        if (matchKind) {
-          addSignal(field, (weights[field] && weights[field][matchKind]) || 10, term);
+      Object.keys(termSources).forEach((field) => {
+        const match = findFieldMatch(field, term);
+        if (match) {
+          addSignal(field, (weights[field] && weights[field][match.kind]) || 10, term, match.kind, match.value);
           matched = true;
         }
       });
       if (!matched && analysis.isExactish && analysis.exactTerms.includes(term)) {
         if (Object.values(rawFieldValues).some(value => value.includes(term))) {
-          addSignal('identifier', 12, term);
+          addSignal('identifier', 12, term, 'exactish', term);
           matched = true;
         }
       }
@@ -113,7 +129,7 @@ class SearchRanker {
             boundedLevenshtein(candidate, term, maxDistance) <= maxDistance
           ));
           if (fuzzyHit) {
-            addSignal('body', 4, term);
+            addSignal('body', 4, term, 'fuzzy', term);
             matched = true;
           }
         }
@@ -126,7 +142,7 @@ class SearchRanker {
     if (!score) return null;
 
     const matchType = bestField ? bestField.name : 'body';
-    let explanation = bestField ? bestField.name : 'body';
+    let explanation = bestField ? `${bestField.kind} ${bestField.name}` : 'exact body';
     if (options.fuzzyMatched) {
       explanation = `fuzzy ${explanation}`;
       score -= 8;
@@ -136,7 +152,10 @@ class SearchRanker {
       score,
       matchType,
       explanation,
-      matchedTerms: Array.from(matchedTerms)
+      matchedTerms: Array.from(matchedTerms),
+      matchKind: bestField ? bestField.kind : 'exact',
+      matchValue: bestField ? bestField.value : null,
+      matchTerm: bestField ? bestField.term : null
     };
   }
 }

@@ -134,22 +134,72 @@ class SearchManager {
     const value = String(explanation || 'body');
     const normalized = value.replace(/\s+/g, ' ').trim();
     const mapped = {
-      title: 'Title match',
-      body: 'Body match',
-      heading: 'Heading match',
-      task: 'Task match',
-      link: 'Linked note match',
-      command: 'Command match',
-      code: 'Code match',
-      identifier: 'Identifier match',
-      'fuzzy title': 'Fuzzy title match',
-      'fuzzy body': 'Fuzzy body match',
-      'fuzzy heading': 'Fuzzy heading match',
-      'fuzzy task': 'Fuzzy task match',
-      'fuzzy link': 'Fuzzy linked note match',
-      'fuzzy command': 'Fuzzy command match',
-      'fuzzy code': 'Fuzzy code match',
-      'fuzzy identifier': 'Fuzzy identifier match'
+      'phrase title': 'Title phrase match',
+      'phrase body': 'Body phrase match',
+      'phrase heading': 'Heading phrase match',
+      'phrase task': 'Task phrase match',
+      'phrase link': 'Linked note phrase match',
+      'phrase command': 'Command phrase match',
+      'phrase code': 'Code phrase match',
+      'phrase identifier': 'Identifier phrase match',
+      'exact title': 'Title match',
+      'exact body': 'Body match',
+      'exact heading': 'Heading match',
+      'exact task': 'Task match',
+      'exact link': 'Linked note match',
+      'exact command': 'Command match',
+      'exact code': 'Code match',
+      'exact identifier': 'Identifier match',
+      'prefix title': 'Prefix title match',
+      'prefix body': 'Prefix body match',
+      'prefix heading': 'Prefix heading match',
+      'prefix task': 'Prefix task match',
+      'prefix link': 'Prefix linked note match',
+      'prefix command': 'Prefix command match',
+      'prefix code': 'Prefix code match',
+      'prefix identifier': 'Prefix identifier match',
+      'substring title': 'Partial title match',
+      'substring body': 'Partial body match',
+      'substring heading': 'Partial heading match',
+      'substring task': 'Partial task match',
+      'substring link': 'Partial linked note match',
+      'substring command': 'Partial command match',
+      'substring code': 'Partial code match',
+      'substring identifier': 'Partial identifier match',
+      'exactish identifier': 'Identifier match',
+      'fuzzy exact title': 'Fuzzy title match',
+      'fuzzy exact body': 'Fuzzy body match',
+      'fuzzy exact heading': 'Fuzzy heading match',
+      'fuzzy exact task': 'Fuzzy task match',
+      'fuzzy exact link': 'Fuzzy linked note match',
+      'fuzzy exact command': 'Fuzzy command match',
+      'fuzzy exact code': 'Fuzzy code match',
+      'fuzzy exact identifier': 'Fuzzy identifier match',
+      'fuzzy prefix title': 'Fuzzy title match',
+      'fuzzy prefix body': 'Fuzzy body match',
+      'fuzzy prefix heading': 'Fuzzy heading match',
+      'fuzzy prefix task': 'Fuzzy task match',
+      'fuzzy prefix link': 'Fuzzy linked note match',
+      'fuzzy prefix command': 'Fuzzy command match',
+      'fuzzy prefix code': 'Fuzzy code match',
+      'fuzzy prefix identifier': 'Fuzzy identifier match',
+      'fuzzy substring title': 'Fuzzy title match',
+      'fuzzy substring body': 'Fuzzy body match',
+      'fuzzy substring heading': 'Fuzzy heading match',
+      'fuzzy substring task': 'Fuzzy task match',
+      'fuzzy substring link': 'Fuzzy linked note match',
+      'fuzzy substring command': 'Fuzzy command match',
+      'fuzzy substring code': 'Fuzzy code match',
+      'fuzzy substring identifier': 'Fuzzy identifier match',
+      'fuzzy phrase title': 'Fuzzy title match',
+      'fuzzy phrase body': 'Fuzzy body match',
+      'fuzzy phrase heading': 'Fuzzy heading match',
+      'fuzzy phrase task': 'Fuzzy task match',
+      'fuzzy phrase link': 'Fuzzy linked note match',
+      'fuzzy phrase command': 'Fuzzy command match',
+      'fuzzy phrase code': 'Fuzzy code match',
+      'fuzzy phrase identifier': 'Fuzzy identifier match',
+      'fuzzy exactish identifier': 'Fuzzy identifier match'
     };
     return mapped[normalized] || normalized;
   }
@@ -157,21 +207,35 @@ class SearchManager {
   buildSnippet(document, analysis, ranking) {
     const fallback = String(document.plainContent || '').replace(/\s+/g, ' ').trim();
     const bestField = ranking.matchType;
+    const matchText = String(ranking.matchValue || ranking.matchTerm || '').toLowerCase();
+    const findBestLine = (values, formatter = value => value) => {
+      const list = (values || []).map(value => String(value || ''));
+      if (!list.length) return null;
+      const matched = list.find(value => {
+        const lower = value.toLowerCase();
+        return matchText && lower.includes(matchText);
+      });
+      return formatter(matched || list[0]);
+    };
 
     if (bestField === 'heading' && document.headings && document.headings.length > 0) {
-      return document.headings[0];
+      return findBestLine(document.headings);
     }
     if (bestField === 'task' && document.tasks && document.tasks.length > 0) {
-      return document.tasks[0];
+      return findBestLine(document.tasks);
     }
     if (bestField === 'link' && document.links && document.links.length > 0) {
-      return `Linked notes: ${document.links.join(', ')}`;
+      return findBestLine(document.links, value => `Linked note: ${value}`);
     }
     if (bestField === 'command' && document.commandLines && document.commandLines.length > 0) {
-      return document.commandLines[0];
+      return findBestLine(document.commandLines);
     }
     if (bestField === 'code' && document.codeBlocks && document.codeBlocks.length > 0) {
-      const code = String(document.codeBlocks[0].text || '').replace(/\s+/g, ' ').trim();
+      const matchedBlock = document.codeBlocks.find(block => {
+        const lower = String(block.text || '').toLowerCase();
+        return matchText && lower.includes(matchText);
+      }) || document.codeBlocks[0];
+      const code = String(matchedBlock.text || '').replace(/\s+/g, ' ').trim();
       return code.length > 140 ? `${code.slice(0, 140)}...` : code;
     }
     if (!fallback) return document.title || '';
