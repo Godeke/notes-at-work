@@ -138,6 +138,48 @@ describe('SearchManager', () => {
     expect(result.results[0].explanation).toMatch(/Fuzzy/i);
   });
 
+  test('recovers first-character typos when the targeted fuzzy bucket is empty', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        alpha: {
+          path: 'notes/project-alpha.md',
+          title: 'Project Alpha',
+          plainContent: 'This note tracks deadlines.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['project', 'alpha'],
+            titleExactTerms: ['project', 'alpha'],
+            bodyTerms: ['this', 'note', 'tracks', 'deadlines'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          alpha: ['notes/project-alpha.md']
+        },
+        body: {
+          deadlines: ['notes/project-alpha.md']
+        }
+      },
+      searchPostingsVersion: 1
+    }, {});
+
+    const result = await searchManager.search('zlpha deadlins');
+    expect(result.results[0].path).toBe('notes/project-alpha.md');
+    expect(result.results[0].explanation).toMatch(/Fuzzy/i);
+  });
+
   test('keeps prefix matches instead of dropping them during ranking', async () => {
     const searchManager = new SearchManager({
       searchDocuments: {
@@ -331,5 +373,74 @@ describe('SearchManager', () => {
     const result = await searchManager.search('deploy meta');
     expect(result.results[0].explanation).toBe('Task phrase match');
     expect(result.results[0].snippet).toBe('Deploy metadata to prod');
+  });
+
+  test('rebuilds fuzzy buckets after postings change', async () => {
+    const indexManager = {
+      searchDocuments: {
+        alpha: {
+          path: 'notes/project-alpha.md',
+          title: 'Project Alpha',
+          plainContent: 'This note tracks deadlines.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['project', 'alpha'],
+            titleExactTerms: ['project', 'alpha'],
+            bodyTerms: ['this', 'note', 'tracks', 'deadlines'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          alpha: ['notes/project-alpha.md']
+        }
+      },
+      searchPostingsVersion: 1
+    };
+    const searchManager = new SearchManager(indexManager, {});
+
+    let result = await searchManager.search('alpah');
+    expect(result.results[0].path).toBe('notes/project-alpha.md');
+
+    indexManager.searchDocuments.beta = {
+      path: 'notes/project-beta.md',
+      title: 'Project Beta',
+      plainContent: 'This note tracks deadlines.',
+      headings: [],
+      tasks: [],
+      links: [],
+      commandLines: [],
+      codeBlocks: [],
+      fields: {
+        titleTerms: ['project', 'beta'],
+        titleExactTerms: ['project', 'beta'],
+        bodyTerms: ['this', 'note', 'tracks', 'deadlines'],
+        headingTerms: [],
+        tagTerms: [],
+        linkTerms: [],
+        taskTerms: [],
+        commandTerms: [],
+        codeTerms: [],
+        identifierTerms: []
+      }
+    };
+    indexManager.searchPostings.title = {
+      beta: ['notes/project-beta.md']
+    };
+    indexManager.searchPostingsVersion = 2;
+
+    result = await searchManager.search('zeta');
+    expect(result.results[0].path).toBe('notes/project-beta.md');
   });
 });

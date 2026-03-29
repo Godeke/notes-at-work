@@ -24,6 +24,7 @@ describe('IndexManager', () => {
   test('rebuildIndexes builds title and content indexes', async () => {
     await im.rebuildIndexes();
     expect(Object.keys(im.titleIndex).length).toBe(2);
+    expect(im.searchPostingsVersion).toBeGreaterThan(0);
     expect(im.contentIndex['project']).toBeDefined();
     expect(im.contentIndex['sprint']).toBeDefined();
     expect(im.searchDocuments.a).toEqual(

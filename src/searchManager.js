@@ -7,6 +7,8 @@ class SearchManager {
     this.indexManager = indexManager;
     this.fileManager = fileManager;
     this.ranker = new SearchRanker();
+    this.fuzzyBucketCache = null;
+    this.fuzzyBucketVersion = null;
   }
 
   async search(query) {
@@ -53,8 +55,39 @@ class SearchManager {
     return documents.find(document => document && document.path === candidatePath) || null;
   }
 
+  ensureFuzzyBucketCache() {
+    const version = Number(this.indexManager.searchPostingsVersion || 0);
+    if (this.fuzzyBucketCache && this.fuzzyBucketVersion === version) {
+      return this.fuzzyBucketCache;
+    }
+
+    const buckets = {};
+    for (const [field, fieldPostings] of Object.entries(this.indexManager.searchPostings || {})) {
+      const byLength = {};
+      for (const term of Object.keys(fieldPostings || {})) {
+        const length = String(term || '').length;
+        if (!length) continue;
+        const firstChar = String(term || '').charAt(0);
+        if (!byLength[length]) {
+          byLength[length] = { all: [], byFirstChar: {} };
+        }
+        byLength[length].all.push(term);
+        if (!byLength[length].byFirstChar[firstChar]) {
+          byLength[length].byFirstChar[firstChar] = [];
+        }
+        byLength[length].byFirstChar[firstChar].push(term);
+      }
+      buckets[field] = byLength;
+    }
+
+    this.fuzzyBucketCache = buckets;
+    this.fuzzyBucketVersion = version;
+    return buckets;
+  }
+
   getCandidateInfo(analysis) {
     const postings = this.indexManager.searchPostings || {};
+    const fuzzyBuckets = this.ensureFuzzyBucketCache();
     const candidates = new Map();
 
     const markCandidate = (candidatePath, meta = {}) => {
@@ -76,11 +109,35 @@ class SearchManager {
 
     const collectFuzzy = (field, term) => {
       const fieldPostings = postings[field] || {};
+      const fieldBuckets = fuzzyBuckets[field] || {};
       const maxDistance = term.length >= 5 ? 2 : 1;
-      for (const [postedTerm, paths] of Object.entries(fieldPostings)) {
+      const lengthsToCheck = [];
+      for (let length = term.length - maxDistance; length <= term.length + maxDistance; length += 1) {
+        if (length >= 4) lengthsToCheck.push(length);
+      }
+      const firstChar = term.charAt(0);
+      let candidateTerms = [];
+
+      lengthsToCheck.forEach((length) => {
+        const bucket = fieldBuckets[length];
+        if (!bucket) return;
+        const firstCharTerms = bucket.byFirstChar[firstChar] || [];
+        candidateTerms.push(...firstCharTerms);
+      });
+
+      if (candidateTerms.length === 0) {
+        lengthsToCheck.forEach((length) => {
+          const bucket = fieldBuckets[length];
+          if (!bucket) return;
+          candidateTerms.push(...bucket.all);
+        });
+      }
+
+      const uniqueCandidateTerms = Array.from(new Set(candidateTerms));
+      for (const postedTerm of uniqueCandidateTerms) {
+        const paths = fieldPostings[postedTerm];
         if (!postedTerm || !Array.isArray(paths)) continue;
-        if (postedTerm.length < 4 || term.length < 4) continue;
-        if (Math.abs(postedTerm.length - term.length) > maxDistance) continue;
+        if (term.length < 4) continue;
         if (boundedLevenshtein(postedTerm, term, maxDistance) <= maxDistance) {
           paths.forEach(candidatePath => markCandidate(candidatePath, { fuzzyMatched: true }));
         }

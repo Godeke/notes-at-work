@@ -17,6 +17,7 @@ class IndexManager {
     this.noteTokens = {}; // slug -> array of tokens contributed by that note
     this.searchDocuments = {}; // slug -> structured search document
     this.searchPostings = {}; // field -> token -> [paths]
+    this.searchPostingsVersion = 0;
     
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
@@ -32,6 +33,7 @@ class IndexManager {
       noteTokens: this.noteTokens,
       searchDocuments: this.searchDocuments,
       searchPostings: this.searchPostings,
+      searchPostingsVersion: this.searchPostingsVersion,
       forwardLinks: this.forwardLinks,
       backLinks: this.backLinks,
       taskIndex: this.taskIndex,
@@ -50,6 +52,11 @@ class IndexManager {
     this.backLinks = cloned.backLinks || {};
     this.taskIndex = cloned.taskIndex || {};
     this.noteFreshness = cloned.noteFreshness || {};
+    this.searchPostingsVersion = Number(cloned.searchPostingsVersion || 0);
+  }
+
+  bumpSearchPostingsVersion() {
+    this.searchPostingsVersion += 1;
   }
 
   async ensureDirs() {
@@ -119,6 +126,7 @@ class IndexManager {
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
     await this.repairFastBacklinks();
     await this.repairSearchIndexes();
+    this.bumpSearchPostingsVersion();
     
     // Validate link graph after loading
     console.log(`\n========== INDEX-MANAGER: VALIDATION AFTER LOAD ==========`);
@@ -287,6 +295,7 @@ class IndexManager {
     }
 
     delete this.searchDocuments[slug];
+    this.bumpSearchPostingsVersion();
   }
 
   upsertSearchDocument(notePath, title, content, metadata = {}, stat = null) {
@@ -332,6 +341,7 @@ class IndexManager {
     if (stat) {
       this.setNoteFreshness(notePath, stat, title, content);
     }
+    this.bumpSearchPostingsVersion();
   }
 
   addToIndex(notePath, title, content, stat = null, metadata = {}) {
@@ -740,6 +750,7 @@ class IndexManager {
         // Skip files that can no longer be read.
       }
     }
+    this.bumpSearchPostingsVersion();
   }
 
   /**
