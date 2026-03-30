@@ -1,6 +1,7 @@
 const FileManager = require('./fileManager');
 const IndexManager = require('./indexManager');
 const SearchManager = require('./searchManager');
+const { SearchEnrichmentManager } = require('./searchEnrichmentManager');
 const SlugManager = require('./slugManager');
 const fs = require('fs').promises;
 const path = require('path');
@@ -29,7 +30,9 @@ class NotesService {
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       attachments_directory: path.join(process.cwd(), 'data', 'attachments'),
       collection_root: null,
-      enable_content_hashing: false
+      enable_content_hashing: false,
+      enable_search_enrichment: false,
+      search_enrichment_runner: null
     }, settings);
 
     this.collectionRoot = this.settings.collection_root || this.deriveCollectionRoot(this.settings.notes_directory);
@@ -47,6 +50,12 @@ class NotesService {
     });
     
     this.searchManager = new SearchManager(this.indexManager, this.fileManager);
+    this.searchEnrichmentManager = new SearchEnrichmentManager({
+      indexManager: this.indexManager,
+      saveIndexes: () => this.indexManager.saveIndexes(),
+      enabled: this.settings.enable_search_enrichment !== false,
+      runner: this.settings.search_enrichment_runner || undefined
+    });
     
     this.slugManager = new SlugManager(this.settings.notes_directory);
   }
@@ -98,6 +107,55 @@ class NotesService {
       content,
       skip: this.indexManager.sameContentHash(previous, detailed)
     };
+  }
+
+  buildSearchEnrichmentJob(notePath, title, content, metadata = {}, reason = 'update') {
+    if (!this.settings.enable_search_enrichment) return null;
+
+    const slug = path.basename(notePath, '.md');
+    const document = this.indexManager.searchDocuments[slug];
+    if (!document) return null;
+
+    const canonicalTitle = document.title || title || slug;
+    const canonicalContent = typeof document.plainContent === 'string'
+      ? document.plainContent
+      : String(content || '').replace(/\r/g, '').trim();
+
+    return {
+      slug,
+      relPath: this.toCollectionRelative(notePath),
+      reason,
+      title: canonicalTitle,
+      content: canonicalContent,
+      noteType: document.noteType || 'mixed',
+      headings: document.headings || [],
+      tags: Array.isArray(metadata.tags) ? metadata.tags : (document.tags || []),
+      links: document.links || [],
+      tasks: document.tasks || [],
+      contentHash: this.indexManager.createContentHash(canonicalTitle, canonicalContent)
+    };
+  }
+
+  enqueueSearchEnrichmentForNote(notePath, title, content, metadata = {}, reason = 'update') {
+    const job = this.buildSearchEnrichmentJob(notePath, title, content, metadata, reason);
+    if (!job) return null;
+    return this.searchEnrichmentManager.enqueue(job);
+  }
+
+  async enqueueSearchEnrichmentByRelPath(relPath, reason = 'update') {
+    if (!this.settings.enable_search_enrichment || this.isVirtualIncompleteTasksPath(relPath)) {
+      return null;
+    }
+
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { metadata, content } = await this.fileManager.readNote(fullPath);
+    return this.enqueueSearchEnrichmentForNote(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      content,
+      metadata,
+      reason
+    );
   }
 
   isVirtualIncompleteTasksPath(relPath) {
@@ -318,6 +376,7 @@ class NotesService {
     this.indexManager.updateLinksForNote(filepath, parsedContent);
     this.indexManager.updateTasksForNote(filepath, parsedContent);
     await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(filepath, metadata.title || title, parsedContent, metadata, 'create');
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
     const linkStats = this.indexManager.getLinkStats();
@@ -379,6 +438,13 @@ class NotesService {
     console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      content,
+      metadata,
+      'update'
+    );
     
     const finalLinkStats = this.indexManager.getLinkStats();
     console.log(`NOTES-SERVICE: FINAL - ${slug} linkStats:`, finalLinkStats[slug]);
@@ -460,6 +526,7 @@ class NotesService {
       this.indexManager.titleIndex[oldSlug] = this.toCollectionRelative(oldFullPath);
       this.indexManager.setNoteFreshness(oldFullPath, stat, metadata.title || oldSlug, content);
       await this.indexManager.saveIndexes();
+      this.enqueueSearchEnrichmentForNote(oldFullPath, metadata.title || oldSlug, content, metadata, 'rename');
       
       const linkStats = this.indexManager.getLinkStats();
       console.log(`NOTES-SERVICE: renameNote completed (title only) for ${oldSlug}`);
@@ -516,6 +583,7 @@ class NotesService {
           
           // Update the backlink note's indexes
           this.indexManager.updateNoteTokensAndLinks(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent, backlinkStat, blMetadata);
+          this.enqueueSearchEnrichmentForNote(backlinkFullPath, blMetadata.title || backlinkSlug, updatedContent, blMetadata, 'rename-backlink');
         }
       }
     }
@@ -546,6 +614,7 @@ class NotesService {
     
     // Save updated indexes
     await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(newFullPath, metadata.title || newTitle, updatedContent, metadata, 'rename');
     
     const finalLinkStats = this.indexManager.getLinkStats();
     console.log(`NOTES-SERVICE: renameNote completed: ${oldSlug} -> ${newSlug}`);
@@ -924,6 +993,18 @@ class NotesService {
     console.log('NOTES-SERVICE: rebuildIndexes called');
     
     await this.indexManager.rebuildIndexes(progressCallback);
+    if (this.settings.enable_search_enrichment) {
+      Object.values(this.indexManager.searchDocuments || {}).forEach((document) => {
+        const fullPath = path.join(this.collectionRoot, document.path);
+        this.enqueueSearchEnrichmentForNote(
+          fullPath,
+          document.title,
+          document.plainContent,
+          { tags: document.tags || [] },
+          'rebuild'
+        );
+      });
+    }
     
     const linkStats = this.indexManager.getLinkStats();
     console.log('NOTES-SERVICE: rebuildIndexes completed');
@@ -984,6 +1065,13 @@ class NotesService {
     );
     this.indexManager.updateTaskState(fullPath, taskLine, checked);
     await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      nextContent,
+      metadata,
+      'task-toggle'
+    );
 
     return {
       ok: true,
@@ -1120,9 +1208,14 @@ class NotesService {
       noteFreshness: this.indexManager.noteFreshness,
       searchDocuments: this.indexManager.searchDocuments,
       searchPostings: this.indexManager.searchPostings,
+      searchEnrichment: this.indexManager.searchEnrichment,
       linkGraph: this.indexManager.linkGraph,
       taskIndex: this.indexManager.taskIndex
     };
+  }
+
+  _flushSearchEnrichmentQueue() {
+    return this.searchEnrichmentManager.flush();
   }
 
   /**
@@ -1168,6 +1261,13 @@ class NotesService {
         this.indexManager.updateLinksForNote(filePath, content);
         this.indexManager.updateTasksForNote(filePath, content);
         await this.indexManager.saveIndexes();
+        this.enqueueSearchEnrichmentForNote(
+          filePath,
+          metadata.title || path.basename(filePath, '.md'),
+          content,
+          metadata,
+          `external-${changeType}`
+        );
         
         const linkStats = this.indexManager.getLinkStats();
         console.log(`NOTES-SERVICE: handleExternalFileChange completed for ${slug} (updated)`);

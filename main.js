@@ -136,7 +136,10 @@ function runAutosaveWorker(relPath, bodyContent) {
   return new Promise((resolve, reject) => {
     const worker = new Worker(path.join(__dirname, 'src', 'workers', 'autosaveWorker.js'), {
       workerData: {
-        settings: notesService.settings,
+        settings: {
+          ...notesService.settings,
+          enable_search_enrichment: false
+        },
         relPath,
         bodyContent,
         indexState: notesService.indexManager.serializeState()
@@ -186,7 +189,7 @@ async function createWindow() {
       const validation = await configManager.validateCollection(currentCollection);
       if (validation.valid) {
         const collectionPaths = configManager.getCollectionPaths(currentCollection);
-        notesService = new NotesService(collectionPaths);
+        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true });
       } else {
         console.warn('MAIN: Current collection invalid:', validation.error);
         notesService = await initializeDefaultCollection();
@@ -241,7 +244,7 @@ async function initializeDefaultCollection() {
     if (app.isPackaged) {
       await configManager.initializeCollection(packagedDefaultCollectionPath);
       await configManager.setCurrentCollection(packagedDefaultCollectionPath);
-      return new NotesService(configManager.getCollectionPaths(packagedDefaultCollectionPath));
+      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true });
     }
 
     // Check if this is the original project structure (has data/notes already)
@@ -255,19 +258,20 @@ async function initializeDefaultCollection() {
       return new NotesService({
         notes_directory: originalNotesPath,
         indexes_directory: path.join(defaultPath, 'data', 'indexes'),
-        attachments_directory: path.join(defaultPath, 'data', 'attachments')
+        attachments_directory: path.join(defaultPath, 'data', 'attachments'),
+        enable_search_enrichment: true
       });
     } catch (accessError) {
       // Original structure doesn't exist, treat as a new collection
       console.log('MAIN: Treating as new collection');
       await configManager.setCurrentCollection(defaultPath);
       const collectionPaths = configManager.getCollectionPaths(defaultPath);
-      return new NotesService(collectionPaths);
+      return new NotesService({ ...collectionPaths, enable_search_enrichment: true });
     }
   } catch (error) {
     console.error('MAIN: Failed to initialize default collection:', error);
     // Fallback to original behavior
-    return new NotesService();
+    return new NotesService({ enable_search_enrichment: true });
   }
 }
 
@@ -517,7 +521,7 @@ async function openCollection(collectionPath) {
 
     // Create new NotesService with the collection paths
     const collectionPaths = configManager.getCollectionPaths(collectionPath);
-    notesService = new NotesService(collectionPaths);
+    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true });
     await notesService.initialize();
 
     // Update menu to reflect new recent collections
@@ -581,6 +585,11 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
 
   const savePromise = autosaveQueue.then(async () => {
     const result = await runAutosaveWorker(relPath, bodyContent);
+    try {
+      await notesService.enqueueSearchEnrichmentByRelPath(relPath, 'save');
+    } catch (error) {
+      console.warn('MAIN: Failed to enqueue search enrichment after save:', error.message);
+    }
     recentInternalSaves.set(fullPath, Date.now());
     console.log('MAIN: Internal save completed for:', fullPath);
     return result;

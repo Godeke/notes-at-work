@@ -18,6 +18,7 @@ class IndexManager {
     this.searchDocuments = {}; // slug -> structured search document
     this.searchPostings = {}; // field -> token -> [paths]
     this.searchPostingsVersion = 0;
+    this.searchEnrichment = {}; // slug -> optional background-produced metadata
     
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
@@ -34,6 +35,7 @@ class IndexManager {
       searchDocuments: this.searchDocuments,
       searchPostings: this.searchPostings,
       searchPostingsVersion: this.searchPostingsVersion,
+      searchEnrichment: this.searchEnrichment,
       forwardLinks: this.forwardLinks,
       backLinks: this.backLinks,
       taskIndex: this.taskIndex,
@@ -53,6 +55,7 @@ class IndexManager {
     this.taskIndex = cloned.taskIndex || {};
     this.noteFreshness = cloned.noteFreshness || {};
     this.searchPostingsVersion = Number(cloned.searchPostingsVersion || 0);
+    this.searchEnrichment = cloned.searchEnrichment || {};
   }
 
   bumpSearchPostingsVersion() {
@@ -95,6 +98,12 @@ class IndexManager {
       this.searchPostings = JSON.parse(spi);
     } catch (e) {
       this.searchPostings = {};
+    }
+    try {
+      const sei = await fs.readFile(path.join(this.settings.indexes_directory, 'search_enrichment.json'), 'utf8');
+      this.searchEnrichment = JSON.parse(sei);
+    } catch (e) {
+      this.searchEnrichment = {};
     }
     
     // Load the fast backlinks structures
@@ -202,6 +211,7 @@ class IndexManager {
       fs.writeFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), JSON.stringify(this.noteTokens, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'search_documents.json'), JSON.stringify(this.searchDocuments, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'search_postings.json'), JSON.stringify(this.searchPostings, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'search_enrichment.json'), JSON.stringify(this.searchEnrichment, null, 2), 'utf8'),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
@@ -272,6 +282,13 @@ class IndexManager {
     return this.searchDocuments[slug] || null;
   }
 
+  getSearchEnrichment(notePathOrSlug) {
+    const slug = String(notePathOrSlug || '').endsWith('.md')
+      ? path.basename(notePathOrSlug, '.md')
+      : String(notePathOrSlug || '');
+    return this.searchEnrichment[slug] || null;
+  }
+
   removeSearchDocument(notePathOrSlug) {
     const slug = String(notePathOrSlug || '').endsWith('.md')
       ? path.basename(notePathOrSlug, '.md')
@@ -295,7 +312,19 @@ class IndexManager {
     }
 
     delete this.searchDocuments[slug];
+    delete this.searchEnrichment[slug];
     this.bumpSearchPostingsVersion();
+  }
+
+  applySearchEnrichment(notePathOrSlug, enrichment) {
+    const slug = String(notePathOrSlug || '').endsWith('.md')
+      ? path.basename(notePathOrSlug, '.md')
+      : String(notePathOrSlug || '');
+    if (!slug) return;
+    this.searchEnrichment[slug] = {
+      ...(this.searchEnrichment[slug] || {}),
+      ...(enrichment || {})
+    };
   }
 
   upsertSearchDocument(notePath, title, content, metadata = {}, stat = null) {
@@ -412,6 +441,7 @@ class IndexManager {
     this.noteTokens = {};
     this.searchDocuments = {};
     this.searchPostings = {};
+    this.searchEnrichment = {};
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};

@@ -1,6 +1,17 @@
 const NotesService = require('../src/notesService');
 const path = require('path');
 const fs = require('fs').promises;
+const { buildSearchEnrichment } = require('../src/searchEnrichmentBuilder');
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 describe('NotesService Integration Tests', () => {
   const testBase = path.join(process.cwd(), 'tmp-service-test');
@@ -355,6 +366,80 @@ describe('NotesService Integration Tests', () => {
 
       const commandResults = await service.search('--target-org');
       expect(commandResults.results[0].path).toBe('notes/deploy-command.md');
+    });
+  });
+
+  describe('Search Enrichment', () => {
+    test('save updates deterministic search state before enrichment completes', async () => {
+      const pending = deferred();
+      const enrichedService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir,
+        enable_search_enrichment: true,
+        search_enrichment_runner: jest.fn(() => pending.promise)
+      });
+      await enrichedService.initialize();
+
+      const created = await enrichedService.createNoteWithSlug('Alpha Plan', 'alpha-plan', 'Delivery deadlines live here.');
+      const searchResults = await enrichedService.search('alpha deadlines');
+      const stateBeforeFlush = enrichedService._getInternalState();
+
+      expect(searchResults.results[0].path).toBe('notes/alpha-plan.md');
+      expect(stateBeforeFlush.searchEnrichment['alpha-plan']).toBeUndefined();
+
+      pending.resolve({ summary: 'Delivery deadlines live here.' });
+      await enrichedService._flushSearchEnrichmentQueue();
+
+      const stateAfterFlush = enrichedService._getInternalState();
+      expect(stateAfterFlush.searchEnrichment['alpha-plan']).toEqual(
+        expect.objectContaining({ summary: 'Delivery deadlines live here.' })
+      );
+    });
+
+    test('worker failure does not break note save or search', async () => {
+      const enrichedService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir,
+        enable_search_enrichment: true,
+        search_enrichment_runner: jest.fn(async () => {
+          throw new Error('runner failed');
+        })
+      });
+      await enrichedService.initialize();
+
+      const created = await enrichedService.createNoteWithSlug('Failure Note', 'failure-note', 'Search should still work.');
+      await enrichedService._flushSearchEnrichmentQueue();
+
+      const searchResults = await enrichedService.search('failure search');
+      expect(searchResults.results[0].path).toBe(created.path);
+      expect(enrichedService._getInternalState().searchEnrichment['failure-note']).toBeUndefined();
+    });
+
+    test('code-heavy notes skip broad summaries', async () => {
+      const enrichedService = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir,
+        enable_search_enrichment: true,
+        search_enrichment_runner: jest.fn(async (job) => buildSearchEnrichment(job))
+      });
+      await enrichedService.initialize();
+
+      await enrichedService.createNoteWithSlug(
+        'SQL View',
+        'sql-view',
+        '```sql\nselect PolicyProspectGuid from Policy.PolicyProspect;\n```'
+      );
+      await enrichedService._flushSearchEnrichmentQueue();
+
+      expect(enrichedService._getInternalState().searchEnrichment['sql-view']).toEqual(
+        expect.objectContaining({
+          summary: null,
+          noteType: 'code'
+        })
+      );
     });
   });
 
