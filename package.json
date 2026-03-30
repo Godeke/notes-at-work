@@ -6,6 +6,8 @@
   "scripts": {
     "test": "jest --runInBand",
     "test:service": "node cli/test-notes-service.js",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
     "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
@@ -24,9 +26,11 @@
     "markdown-it": "^14.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.58.2",
     "electron-builder": "^26.0.12",
     "fast-check": "^4.5.3",
-    "jest": "^30.1.3"
+    "jest": "^30.1.3",
+    "playwright": "^1.58.2"
   },
   "build": {
     "appId": "com.notesatwork.copilot",

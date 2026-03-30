@@ -1,5 +1,4 @@
 const { app, BrowserWindow, ipcMain, shell, Menu, dialog, clipboard } = require('electron');
-const { Worker } = require('worker_threads');
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
@@ -112,7 +111,7 @@ ipcMain.handle('copy-text', async (event, text) => {
 
 let win;
 let notesService;
-const configManager = new ConfigManager();
+const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH || null);
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
@@ -132,43 +131,8 @@ function emitNotesStateChanged(reason, relPath = null) {
   }
 }
 
-function runAutosaveWorker(relPath, bodyContent) {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(path.join(__dirname, 'src', 'workers', 'autosaveWorker.js'), {
-      workerData: {
-        settings: {
-          ...notesService.settings,
-          enable_search_enrichment: false
-        },
-        relPath,
-        bodyContent,
-        indexState: notesService.indexManager.serializeState()
-      }
-    });
-
-    let settled = false;
-    const finish = (handler) => (value) => {
-      if (settled) return;
-      settled = true;
-      handler(value);
-    };
-
-    worker.once('message', finish((message) => {
-      if (message && message.error) {
-        reject(new Error(message.error));
-        return;
-      }
-
-      notesService.indexManager.hydrateState(message.indexState || {});
-      resolve(message.result);
-    }));
-
-    worker.once('error', finish(reject));
-    worker.once('exit', finish((code) => {
-      if (code === 0) return;
-      reject(new Error(`Autosave worker exited with code ${code}`));
-    }));
-  });
+async function runAutosaveWorker(relPath, bodyContent) {
+  return notesService.updateNote(relPath, bodyContent);
 }
 
 // TEST: Main process startup logging
@@ -585,11 +549,6 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
 
   const savePromise = autosaveQueue.then(async () => {
     const result = await runAutosaveWorker(relPath, bodyContent);
-    try {
-      await notesService.enqueueSearchEnrichmentByRelPath(relPath, 'save');
-    } catch (error) {
-      console.warn('MAIN: Failed to enqueue search enrichment after save:', error.message);
-    }
     recentInternalSaves.set(fullPath, Date.now());
     console.log('MAIN: Internal save completed for:', fullPath);
     return result;
