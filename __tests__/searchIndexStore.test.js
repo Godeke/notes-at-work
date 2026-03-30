@@ -2,6 +2,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const IndexManager = require('../src/indexManager');
 const SearchIndexStoreJson = require('../src/searchIndexStoreJson');
+const SearchIndexStoreSqlite = require('../src/searchIndexStoreSqlite');
 
 describe('search index store', () => {
   const base = path.join(process.cwd(), 'tmp-search-index-store');
@@ -30,6 +31,23 @@ describe('search index store', () => {
     await store.save(state);
 
     await expect(fs.access(path.join(indexes, 'search_documents.json'))).resolves.toBeUndefined();
+    await expect(store.load()).resolves.toEqual(state);
+  });
+
+  test('sqlite store round-trips search state', async () => {
+    const store = new SearchIndexStoreSqlite({
+      dbPath: path.join(indexes, 'search_index.sqlite')
+    });
+    const state = {
+      searchDocuments: { alpha: { path: 'notes/alpha.md', title: 'Alpha' } },
+      searchPostings: { title: { alpha: ['notes/alpha.md'] } },
+      searchEnrichment: { alpha: { summary: 'summary' } },
+      searchChunks: { alpha: [{ chunkId: 'alpha#1', path: 'notes/alpha.md', text: 'Alpha text' }] }
+    };
+
+    await store.save(state);
+
+    await expect(fs.access(path.join(indexes, 'search_index.sqlite'))).resolves.toBeUndefined();
     await expect(store.load()).resolves.toEqual(state);
   });
 
@@ -71,5 +89,32 @@ describe('search index store', () => {
       searchEnrichment: expect.any(Object),
       searchChunks: expect.any(Object)
     }));
+  });
+
+  test('index manager can use sqlite as the configured backend', async () => {
+    const manager = new IndexManager({
+      notes_directory: notes,
+      indexes_directory: indexes,
+      search_index_store_backend: 'sqlite'
+    });
+
+    manager.hydrateSearchState({
+      searchDocuments: { alpha: { slug: 'alpha', path: 'notes/alpha.md', title: 'Alpha', fields: {} } },
+      searchPostings: { title: { alpha: ['notes/alpha.md'] } },
+      searchEnrichment: { alpha: { summary: 'stored summary' } },
+      searchChunks: { alpha: [{ chunkId: 'alpha#1', path: 'notes/alpha.md', text: 'stored chunk' }] }
+    });
+    await manager.saveIndexes();
+
+    const restored = new IndexManager({
+      notes_directory: notes,
+      indexes_directory: indexes,
+      search_index_store_backend: 'sqlite'
+    });
+    await restored.loadIndexes();
+
+    expect(restored.searchDocuments.alpha.title).toBe('Alpha');
+    expect(restored.searchEnrichment.alpha.summary).toBe('stored summary');
+    expect(restored.searchChunks.alpha[0].chunkId).toBe('alpha#1');
   });
 });

@@ -5,6 +5,7 @@ const yaml = require('js-yaml');
 const { buildSearchDocument } = require('./searchDocumentBuilder');
 const { buildSearchChunks } = require('./searchChunkBuilder');
 const SearchIndexStoreJson = require('./searchIndexStoreJson');
+const SearchIndexStoreSqlite = require('./searchIndexStoreSqlite');
 
 class IndexManager {
   constructor(settings) {
@@ -13,11 +14,10 @@ class IndexManager {
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       collection_root: process.cwd(),
       enable_content_hashing: false,
-      search_index_store: null
+      search_index_store: null,
+      search_index_store_backend: 'json'
     }, settings || {});
-    this.searchIndexStore = this.settings.search_index_store || new SearchIndexStoreJson({
-      indexesDirectory: this.settings.indexes_directory
-    });
+    this.searchIndexStore = this.settings.search_index_store || this.createSearchIndexStore();
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
     this.noteTokens = {}; // slug -> array of tokens contributed by that note
@@ -81,6 +81,18 @@ class IndexManager {
     this.searchPostings = state.searchPostings || {};
     this.searchEnrichment = state.searchEnrichment || {};
     this.searchChunks = state.searchChunks || {};
+  }
+
+  createSearchIndexStore() {
+    if (this.settings.search_index_store_backend === 'sqlite') {
+      return new SearchIndexStoreSqlite({
+        dbPath: path.join(this.settings.indexes_directory, 'search_index.sqlite')
+      });
+    }
+
+    return new SearchIndexStoreJson({
+      indexesDirectory: this.settings.indexes_directory
+    });
   }
 
   bumpSearchPostingsVersion() {
