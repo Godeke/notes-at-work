@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const yaml = require('js-yaml');
 const { buildSearchDocument } = require('./searchDocumentBuilder');
 const { buildSearchChunks } = require('./searchChunkBuilder');
+const SearchIndexStoreJson = require('./searchIndexStoreJson');
 
 class IndexManager {
   constructor(settings) {
@@ -11,8 +12,12 @@ class IndexManager {
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       collection_root: process.cwd(),
-      enable_content_hashing: false
+      enable_content_hashing: false,
+      search_index_store: null
     }, settings || {});
+    this.searchIndexStore = this.settings.search_index_store || new SearchIndexStoreJson({
+      indexesDirectory: this.settings.indexes_directory
+    });
     this.titleIndex = {}; // slug -> path
     this.contentIndex = {}; // token -> [paths]
     this.noteTokens = {}; // slug -> array of tokens contributed by that note
@@ -62,6 +67,22 @@ class IndexManager {
     this.searchChunks = cloned.searchChunks || {};
   }
 
+  getSearchState() {
+    return {
+      searchDocuments: this.searchDocuments,
+      searchPostings: this.searchPostings,
+      searchEnrichment: this.searchEnrichment,
+      searchChunks: this.searchChunks
+    };
+  }
+
+  hydrateSearchState(state = {}) {
+    this.searchDocuments = state.searchDocuments || {};
+    this.searchPostings = state.searchPostings || {};
+    this.searchEnrichment = state.searchEnrichment || {};
+    this.searchChunks = state.searchChunks || {};
+  }
+
   bumpSearchPostingsVersion() {
     this.searchPostingsVersion += 1;
   }
@@ -91,30 +112,7 @@ class IndexManager {
     } catch (e) {
       this.noteTokens = {};
     }
-    try {
-      const sdi = await fs.readFile(path.join(this.settings.indexes_directory, 'search_documents.json'), 'utf8');
-      this.searchDocuments = JSON.parse(sdi);
-    } catch (e) {
-      this.searchDocuments = {};
-    }
-    try {
-      const spi = await fs.readFile(path.join(this.settings.indexes_directory, 'search_postings.json'), 'utf8');
-      this.searchPostings = JSON.parse(spi);
-    } catch (e) {
-      this.searchPostings = {};
-    }
-    try {
-      const sei = await fs.readFile(path.join(this.settings.indexes_directory, 'search_enrichment.json'), 'utf8');
-      this.searchEnrichment = JSON.parse(sei);
-    } catch (e) {
-      this.searchEnrichment = {};
-    }
-    try {
-      const sci = await fs.readFile(path.join(this.settings.indexes_directory, 'search_chunks.json'), 'utf8');
-      this.searchChunks = JSON.parse(sci);
-    } catch (e) {
-      this.searchChunks = {};
-    }
+    this.hydrateSearchState(await this.searchIndexStore.load());
     
     // Load the fast backlinks structures
     try {
@@ -219,10 +217,7 @@ class IndexManager {
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), JSON.stringify(this.noteTokens, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'search_documents.json'), JSON.stringify(this.searchDocuments, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'search_postings.json'), JSON.stringify(this.searchPostings, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'search_enrichment.json'), JSON.stringify(this.searchEnrichment, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'search_chunks.json'), JSON.stringify(this.searchChunks, null, 2), 'utf8'),
+      this.searchIndexStore.save(this.getSearchState()),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
