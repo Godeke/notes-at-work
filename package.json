@@ -10,6 +10,7 @@
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",
+    "benchmark:search": "node scripts/search-benchmark.js",
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
     "dev": "electron .",
