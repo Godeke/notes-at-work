@@ -123,6 +123,17 @@ test('global search can open a matching note from the modal', async ({ page, cre
   expect(uiState.editorContent).toContain('pod routing');
 });
 
+test('global search renders note-type badges for results', async ({ page, createNote }) => {
+  await createNote('SQL Scratchpad', '```sql\nselect id, name from accounts;\n```');
+
+  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.locator('#globalSearchInput').fill('accounts');
+
+  const resultButton = page.locator('.search-result-item').first();
+  await expect(resultButton).toBeVisible();
+  await expect(resultButton.locator('.search-result-badge.note-type')).toHaveText('code');
+});
+
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());
   const notes = response.notes || [];

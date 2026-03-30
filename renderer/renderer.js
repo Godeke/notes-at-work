@@ -1979,12 +1979,22 @@ window.addEventListener('DOMContentLoaded', () => {
 
     globalSearchResults.innerHTML = '';
     globalSearchItems.forEach((item, index) => {
+      const badges = [];
+      if (item.noteType) {
+        badges.push(`<span class="search-result-badge note-type">${escapeHtml(item.noteType)}</span>`);
+      }
+      if (item.usedEnrichment) {
+        badges.push('<span class="search-result-badge enrichment">Enriched</span>');
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `search-result-item${index === globalSearchActiveIndex ? ' active' : ''}`;
       btn.dataset.searchIndex = String(index);
       btn.innerHTML = `
-        <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
+        <div class="search-result-heading">
+          <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
+          <div class="search-result-badges">${badges.join('')}</div>
+        </div>
         <div class="search-result-reason">${escapeHtml(item.explanation || '')}</div>
         <div class="search-result-snippet">${escapeHtml(item.snippet || '')}</div>
       `;

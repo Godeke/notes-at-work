@@ -31,6 +31,8 @@ class SearchManager {
           title: document.title,
           snippet: this.buildSnippet(document, analysis, ranking),
           matchType: ranking.matchType,
+          noteType: document.noteType || 'mixed',
+          usedEnrichment: !!ranking.usedEnrichment,
           explanation: this.humanizeExplanation(ranking.explanation, ranking),
           score: ranking.score,
           matchedTerms: ranking.matchedTerms
