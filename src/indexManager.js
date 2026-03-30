@@ -24,6 +24,7 @@ class IndexManager {
     this.searchDocuments = {}; // slug -> structured search document
     this.searchPostings = {}; // field -> token -> [paths]
     this.searchPostingsVersion = 0;
+    this.searchStateVersion = 0;
     this.searchEnrichment = {}; // slug -> optional background-produced metadata
     this.searchChunks = {}; // slug -> chunk metadata for optional semantic retrieval
     
@@ -42,6 +43,7 @@ class IndexManager {
       searchDocuments: this.searchDocuments,
       searchPostings: this.searchPostings,
       searchPostingsVersion: this.searchPostingsVersion,
+      searchStateVersion: this.searchStateVersion,
       searchEnrichment: this.searchEnrichment,
       searchChunks: this.searchChunks,
       forwardLinks: this.forwardLinks,
@@ -63,6 +65,7 @@ class IndexManager {
     this.taskIndex = cloned.taskIndex || {};
     this.noteFreshness = cloned.noteFreshness || {};
     this.searchPostingsVersion = Number(cloned.searchPostingsVersion || 0);
+    this.searchStateVersion = Number(cloned.searchStateVersion || 0);
     this.searchEnrichment = cloned.searchEnrichment || {};
     this.searchChunks = cloned.searchChunks || {};
   }
@@ -81,6 +84,7 @@ class IndexManager {
     this.searchPostings = state.searchPostings || {};
     this.searchEnrichment = state.searchEnrichment || {};
     this.searchChunks = state.searchChunks || {};
+    this.bumpSearchStateVersion();
   }
 
   createSearchIndexStore() {
@@ -97,6 +101,10 @@ class IndexManager {
 
   bumpSearchPostingsVersion() {
     this.searchPostingsVersion += 1;
+  }
+
+  bumpSearchStateVersion() {
+    this.searchStateVersion += 1;
   }
 
   async ensureDirs() {
@@ -333,6 +341,7 @@ class IndexManager {
     delete this.searchEnrichment[slug];
     delete this.searchChunks[slug];
     this.bumpSearchPostingsVersion();
+    this.bumpSearchStateVersion();
   }
 
   applySearchEnrichment(notePathOrSlug, enrichment) {
@@ -344,6 +353,7 @@ class IndexManager {
       ...(this.searchEnrichment[slug] || {}),
       ...(enrichment || {})
     };
+    this.bumpSearchStateVersion();
   }
 
   upsertSearchDocument(notePath, title, content, metadata = {}, stat = null) {
@@ -397,6 +407,7 @@ class IndexManager {
       this.setNoteFreshness(notePath, stat, title, content);
     }
     this.bumpSearchPostingsVersion();
+    this.bumpSearchStateVersion();
   }
 
   addToIndex(notePath, title, content, stat = null, metadata = {}) {
@@ -469,6 +480,7 @@ class IndexManager {
     this.searchPostings = {};
     this.searchEnrichment = {};
     this.searchChunks = {};
+    this.bumpSearchStateVersion();
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};

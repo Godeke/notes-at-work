@@ -125,6 +125,36 @@ function buildSearchDocument({
     ...extractExactTerms(commandText),
     ...extractExactTerms(codeText)
   ]);
+  const searchView = {
+    lowerTitle: String(title || slug).toLowerCase(),
+    lowerContent: plainContent.toLowerCase(),
+    lowerHeadings: headings.map(heading => String(heading || '').toLowerCase()),
+    lowerTasks: normalizedTasks.map(task => String(task.text || '').toLowerCase()),
+    lowerLinks: normalizedLinks.map(link => String(link || '').toLowerCase()),
+    lowerCommands: commandLines.map(line => String(line || '').toLowerCase()),
+    lowerCodeBlocks: codeBlocks.map(block => String(block.text || '').toLowerCase()),
+    lexicalTerms: uniqueTerms([
+      ...normalizeTextToTerms(title),
+      ...normalizeTextToTerms(plainContent),
+      ...normalizeTextToTerms(headings.join('\n')),
+      ...normalizeTextToTerms(tagValues.join('\n')),
+      ...normalizeTextToTerms(linkText),
+      ...normalizeTextToTerms(taskText),
+      ...normalizeTextToTerms(commandText),
+      ...normalizeTextToTerms(codeText),
+      ...identifierTerms
+    ]),
+    rawFieldValues: {
+      title: String(title || slug).toLowerCase(),
+      body: plainContent.toLowerCase(),
+      heading: headings.map(heading => String(heading || '').toLowerCase()).join('\n'),
+      task: normalizedTasks.map(task => String(task.text || '').toLowerCase()).join('\n'),
+      link: normalizedLinks.map(link => String(link || '').toLowerCase()).join('\n'),
+      command: commandLines.map(line => String(line || '').toLowerCase()).join('\n'),
+      code: codeBlocks.map(block => String(block.text || '').toLowerCase()).join('\n'),
+      identifier: identifierTerms.join('\n').toLowerCase()
+    }
+  };
 
   return {
     slug,
@@ -149,7 +179,8 @@ function buildSearchDocument({
       commandTerms: normalizeTextToTerms(commandText),
       codeTerms: normalizeTextToTerms(codeText),
       identifierTerms
-    }
+    },
+    searchView
   };
 }
 

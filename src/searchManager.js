@@ -13,6 +13,12 @@ class SearchManager {
     });
     this.fuzzyBucketCache = null;
     this.fuzzyBucketVersion = null;
+    this.postingLookupCache = null;
+    this.postingLookupVersion = null;
+    this.documentPathCache = null;
+    this.documentPathCacheVersion = null;
+    this.enrichmentPathCache = null;
+    this.enrichmentPathCacheVersion = null;
   }
 
   async search(query) {
@@ -57,22 +63,57 @@ class SearchManager {
   }
 
   getSearchableNotePaths() {
-    return Array.from(new Set(Object.keys(this.indexManager.searchDocuments || {})));
+    return Array.from(this.getDocumentPathCache().keys());
+  }
+
+  getSearchStateVersion() {
+    return Number(this.indexManager.searchStateVersion || this.indexManager.searchPostingsVersion || 0);
+  }
+
+  getDocumentPathCache() {
+    const version = this.getSearchStateVersion();
+    if (this.documentPathCache && this.documentPathCacheVersion === version) {
+      return this.documentPathCache;
+    }
+
+    this.documentPathCache = new Map();
+    Object.values(this.indexManager.searchDocuments || {}).forEach((document) => {
+      if (document && document.path) {
+        this.documentPathCache.set(document.path, document);
+      }
+    });
+    this.documentPathCacheVersion = version;
+    return this.documentPathCache;
+  }
+
+  getEnrichmentPathCache() {
+    const version = this.getSearchStateVersion();
+    if (this.enrichmentPathCache && this.enrichmentPathCacheVersion === version) {
+      return this.enrichmentPathCache;
+    }
+
+    const documentCache = this.getDocumentPathCache();
+    this.enrichmentPathCache = new Map();
+    documentCache.forEach((document, candidatePath) => {
+      const slug = document.slug || String(candidatePath || '').split('/').pop().replace(/\.md$/i, '');
+      if (!slug) return;
+      const enrichment = this.indexManager.searchEnrichment
+        ? this.indexManager.searchEnrichment[slug] || null
+        : null;
+      if (enrichment) {
+        this.enrichmentPathCache.set(candidatePath, enrichment);
+      }
+    });
+    this.enrichmentPathCacheVersion = version;
+    return this.enrichmentPathCache;
   }
 
   findDocumentByPath(candidatePath) {
-    const documents = Object.values(this.indexManager.searchDocuments || {});
-    return documents.find(document => document && document.path === candidatePath) || null;
+    return this.getDocumentPathCache().get(candidatePath) || null;
   }
 
   findEnrichmentByPath(candidatePath) {
-    const document = this.findDocumentByPath(candidatePath);
-    if (!document) return null;
-    const slug = document.slug || String(candidatePath || '').split('/').pop().replace(/\.md$/i, '');
-    if (!slug) return null;
-    return this.indexManager.searchEnrichment
-      ? this.indexManager.searchEnrichment[slug] || null
-      : null;
+    return this.getEnrichmentPathCache().get(candidatePath) || null;
   }
 
   ensureFuzzyBucketCache() {
@@ -105,9 +146,100 @@ class SearchManager {
     return buckets;
   }
 
+  ensurePostingLookupCache() {
+    const version = Number(this.indexManager.searchPostingsVersion || 0);
+    if (this.postingLookupCache && this.postingLookupVersion === version) {
+      return this.postingLookupCache;
+    }
+
+    const lookups = {};
+    for (const [field, fieldPostings] of Object.entries(this.indexManager.searchPostings || {})) {
+      const sortedTerms = Object.keys(fieldPostings || {})
+        .filter(Boolean)
+        .sort();
+      const trigramIndex = {};
+
+      sortedTerms.forEach((term) => {
+        this.buildTrigrams(term).forEach((gram) => {
+          if (!trigramIndex[gram]) trigramIndex[gram] = [];
+          trigramIndex[gram].push(term);
+        });
+      });
+
+      lookups[field] = {
+        sortedTerms,
+        trigramIndex
+      };
+    }
+
+    this.postingLookupCache = lookups;
+    this.postingLookupVersion = version;
+    return lookups;
+  }
+
+  lowerBound(values, target) {
+    let low = 0;
+    let high = values.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (values[mid] < target) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
+  buildTrigrams(term) {
+    const normalized = String(term || '');
+    if (normalized.length < 3) return [];
+    const grams = [];
+    for (let index = 0; index <= normalized.length - 3; index += 1) {
+      grams.push(normalized.slice(index, index + 3));
+    }
+    return Array.from(new Set(grams));
+  }
+
+  getPrefixTerms(sortedTerms, term) {
+    if (!term || !Array.isArray(sortedTerms) || sortedTerms.length === 0) return [];
+    const start = this.lowerBound(sortedTerms, term);
+    const matches = [];
+    for (let index = start; index < sortedTerms.length; index += 1) {
+      const candidate = sortedTerms[index];
+      if (!candidate.startsWith(term)) break;
+      matches.push(candidate);
+    }
+    return matches;
+  }
+
+  getSubstringTerms(trigramIndex, term) {
+    if (!term || term.length < 4 || !trigramIndex) return [];
+
+    const grams = this.buildTrigrams(term);
+    if (grams.length === 0) return [];
+
+    const buckets = grams
+      .map(gram => trigramIndex[gram] || [])
+      .filter(bucket => Array.isArray(bucket) && bucket.length > 0)
+      .sort((left, right) => left.length - right.length);
+
+    if (buckets.length !== grams.length) return [];
+
+    let candidates = buckets[0];
+    for (let index = 1; index < buckets.length; index += 1) {
+      const bucketSet = new Set(buckets[index]);
+      candidates = candidates.filter(candidate => bucketSet.has(candidate));
+      if (candidates.length === 0) return [];
+    }
+
+    return candidates.filter(candidate => candidate.includes(term));
+  }
+
   getCandidateInfo(analysis) {
     const postings = this.indexManager.searchPostings || {};
     const fuzzyBuckets = this.ensureFuzzyBucketCache();
+    const postingLookups = this.ensurePostingLookupCache();
     const semanticCandidates = this.semanticRetriever.retrieve(analysis, this.indexManager);
     const candidates = new Map();
 
@@ -121,12 +253,28 @@ class SearchManager {
 
     const collect = (field, term) => {
       const fieldPostings = postings[field] || {};
-      for (const [postedTerm, paths] of Object.entries(fieldPostings)) {
-        if (!postedTerm || !Array.isArray(paths)) continue;
-        if (postedTerm === term || postedTerm.startsWith(term) || (term.length >= 4 && postedTerm.includes(term))) {
-          paths.forEach(candidatePath => markCandidate(candidatePath));
-        }
+      const lookup = postingLookups[field] || {};
+      const matchedTerms = new Set();
+
+      if (Array.isArray(fieldPostings[term])) {
+        matchedTerms.add(term);
       }
+
+      this.getPrefixTerms(lookup.sortedTerms || [], term)
+        .forEach(postedTerm => matchedTerms.add(postedTerm));
+
+      this.getSubstringTerms(lookup.trigramIndex || {}, term)
+        .forEach((postedTerm) => {
+          if (postedTerm !== term && !postedTerm.startsWith(term)) {
+            matchedTerms.add(postedTerm);
+          }
+        });
+
+      matchedTerms.forEach((postedTerm) => {
+        const paths = fieldPostings[postedTerm];
+        if (!Array.isArray(paths)) return;
+        paths.forEach(candidatePath => markCandidate(candidatePath));
+      });
     };
 
     const collectFuzzy = (field, term) => {
@@ -232,7 +380,7 @@ class SearchManager {
     });
 
     if (candidates.size === 0) {
-      Object.values(this.indexManager.searchDocuments || {}).forEach(document => {
+      this.getDocumentPathCache().forEach((document) => {
         if (document && document.path) {
           markCandidate(document.path);
         }

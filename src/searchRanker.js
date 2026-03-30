@@ -5,45 +5,58 @@ class SearchRanker {
     if (!document || !analysis || !analysis.raw) return null;
 
     const enrichment = options.enrichment || {};
-    const title = String(document.title || '');
-    const lowerTitle = title.toLowerCase();
-    const lowerContent = String(document.plainContent || '').toLowerCase();
-    const lowerHeadings = (document.headings || []).map(heading => heading.toLowerCase());
-    const lowerTasks = (document.tasks || []).map(task => task.toLowerCase());
-    const lowerLinks = (document.links || []).map(link => link.toLowerCase());
-    const lowerCommands = (document.commandLines || []).map(line => line.toLowerCase());
-    const lowerCodeBlocks = (document.codeBlocks || []).map(block => String(block.text || '').toLowerCase());
+    const searchView = document.searchView || {};
+    const lowerTitle = String(searchView.lowerTitle || document.title || '').toLowerCase();
+    const lowerContent = String(searchView.lowerContent || document.plainContent || '').toLowerCase();
+    const lowerHeadings = Array.isArray(searchView.lowerHeadings)
+      ? searchView.lowerHeadings
+      : (document.headings || []).map(heading => String(heading || '').toLowerCase());
+    const lowerTasks = Array.isArray(searchView.lowerTasks)
+      ? searchView.lowerTasks
+      : (document.tasks || []).map(task => String(task || '').toLowerCase());
+    const lowerLinks = Array.isArray(searchView.lowerLinks)
+      ? searchView.lowerLinks
+      : (document.links || []).map(link => String(link || '').toLowerCase());
+    const lowerCommands = Array.isArray(searchView.lowerCommands)
+      ? searchView.lowerCommands
+      : (document.commandLines || []).map(line => String(line || '').toLowerCase());
+    const lowerCodeBlocks = Array.isArray(searchView.lowerCodeBlocks)
+      ? searchView.lowerCodeBlocks
+      : (document.codeBlocks || []).map(block => String(block.text || '').toLowerCase());
 
     const fields = document.fields || {};
     const termSources = {
-      title: new Set(fields.titleTerms || []),
-      body: new Set(fields.bodyTerms || []),
-      heading: new Set(fields.headingTerms || []),
-      tag: new Set(fields.tagTerms || []),
-      link: new Set(fields.linkTerms || []),
-      task: new Set(fields.taskTerms || []),
-      command: new Set(fields.commandTerms || []),
-      code: new Set(fields.codeTerms || []),
-      identifier: new Set(fields.identifierTerms || [])
+      title: fields.titleTerms || [],
+      body: fields.bodyTerms || [],
+      heading: fields.headingTerms || [],
+      tag: fields.tagTerms || [],
+      link: fields.linkTerms || [],
+      task: fields.taskTerms || [],
+      command: fields.commandTerms || [],
+      code: fields.codeTerms || [],
+      identifier: fields.identifierTerms || []
     };
     const enrichmentSources = {
-      alias: new Set((enrichment.aliases || []).map(value => String(value || '').toLowerCase())),
-      keyword: new Set((enrichment.keywords || []).map(value => String(value || '').toLowerCase())),
-      summary: new Set(enrichment.summary ? [String(enrichment.summary).toLowerCase()] : [])
+      alias: (enrichment.aliases || []).map(value => String(value || '').toLowerCase()),
+      keyword: (enrichment.keywords || []).map(value => String(value || '').toLowerCase()),
+      summary: enrichment.summary ? [String(enrichment.summary).toLowerCase()] : []
     };
-    const lexicalTerms = Object.values(termSources).flatMap(set => Array.from(set || []));
+    const lexicalTerms = Array.isArray(searchView.lexicalTerms)
+      ? searchView.lexicalTerms
+      : Object.values(termSources).flatMap(values => values || []);
+    const cachedRawFieldValues = searchView.rawFieldValues || {};
     const rawFieldValues = {
-      title: lowerTitle,
-      body: lowerContent,
-      heading: lowerHeadings.join('\n'),
-      task: lowerTasks.join('\n'),
-      link: lowerLinks.join('\n'),
-      command: lowerCommands.join('\n'),
-      code: lowerCodeBlocks.join('\n'),
-      identifier: (fields.identifierTerms || []).join('\n').toLowerCase(),
-      alias: Array.from(enrichmentSources.alias).join('\n'),
-      keyword: Array.from(enrichmentSources.keyword).join('\n'),
-      summary: Array.from(enrichmentSources.summary).join('\n')
+      title: String(cachedRawFieldValues.title || lowerTitle),
+      body: String(cachedRawFieldValues.body || lowerContent),
+      heading: String(cachedRawFieldValues.heading || lowerHeadings.join('\n')),
+      task: String(cachedRawFieldValues.task || lowerTasks.join('\n')),
+      link: String(cachedRawFieldValues.link || lowerLinks.join('\n')),
+      command: String(cachedRawFieldValues.command || lowerCommands.join('\n')),
+      code: String(cachedRawFieldValues.code || lowerCodeBlocks.join('\n')),
+      identifier: String(cachedRawFieldValues.identifier || (fields.identifierTerms || []).join('\n').toLowerCase()),
+      alias: enrichmentSources.alias.join('\n'),
+      keyword: enrichmentSources.keyword.join('\n'),
+      summary: enrichmentSources.summary.join('\n')
     };
 
     let score = 0;
@@ -102,7 +115,7 @@ class SearchRanker {
     const substringMinimumLength = 4;
 
     const findFieldMatch = (sourceMap, field, term) => {
-      const values = Array.from(sourceMap[field] || []);
+      const values = sourceMap[field] || [];
       const exactValue = values.find(value => value === term);
       if (exactValue) return { kind: 'exact', value: exactValue };
 

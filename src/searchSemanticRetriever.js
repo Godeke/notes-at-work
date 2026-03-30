@@ -8,6 +8,8 @@ class SearchSemanticRetriever {
       maxResults: 8,
       proseNoteTypes: new Set(['prose', 'mixed'])
     }, options);
+    this.chunkCache = null;
+    this.chunkCacheVersion = null;
   }
 
   isEnabled() {
@@ -26,7 +28,15 @@ class SearchSemanticRetriever {
   }
 
   getAllChunks(indexManager) {
-    return Object.values(indexManager.searchChunks || {}).flatMap(chunks => Array.isArray(chunks) ? chunks : []);
+    const version = Number(indexManager.searchStateVersion || indexManager.searchPostingsVersion || 0);
+    if (this.chunkCache && this.chunkCacheVersion === version) {
+      return this.chunkCache;
+    }
+
+    this.chunkCache = Object.values(indexManager.searchChunks || {})
+      .flatMap(chunks => Array.isArray(chunks) ? chunks : []);
+    this.chunkCacheVersion = version;
+    return this.chunkCache;
   }
 
   retrieve(analysis, indexManager) {
