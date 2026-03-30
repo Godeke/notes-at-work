@@ -153,7 +153,7 @@ async function createWindow() {
       const validation = await configManager.validateCollection(currentCollection);
       if (validation.valid) {
         const collectionPaths = configManager.getCollectionPaths(currentCollection);
-        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true });
+        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
       } else {
         console.warn('MAIN: Current collection invalid:', validation.error);
         notesService = await initializeDefaultCollection();
@@ -208,7 +208,7 @@ async function initializeDefaultCollection() {
     if (app.isPackaged) {
       await configManager.initializeCollection(packagedDefaultCollectionPath);
       await configManager.setCurrentCollection(packagedDefaultCollectionPath);
-      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true });
+      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true, enable_search_semantics: true });
     }
 
     // Check if this is the original project structure (has data/notes already)
@@ -223,19 +223,20 @@ async function initializeDefaultCollection() {
         notes_directory: originalNotesPath,
         indexes_directory: path.join(defaultPath, 'data', 'indexes'),
         attachments_directory: path.join(defaultPath, 'data', 'attachments'),
-        enable_search_enrichment: true
+        enable_search_enrichment: true,
+        enable_search_semantics: true
       });
     } catch (accessError) {
       // Original structure doesn't exist, treat as a new collection
       console.log('MAIN: Treating as new collection');
       await configManager.setCurrentCollection(defaultPath);
       const collectionPaths = configManager.getCollectionPaths(defaultPath);
-      return new NotesService({ ...collectionPaths, enable_search_enrichment: true });
+      return new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
     }
   } catch (error) {
     console.error('MAIN: Failed to initialize default collection:', error);
     // Fallback to original behavior
-    return new NotesService({ enable_search_enrichment: true });
+    return new NotesService({ enable_search_enrichment: true, enable_search_semantics: true });
   }
 }
 
@@ -485,7 +486,7 @@ async function openCollection(collectionPath) {
 
     // Create new NotesService with the collection paths
     const collectionPaths = configManager.getCollectionPaths(collectionPath);
-    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true });
+    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
     await notesService.initialize();
 
     // Update menu to reflect new recent collections

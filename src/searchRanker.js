@@ -160,6 +160,19 @@ class SearchRanker {
         });
       }
 
+      if (!matched && options.semanticMatch && Array.isArray(options.semanticMatch.matchedTerms)) {
+        if (options.semanticMatch.matchedTerms.includes(term)) {
+          addSignal(
+            'semantic',
+            3 + Math.min(Number(options.semanticMatch.score || 0), 9) / 3,
+            term,
+            'semantic',
+            options.semanticMatch.text || options.semanticMatch.heading || term
+          );
+          matched = true;
+        }
+      }
+
       if (!matched) return null;
     }
 

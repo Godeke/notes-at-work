@@ -1,12 +1,16 @@
 const { analyzeQuery } = require('./searchQueryAnalyzer');
 const SearchRanker = require('./searchRanker');
+const SearchSemanticRetriever = require('./searchSemanticRetriever');
 const { boundedLevenshtein } = require('./searchTextUtils');
 
 class SearchManager {
-  constructor(indexManager, fileManager) {
+  constructor(indexManager, fileManager, options = {}) {
     this.indexManager = indexManager;
     this.fileManager = fileManager;
     this.ranker = new SearchRanker();
+    this.semanticRetriever = new SearchSemanticRetriever({
+      enabled: !!options.enableSemanticSearch
+    });
     this.fuzzyBucketCache = null;
     this.fuzzyBucketVersion = null;
   }
@@ -104,12 +108,14 @@ class SearchManager {
   getCandidateInfo(analysis) {
     const postings = this.indexManager.searchPostings || {};
     const fuzzyBuckets = this.ensureFuzzyBucketCache();
+    const semanticCandidates = this.semanticRetriever.retrieve(analysis, this.indexManager);
     const candidates = new Map();
 
     const markCandidate = (candidatePath, meta = {}) => {
-      const current = candidates.get(candidatePath) || { fuzzyMatched: false };
+      const current = candidates.get(candidatePath) || { fuzzyMatched: false, semanticMatch: null };
       candidates.set(candidatePath, {
-        fuzzyMatched: current.fuzzyMatched || !!meta.fuzzyMatched
+        fuzzyMatched: current.fuzzyMatched || !!meta.fuzzyMatched,
+        semanticMatch: meta.semanticMatch || current.semanticMatch || null
       });
     };
 
@@ -221,6 +227,10 @@ class SearchManager {
       collectEnrichment();
     }
 
+    semanticCandidates.forEach((semanticMatch, candidatePath) => {
+      markCandidate(candidatePath, { semanticMatch });
+    });
+
     if (candidates.size === 0) {
       Object.values(this.indexManager.searchDocuments || {}).forEach(document => {
         if (document && document.path) {
@@ -312,7 +322,8 @@ class SearchManager {
       'fuzzy phrase command': 'Fuzzy command match',
       'fuzzy phrase code': 'Fuzzy code match',
       'fuzzy phrase identifier': 'Fuzzy identifier match',
-      'fuzzy exactish identifier': 'Fuzzy identifier match'
+      'fuzzy exactish identifier': 'Fuzzy identifier match',
+      'semantic semantic': 'Semantic section match'
     };
     const humanized = mapped[normalized] || normalized;
     if (ranking.usedEnrichment && !['alias', 'keyword', 'summary'].includes(ranking.matchType)) {
@@ -362,6 +373,10 @@ class SearchManager {
       }) || document.codeBlocks[0];
       const code = String(matchedBlock.text || '').replace(/\s+/g, ' ').trim();
       return code.length > 140 ? `${code.slice(0, 140)}...` : code;
+    }
+    if (bestField === 'semantic' && ranking && ranking.matchValue) {
+      const semanticText = String(ranking.matchValue || '').replace(/\s+/g, ' ').trim();
+      return semanticText.length > 180 ? `${semanticText.slice(0, 180)}...` : semanticText;
     }
     const enrichment = this.indexManager.searchEnrichment
       ? this.findEnrichmentByPath(document.path) || null

@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const yaml = require('js-yaml');
 const { buildSearchDocument } = require('./searchDocumentBuilder');
+const { buildSearchChunks } = require('./searchChunkBuilder');
 
 class IndexManager {
   constructor(settings) {
@@ -19,6 +20,7 @@ class IndexManager {
     this.searchPostings = {}; // field -> token -> [paths]
     this.searchPostingsVersion = 0;
     this.searchEnrichment = {}; // slug -> optional background-produced metadata
+    this.searchChunks = {}; // slug -> chunk metadata for optional semantic retrieval
     
     // Fast and reliable backlinks data structures
     this.forwardLinks = {}; // page_name -> array of forward linked page names
@@ -36,6 +38,7 @@ class IndexManager {
       searchPostings: this.searchPostings,
       searchPostingsVersion: this.searchPostingsVersion,
       searchEnrichment: this.searchEnrichment,
+      searchChunks: this.searchChunks,
       forwardLinks: this.forwardLinks,
       backLinks: this.backLinks,
       taskIndex: this.taskIndex,
@@ -56,6 +59,7 @@ class IndexManager {
     this.noteFreshness = cloned.noteFreshness || {};
     this.searchPostingsVersion = Number(cloned.searchPostingsVersion || 0);
     this.searchEnrichment = cloned.searchEnrichment || {};
+    this.searchChunks = cloned.searchChunks || {};
   }
 
   bumpSearchPostingsVersion() {
@@ -104,6 +108,12 @@ class IndexManager {
       this.searchEnrichment = JSON.parse(sei);
     } catch (e) {
       this.searchEnrichment = {};
+    }
+    try {
+      const sci = await fs.readFile(path.join(this.settings.indexes_directory, 'search_chunks.json'), 'utf8');
+      this.searchChunks = JSON.parse(sci);
+    } catch (e) {
+      this.searchChunks = {};
     }
     
     // Load the fast backlinks structures
@@ -212,6 +222,7 @@ class IndexManager {
       fs.writeFile(path.join(this.settings.indexes_directory, 'search_documents.json'), JSON.stringify(this.searchDocuments, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'search_postings.json'), JSON.stringify(this.searchPostings, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'search_enrichment.json'), JSON.stringify(this.searchEnrichment, null, 2), 'utf8'),
+      fs.writeFile(path.join(this.settings.indexes_directory, 'search_chunks.json'), JSON.stringify(this.searchChunks, null, 2), 'utf8'),
       // Save the fast backlinks structures
       fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
       fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
@@ -313,6 +324,7 @@ class IndexManager {
 
     delete this.searchDocuments[slug];
     delete this.searchEnrichment[slug];
+    delete this.searchChunks[slug];
     this.bumpSearchPostingsVersion();
   }
 
@@ -343,6 +355,13 @@ class IndexManager {
 
     this.searchDocuments[slug] = document;
     const relPath = document.path;
+    this.searchChunks[slug] = buildSearchChunks({
+      slug,
+      path: relPath,
+      title: document.title,
+      content,
+      noteType: document.noteType || 'mixed'
+    });
 
     const fieldMap = {
       title: document.fields.titleTerms,
@@ -442,6 +461,7 @@ class IndexManager {
     this.searchDocuments = {};
     this.searchPostings = {};
     this.searchEnrichment = {};
+    this.searchChunks = {};
     // Initialize fast backlinks structures
     this.forwardLinks = {};
     this.backLinks = {};
@@ -746,14 +766,16 @@ class IndexManager {
   async repairSearchIndexes() {
     const hasDocuments = Object.keys(this.searchDocuments || {}).length > 0;
     const hasPostings = Object.keys(this.searchPostings || {}).length > 0;
+    const hasChunks = Object.keys(this.searchChunks || {}).length > 0;
     const hasNotes = Object.keys(this.titleIndex || {}).length > 0;
 
-    if (!hasNotes || (hasDocuments && hasPostings)) {
+    if (!hasNotes || (hasDocuments && hasPostings && hasChunks)) {
       return;
     }
 
     this.searchDocuments = {};
     this.searchPostings = {};
+    this.searchChunks = {};
 
     for (const relPath of Object.values(this.titleIndex)) {
       try {

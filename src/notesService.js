@@ -32,6 +32,7 @@ class NotesService {
       collection_root: null,
       enable_content_hashing: false,
       enable_search_enrichment: false,
+      enable_search_semantics: false,
       search_enrichment_runner: null
     }, settings);
 
@@ -49,7 +50,9 @@ class NotesService {
       enable_content_hashing: this.settings.enable_content_hashing
     });
     
-    this.searchManager = new SearchManager(this.indexManager, this.fileManager);
+    this.searchManager = new SearchManager(this.indexManager, this.fileManager, {
+      enableSemanticSearch: this.settings.enable_search_semantics !== false
+    });
     this.searchEnrichmentManager = new SearchEnrichmentManager({
       indexManager: this.indexManager,
       saveIndexes: () => this.indexManager.saveIndexes(),
@@ -1209,6 +1212,7 @@ class NotesService {
       searchDocuments: this.indexManager.searchDocuments,
       searchPostings: this.indexManager.searchPostings,
       searchEnrichment: this.indexManager.searchEnrichment,
+      searchChunks: this.indexManager.searchChunks,
       linkGraph: this.indexManager.linkGraph,
       taskIndex: this.indexManager.taskIndex
     };
