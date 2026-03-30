@@ -443,4 +443,123 @@ describe('SearchManager', () => {
     result = await searchManager.search('zeta');
     expect(result.results[0].path).toBe('notes/project-beta.md');
   });
+
+  test('falls back to enrichment aliases when lexical postings have no candidates', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        runbook: {
+          slug: 'prod-runbook',
+          path: 'notes/prod-runbook.md',
+          title: 'Production Runbook',
+          plainContent: 'Operational notes for release day.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['production', 'runbook'],
+            titleExactTerms: ['production', 'runbook'],
+            bodyTerms: ['operational', 'notes', 'for', 'release', 'day'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {},
+      searchEnrichment: {
+        'prod-runbook': {
+          aliases: ['deployment checklist'],
+          keywords: ['release', 'operations'],
+          summary: 'Checklist for deployment day.'
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('deployment checklist');
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].path).toBe('notes/prod-runbook.md');
+    expect(result.results[0].explanation).toBe('Alias phrase match');
+    expect(result.results[0].snippet).toBe('Alias: deployment checklist');
+  });
+
+  test('uses enrichment to complete a partial lexical match without outranking stronger lexical hits', async () => {
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        enriched: {
+          slug: 'release-plan',
+          path: 'notes/release-plan.md',
+          title: 'Release Plan',
+          plainContent: 'This note covers deadlines for the rollout.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['release', 'plan'],
+            titleExactTerms: ['release', 'plan'],
+            bodyTerms: ['this', 'note', 'covers', 'deadlines', 'for', 'the', 'rollout'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        },
+        lexical: {
+          slug: 'deployment-checklist',
+          path: 'notes/deployment-checklist.md',
+          title: 'Deployment Checklist',
+          plainContent: 'Deployment checklist for release day deadlines.',
+          headings: [],
+          tasks: [],
+          links: [],
+          commandLines: [],
+          codeBlocks: [],
+          fields: {
+            titleTerms: ['deployment', 'checklist'],
+            titleExactTerms: ['deployment', 'checklist'],
+            bodyTerms: ['deployment', 'checklist', 'for', 'release', 'day', 'deadlines'],
+            headingTerms: [],
+            tagTerms: [],
+            linkTerms: [],
+            taskTerms: [],
+            commandTerms: [],
+            codeTerms: [],
+            identifierTerms: []
+          }
+        }
+      },
+      searchPostings: {
+        title: {
+          deployment: ['notes/deployment-checklist.md'],
+          checklist: ['notes/deployment-checklist.md']
+        },
+        body: {
+          deadlines: ['notes/release-plan.md', 'notes/deployment-checklist.md']
+        }
+      },
+      searchEnrichment: {
+        'release-plan': {
+          aliases: ['deployment checklist'],
+          keywords: ['rollout', 'milestones'],
+          summary: 'Deadlines and rollout checklist.'
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('deployment deadlines');
+    expect(result.results).toHaveLength(2);
+    expect(result.results[0].path).toBe('notes/deployment-checklist.md');
+    expect(result.results[1].path).toBe('notes/release-plan.md');
+    expect(result.results[1].explanation).toMatch(/with enrichment|Alias|Summary|Keyword/);
+  });
 });

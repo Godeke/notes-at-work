@@ -20,7 +20,10 @@ class SearchManager {
       .map(([candidatePath, meta]) => {
         const document = this.findDocumentByPath(candidatePath);
         if (!document) return null;
-        const ranking = this.ranker.scoreDocument(document, analysis, meta);
+        const ranking = this.ranker.scoreDocument(document, analysis, {
+          ...meta,
+          enrichment: this.findEnrichmentByPath(candidatePath)
+        });
         if (!ranking) return null;
 
         return {
@@ -28,7 +31,7 @@ class SearchManager {
           title: document.title,
           snippet: this.buildSnippet(document, analysis, ranking),
           matchType: ranking.matchType,
-          explanation: this.humanizeExplanation(ranking.explanation),
+          explanation: this.humanizeExplanation(ranking.explanation, ranking),
           score: ranking.score,
           matchedTerms: ranking.matchedTerms
         };
@@ -53,6 +56,16 @@ class SearchManager {
   findDocumentByPath(candidatePath) {
     const documents = Object.values(this.indexManager.searchDocuments || {});
     return documents.find(document => document && document.path === candidatePath) || null;
+  }
+
+  findEnrichmentByPath(candidatePath) {
+    const document = this.findDocumentByPath(candidatePath);
+    if (!document) return null;
+    const slug = document.slug || String(candidatePath || '').split('/').pop().replace(/\.md$/i, '');
+    if (!slug) return null;
+    return this.indexManager.searchEnrichment
+      ? this.indexManager.searchEnrichment[slug] || null
+      : null;
   }
 
   ensureFuzzyBucketCache() {
@@ -144,6 +157,31 @@ class SearchManager {
       }
     };
 
+    const collectEnrichment = () => {
+      Object.entries(this.indexManager.searchEnrichment || {}).forEach(([slug, enrichment]) => {
+        const document = this.indexManager.searchDocuments[slug];
+        if (!document || !document.path || !enrichment) return;
+
+        const aliasText = (enrichment.aliases || []).map(value => String(value || '').toLowerCase());
+        const keywordText = (enrichment.keywords || []).map(value => String(value || '').toLowerCase());
+        const summaryText = String(enrichment.summary || '').toLowerCase();
+        const fields = [aliasText, keywordText];
+        const matches = (analysis.normalizedTerms || []).every((term) => {
+          if (!term) return false;
+          if (summaryText && summaryText.includes(term)) return true;
+          return fields.some(values => values.some(value => (
+            value === term ||
+            value.startsWith(term) ||
+            (term.length >= 4 && value.includes(term))
+          )));
+        });
+
+        if (matches) {
+          markCandidate(document.path, { enrichmentMatched: true });
+        }
+      });
+    };
+
     for (const term of analysis.normalizedTerms || []) {
       collect('title', term);
       collect('body', term);
@@ -177,6 +215,10 @@ class SearchManager {
     }
 
     if (candidates.size === 0) {
+      collectEnrichment();
+    }
+
+    if (candidates.size === 0) {
       Object.values(this.indexManager.searchDocuments || {}).forEach(document => {
         if (document && document.path) {
           markCandidate(document.path);
@@ -187,7 +229,7 @@ class SearchManager {
     return candidates;
   }
 
-  humanizeExplanation(explanation) {
+  humanizeExplanation(explanation, ranking = {}) {
     const value = String(explanation || 'body');
     const normalized = value.replace(/\s+/g, ' ').trim();
     const mapped = {
@@ -199,6 +241,8 @@ class SearchManager {
       'phrase command': 'Command phrase match',
       'phrase code': 'Code phrase match',
       'phrase identifier': 'Identifier phrase match',
+      'phrase alias': 'Alias phrase match',
+      'phrase summary': 'Summary phrase match',
       'exact title': 'Title match',
       'exact body': 'Body match',
       'exact heading': 'Heading match',
@@ -207,6 +251,9 @@ class SearchManager {
       'exact command': 'Command match',
       'exact code': 'Code match',
       'exact identifier': 'Identifier match',
+      'exact alias': 'Alias match',
+      'exact keyword': 'Keyword match',
+      'exact summary': 'Summary match',
       'prefix title': 'Prefix title match',
       'prefix body': 'Prefix body match',
       'prefix heading': 'Prefix heading match',
@@ -215,6 +262,9 @@ class SearchManager {
       'prefix command': 'Prefix command match',
       'prefix code': 'Prefix code match',
       'prefix identifier': 'Prefix identifier match',
+      'prefix alias': 'Prefix alias match',
+      'prefix keyword': 'Prefix keyword match',
+      'prefix summary': 'Prefix summary match',
       'substring title': 'Partial title match',
       'substring body': 'Partial body match',
       'substring heading': 'Partial heading match',
@@ -223,6 +273,9 @@ class SearchManager {
       'substring command': 'Partial command match',
       'substring code': 'Partial code match',
       'substring identifier': 'Partial identifier match',
+      'substring alias': 'Partial alias match',
+      'substring keyword': 'Partial keyword match',
+      'substring summary': 'Partial summary match',
       'exactish identifier': 'Identifier match',
       'fuzzy exact title': 'Fuzzy title match',
       'fuzzy exact body': 'Fuzzy body match',
@@ -258,7 +311,11 @@ class SearchManager {
       'fuzzy phrase identifier': 'Fuzzy identifier match',
       'fuzzy exactish identifier': 'Fuzzy identifier match'
     };
-    return mapped[normalized] || normalized;
+    const humanized = mapped[normalized] || normalized;
+    if (ranking.usedEnrichment && !['alias', 'keyword', 'summary'].includes(ranking.matchType)) {
+      return `${humanized} with enrichment`;
+    }
+    return humanized;
   }
 
   buildSnippet(document, analysis, ranking) {
@@ -294,6 +351,18 @@ class SearchManager {
       }) || document.codeBlocks[0];
       const code = String(matchedBlock.text || '').replace(/\s+/g, ' ').trim();
       return code.length > 140 ? `${code.slice(0, 140)}...` : code;
+    }
+    const enrichment = this.indexManager.searchEnrichment
+      ? this.findEnrichmentByPath(document.path) || null
+      : null;
+    if (bestField === 'alias' && enrichment && Array.isArray(enrichment.aliases) && enrichment.aliases.length > 0) {
+      return findBestLine(enrichment.aliases, value => `Alias: ${value}`);
+    }
+    if (bestField === 'keyword' && enrichment && Array.isArray(enrichment.keywords) && enrichment.keywords.length > 0) {
+      return findBestLine(enrichment.keywords, value => `Keyword: ${value}`);
+    }
+    if (bestField === 'summary' && enrichment && enrichment.summary) {
+      return String(enrichment.summary);
     }
     if (!fallback) return document.title || '';
 
