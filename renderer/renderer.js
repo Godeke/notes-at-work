@@ -598,6 +598,77 @@ window.addEventListener('DOMContentLoaded', () => {
       .replace(/'/g, '&#39;');
   }
 
+  function normalizeHighlightTerms(terms) {
+    if (!Array.isArray(terms)) return [];
+
+    return Array.from(new Set(
+      terms
+        .filter((term) => typeof term === 'string')
+        .map((term) => term.trim())
+        .filter(Boolean)
+        .sort((left, right) => right.length - left.length)
+    ));
+  }
+
+  function findHighlightRanges(text, terms) {
+    const source = String(text || '');
+    const lowerSource = source.toLowerCase();
+    const ranges = [];
+
+    terms.forEach((term) => {
+      const lowerTerm = term.toLowerCase();
+      let searchIndex = 0;
+
+      while (searchIndex < lowerSource.length) {
+        const matchIndex = lowerSource.indexOf(lowerTerm, searchIndex);
+        if (matchIndex === -1) break;
+
+        const start = matchIndex;
+        const end = matchIndex + lowerTerm.length;
+        const overlapsExisting = ranges.some((range) => start < range.end && end > range.start);
+
+        if (!overlapsExisting) {
+          ranges.push({ start, end });
+        }
+
+        searchIndex = matchIndex + Math.max(lowerTerm.length, 1);
+      }
+    });
+
+    return ranges.sort((left, right) => left.start - right.start);
+  }
+
+  function highlightSearchText(text, terms) {
+    const source = String(text || '');
+    const normalizedTerms = normalizeHighlightTerms(terms);
+    if (!source || !normalizedTerms.length) {
+      return escapeHtml(source);
+    }
+
+    const ranges = findHighlightRanges(source, normalizedTerms);
+    if (!ranges.length) {
+      return escapeHtml(source);
+    }
+
+    let cursor = 0;
+    let html = '';
+
+    ranges.forEach((range) => {
+      if (range.start > cursor) {
+        html += escapeHtml(source.slice(cursor, range.start));
+      }
+
+      html += `<mark class="search-result-highlight">${escapeHtml(source.slice(range.start, range.end))}</mark>`;
+      cursor = range.end;
+    });
+
+    if (cursor < source.length) {
+      html += escapeHtml(source.slice(cursor));
+    }
+
+    return html;
+  }
+
   function normalizeFenceLanguage(language) {
     if (!language || typeof language !== 'string') return '';
 
@@ -1980,6 +2051,7 @@ window.addEventListener('DOMContentLoaded', () => {
     globalSearchResults.innerHTML = '';
     globalSearchItems.forEach((item, index) => {
       const badges = [];
+      const highlightTerms = normalizeHighlightTerms(item.matchedTerms);
       if (item.noteType) {
         badges.push(`<span class="search-result-badge note-type">${escapeHtml(item.noteType)}</span>`);
       }
@@ -1998,11 +2070,11 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.dataset.searchIndex = String(index);
       btn.innerHTML = `
         <div class="search-result-heading">
-          <div class="search-result-title">${escapeHtml(item.title || item.path || '')}</div>
+          <div class="search-result-title">${highlightSearchText(item.title || item.path || '', highlightTerms)}</div>
           <div class="search-result-badges">${badges.join('')}</div>
         </div>
         <div class="search-result-reason">${escapeHtml(item.explanation || '')}</div>
-        <div class="search-result-snippet">${escapeHtml(item.snippet || '')}</div>
+        <div class="search-result-snippet">${highlightSearchText(item.snippet || '', highlightTerms)}</div>
       `;
       btn.addEventListener('mouseenter', () => {
         globalSearchActiveIndex = index;

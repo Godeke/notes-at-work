@@ -134,6 +134,18 @@ test('global search renders note-type badges for results', async ({ page, create
   await expect(resultButton.locator('.search-result-badge.note-type')).toHaveText('code');
 });
 
+test('global search highlights matched terms in the title and snippet', async ({ page, createNote }) => {
+  await createNote('Kubernetes Routing Guide', '# Kubernetes Routing Guide\n\nTroubleshoot pod routing across clusters.\n');
+
+  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.locator('#globalSearchInput').fill('routing');
+
+  const resultButton = page.locator('.search-result-item').first();
+  await expect(resultButton).toBeVisible();
+  await expect(resultButton.locator('.search-result-title .search-result-highlight')).toHaveText('Routing');
+  await expect(resultButton.locator('.search-result-snippet .search-result-highlight').first()).toHaveText(/routing/i);
+});
+
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());
   const notes = response.notes || [];
