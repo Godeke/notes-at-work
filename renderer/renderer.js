@@ -1984,7 +1984,13 @@ window.addEventListener('DOMContentLoaded', () => {
         badges.push(`<span class="search-result-badge note-type">${escapeHtml(item.noteType)}</span>`);
       }
       if (item.usedEnrichment) {
-        badges.push('<span class="search-result-badge enrichment">Enriched</span>');
+        const enrichmentLabel = {
+          alias: 'Alias',
+          keyword: 'Keyword',
+          summary: 'Summary',
+          support: 'Enriched'
+        }[item.enrichmentSource || 'support'] || 'Enriched';
+        badges.push(`<span class="search-result-badge enrichment">${escapeHtml(enrichmentLabel)}</span>`);
       }
       const btn = document.createElement('button');
       btn.type = 'button';

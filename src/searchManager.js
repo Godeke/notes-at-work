@@ -33,6 +33,7 @@ class SearchManager {
           matchType: ranking.matchType,
           noteType: document.noteType || 'mixed',
           usedEnrichment: !!ranking.usedEnrichment,
+          enrichmentSource: this.getEnrichmentSource(ranking),
           explanation: this.humanizeExplanation(ranking.explanation, ranking),
           score: ranking.score,
           matchedTerms: ranking.matchedTerms
@@ -318,6 +319,14 @@ class SearchManager {
       return `${humanized} with enrichment`;
     }
     return humanized;
+  }
+
+  getEnrichmentSource(ranking = {}) {
+    if (!ranking.usedEnrichment) return null;
+    if (['alias', 'keyword', 'summary'].includes(ranking.matchType)) {
+      return ranking.matchType;
+    }
+    return 'support';
   }
 
   buildSnippet(document, analysis, ranking) {

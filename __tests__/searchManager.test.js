@@ -488,6 +488,7 @@ describe('SearchManager', () => {
     expect(result.results[0].snippet).toBe('Alias: deployment checklist');
     expect(result.results[0].usedEnrichment).toBe(true);
     expect(result.results[0].noteType).toBe('mixed');
+    expect(result.results[0].enrichmentSource).toBe('alias');
   });
 
   test('uses enrichment to complete a partial lexical match without outranking stronger lexical hits', async () => {
@@ -564,5 +565,6 @@ describe('SearchManager', () => {
     expect(result.results[1].path).toBe('notes/release-plan.md');
     expect(result.results[1].explanation).toMatch(/with enrichment|Alias|Summary|Keyword/);
     expect(result.results[1].usedEnrichment).toBe(true);
+    expect(result.results[1].enrichmentSource).toBe('support');
   });
 });

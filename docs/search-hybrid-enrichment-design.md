@@ -39,9 +39,17 @@ Implemented now:
 - typo recovery is implemented using search-postings-driven fuzzy lookup with an in-memory bucket cache keyed by token length and first character.
 - result snippets are field-aware and prefer the actual matching heading, task, link, command line, or code block when possible.
 
+Additional Phase 2 work now implemented:
+
+- background enrichment runs through a deduping queue and manager
+- enrichment is computed in a worker and applied only if freshness still matches
+- `IndexManager` persists `search_enrichment.json` separately from deterministic indexes
+- ranking can use `aliases`, `keywords`, and `summary` metadata without making lexical search dependent on enrichment
+- search explanations and snippets can reflect enrichment-derived matches
+- the global search UI now surfaces note-type badges and an `Enriched` badge when enrichment contributed
+
 Remaining limitations:
 
-- there is still no background enrichment queue or enrichment storage
 - there is still no semantic retrieval for long-form notes
 - there is no matched-term highlighting in the UI yet
 - stemming, synonym expansion, and concept-level recall are still future work
@@ -592,7 +600,7 @@ data/indexes/
   search_chunks.json
 ```
 
-The current implementation uses the first six files above. `search_enrichment.json` and `search_chunks.json` remain future phases.
+The current implementation uses the first seven files above. `search_chunks.json` remains a future phase.
 
 ## Save and Rebuild Flow
 
@@ -673,10 +681,18 @@ Remaining polish:
 
 ### Phase 2: Background Enrichment
 
-- add enrichment queue and worker
-- add freshness-gated apply logic
-- store summaries, keywords, aliases, and section metadata
-- expose enrichment contribution in result explanations
+Implemented:
+
+- enrichment queue orchestration and worker-backed execution
+- freshness-gated apply logic with stale-job rejection
+- persisted summaries, keywords, aliases, and content-hash tracking in `search_enrichment.json`
+- enrichment-aware ranking, explanations, and snippets
+- UI badges for note type and enrichment contribution in the global search modal
+
+Remaining polish:
+
+- stronger UI affordances for enrichment-specific match sources if users need more explicit distinction between `alias`, `keyword`, and `summary`
+- doc refresh and broader manual relevance review before Phase 2 is considered fully closed
 
 ### Phase 3: Semantic Retrieval
 

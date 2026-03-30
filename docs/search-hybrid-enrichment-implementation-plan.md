@@ -28,15 +28,18 @@ Rules for execution:
 Current status:
 
 - Phase 1 is substantially complete and committed.
+- Phase 2 core enrichment infrastructure is implemented and under test.
 - deterministic search documents and fielded postings are persisted and rebuilt from disk
 - search no longer rereads note files at query time
 - note classification, query analysis, ranking, explanations, and field-aware snippets are implemented
 - typo recovery is implemented and optimized with a postings-derived fuzzy bucket cache
+- background enrichment queueing, worker execution, freshness-gated apply, and persisted enrichment storage are implemented
+- search can use enrichment as a secondary ranking signal and the UI now surfaces note-type and enrichment badges
 
 Remaining active work:
 
 - small Phase 1 polish such as matched-term highlighting in the UI
-- Phase 2 background enrichment
+- Phase 2 polish and relevance review
 - Phase 3 optional semantic retrieval
 - Phase 4 storage abstraction and measurement
 
@@ -152,7 +155,7 @@ Covered behaviors:
 
 ## Status
 
-Not started.
+Substantially complete, with follow-up polish remaining.
 
 ## Objective
 
@@ -165,6 +168,7 @@ Add eventual-consistency enrichment after save and rebuild without letting worke
 - add freshness-gated apply logic
 - persist enrichment metadata separately from deterministic indexes
 - keep search functional if the worker never runs
+- surface enrichment contribution in search results and the UI
 
 ## Code Areas
 
@@ -185,28 +189,34 @@ Optional IPC updates:
 - `preload.js`
 - `renderer/renderer.js`
 
-## Implementation Tasks
+## Completed Work
 
-1. Add enrichment storage.
-   Persist `summary`, `keywords`, `aliases`, `contentHash`, and enrichment timestamps in a separate index file.
+1. Added enrichment storage.
+   `search_enrichment.json` now persists `summary`, `keywords`, `aliases`, `contentHash`, and related metadata separately from deterministic indexes.
 
-2. Add queue orchestration in the main process or service layer.
-   Queue jobs after save, external change, and rebuild.
+2. Added queue orchestration in the service layer.
+   Jobs are enqueued after save and rebuild flows, with per-note dedupe.
 
-3. Keep worker output pure.
-   Worker should compute metadata and return it. The main process should own the final apply step.
+3. Kept worker output pure.
+   The worker computes enrichment only; apply and persistence happen in the main process or service layer.
 
-4. Validate freshness before apply.
-   Reject stale jobs when the note hash or freshness no longer matches.
+4. Added freshness validation before apply.
+   Stale jobs are dropped when the note no longer exists or the content hash has changed.
 
-5. Add per-note dedupe.
-   Only the newest pending job per note should remain relevant.
+5. Added note-type-aware enrichment behavior.
+   Code-heavy notes avoid broad summaries while prose and mixed notes can receive summaries, aliases, and keywords.
 
-6. Gate enrichment by note type.
-   Skip or limit broad summarization for short operational notes and code-heavy notes.
+6. Integrated enrichment into ranking and explanations.
+   Search can use aliases, keywords, and summary text as a secondary signal, and explanations/snippets now reflect that.
 
-7. Keep search explanations enrichment-aware.
-   When enrichment contributes, results should say so.
+7. Surfaced enrichment metadata in the UI.
+   Global search now renders note-type badges and an `Enriched` badge when enrichment contributed to the result.
+
+## Remaining Phase 2 Work
+
+- decide whether the UI should distinguish `Alias`, `Keyword`, and `Summary` contributions more explicitly than the current `Enriched` badge
+- do a broader manual relevance pass over real notes now that enrichment can influence results
+- refresh documentation and acceptance criteria once manual spot checks are complete
 
 ## Acceptance Criteria
 
@@ -218,30 +228,25 @@ Optional IPC updates:
 
 ## Test Coverage
 
-Extend existing tests:
+Implemented and extended suites:
 
 - `__tests__/notesService.test.js`
-
-Add new test suites:
-
 - `__tests__/searchEnrichmentQueue.test.js`
 - `__tests__/searchEnrichmentManager.test.js`
+- `__tests__/searchManager.test.js`
+- `e2e/autosave.spec.js`
 
-Recommended approach:
-
-- unit-test queue logic with an injected fake worker runner
-- avoid flaky worker-thread tests by abstracting worker launch behind a small interface
-- keep one integration test using the real worker path once queue logic is already covered
-
-Required tests:
+Covered behaviors:
 
 - save immediately updates deterministic search state
 - immediate search after save works before enrichment applies
 - stale enrichment result is dropped after a second save
-- deduped queue keeps only latest job for a note
+- deduped queue keeps only the latest job for a note
 - worker failure does not break note save or search
 - enrichment disabled mode still returns stable results
 - code-heavy notes skip broad summary generation
+- enrichment-derived matches are surfaced in search results
+- global search renders note-type badges in the live Electron UI
 
 ## Phase 3: Optional Semantic Retrieval
 
