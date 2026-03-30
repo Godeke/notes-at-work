@@ -1,4 +1,5 @@
 const fs = require('fs').promises;
+const path = require('path');
 const { test, expect } = require('./fixtures');
 
 test('save-note persists changes to the isolated test collection', async ({ page, appContext, createNote, readCollectionNote }) => {
@@ -23,6 +24,43 @@ test('save-note persists changes to the isolated test collection', async ({ page
 
   const readResult = await page.evaluate((relPath) => window.api.readNote(relPath), created.path);
   expect(readResult.content).toContain('Autosave text from Playwright.');
+});
+
+test('rename-note updates the file path and note metadata', async ({ page, appContext, createNote }) => {
+  const created = await createNote('Deploy Scratchpad', '# Deploy Scratchpad\n\nOriginal content.\n');
+  const originalAbsolutePath = created.absolutePath;
+
+  const renameResult = await page.evaluate(({ relPath, title }) => {
+    return window.api.renameNote(relPath, title);
+  }, {
+    relPath: created.path,
+    title: 'Deployment Runbook'
+  });
+
+  expect(renameResult.error).toBeUndefined();
+  expect(renameResult.newPath).toMatch(/^data\/notes\/deployment-runbook(?:-\d+)?\.md$/);
+
+  await expect.poll(async () => {
+    try {
+      await fs.access(originalAbsolutePath);
+      return 'present';
+    } catch {
+      return 'missing';
+    }
+  }).toBe('missing');
+
+  const renamedAbsolutePath = path.join(appContext.collectionRoot, renameResult.newPath.replace(/\//g, path.sep));
+  const renamedContent = await fs.readFile(renamedAbsolutePath, 'utf8');
+  expect(renamedContent).toContain('title: Deployment Runbook');
+  expect(renamedContent).toContain('Original content.');
+
+  const readResult = await page.evaluate((relPath) => window.api.readNote(relPath), renameResult.newPath);
+  expect(readResult.metadata.title).toBe('Deployment Runbook');
+
+  const listResult = await page.evaluate(() => window.api.listNotes());
+  const slugs = (listResult.notes || []).map((note) => note.slug);
+  expect(slugs).toContain('deployment-runbook');
+  expect(slugs).not.toContain('deploy-scratchpad');
 });
 
 test('ui autosave updates the note and index in a fresh test collection', async ({ page, createNote, readCollectionNote }) => {
@@ -50,6 +88,41 @@ test('ui autosave updates the note and index in a fresh test collection', async 
   expect(searchResult.results.some((result) => result.path === created.path)).toBe(true);
 });
 
+test('toggle-task updates the backing note through the virtual incomplete tasks view', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Daily Ops', '# Daily Ops\n\n- [ ] Rotate credentials\n');
+
+  const openVirtualResult = await page.evaluate(() => window.api.uiOpenNote('__incomplete-tasks__'));
+  expect(openVirtualResult.success).toBe(true);
+
+  const taskCheckbox = page.locator('#preview input[type="checkbox"]').first();
+  await expect(taskCheckbox).toBeVisible();
+  await taskCheckbox.check();
+
+  await expect.poll(async () => {
+    const content = await readCollectionNote(created.path);
+    return content.includes('- [x] Rotate credentials');
+  }).toBe(true);
+
+  const virtualState = await page.evaluate(() => window.api.uiGetState());
+  expect(virtualState.currentSlug).toBe('incomplete-tasks');
+});
+
+test('global search can open a matching note from the modal', async ({ page, createNote }) => {
+  const created = await createNote('Kubernetes Networking', '# Kubernetes Networking\n\nCNI debugging and pod routing.\n');
+
+  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.locator('#globalSearchInput').fill('pod routing');
+  const resultButton = page.locator('.search-result-item').first();
+  await expect(resultButton).toBeVisible();
+  await resultButton.click();
+
+  await expect(page.locator('#noteTitle')).toHaveText('Kubernetes Networking');
+
+  const uiState = await page.evaluate(() => window.api.uiGetState());
+  expect(uiState.currentPath).toBe(created.path);
+  expect(uiState.editorContent).toContain('pod routing');
+});
+
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());
   const notes = response.notes || [];
@@ -60,4 +133,7 @@ test('each test run starts from a clean collection', async ({ page }) => {
   expect(slugs.some((slug) => slug.startsWith('home'))).toBe(true);
   expect(slugs).not.toContain('cluster-checklist');
   expect(slugs).not.toContain('wsl2-and-kubernetes-script');
+  expect(slugs).not.toContain('deployment-runbook');
+  expect(slugs).not.toContain('daily-ops');
+  expect(slugs).not.toContain('kubernetes-networking');
 });
