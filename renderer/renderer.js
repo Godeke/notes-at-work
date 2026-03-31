@@ -2549,7 +2549,8 @@ window.addEventListener('DOMContentLoaded', () => {
                 const img = document.createElement('img');
                 img.alt = alt;
                 img.src = src;
-                img.style.maxWidth = '300px';
+                img.style.maxWidth = '100%';
+                img.style.height = 'auto';
                 img.style.display = 'block';
                 img.style.margin = '8px 0';
                 frag.appendChild(img);
