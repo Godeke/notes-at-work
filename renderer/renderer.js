@@ -95,7 +95,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const deleteBtn = document.getElementById('deleteBtn');
   const attachBtn = document.getElementById('attachBtn');
   const toggleWrapBtn = document.getElementById('toggleWrapBtn');
-  const debugBtn = document.getElementById('debugBtn');
   const filePicker = document.getElementById('filePicker');
   const autosaveStatus = document.getElementById('autosaveStatus');
   const noteTitleEl = document.getElementById('noteTitle');
@@ -120,6 +119,13 @@ window.addEventListener('DOMContentLoaded', () => {
   const newNoteInput = document.getElementById('newNoteInput');
   const newNoteConfirmBtn = document.getElementById('newNoteConfirmBtn');
   const newNoteCancelBtn = document.getElementById('newNoteCancelBtn');
+  const diagnosticsModal = document.getElementById('diagnosticsModal');
+  const diagnosticsCollection = document.getElementById('diagnosticsCollection');
+  const diagnosticsContent = document.getElementById('diagnosticsContent');
+  const diagnosticsFeedback = document.getElementById('diagnosticsFeedback');
+  const diagnosticsRefreshBtn = document.getElementById('diagnosticsRefreshBtn');
+  const diagnosticsRebuildBtn = document.getElementById('diagnosticsRebuildBtn');
+  const diagnosticsCloseBtn = document.getElementById('diagnosticsCloseBtn');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -141,6 +147,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let globalSearchItems = [];
   let globalSearchActiveIndex = 0;
   let globalSearchRequestId = 0;
+  let diagnosticsBusy = false;
   let findMatches = [];
   let activeFindIndex = -1;
   let replaceMode = false;
@@ -1322,6 +1329,164 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== 'number' || Number.isNaN(bytes)) return 'Missing';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function renderValidationSection(title, validation) {
+    const isValid = !!(validation && validation.valid);
+    const issues = [
+      ...((validation && validation.errors) || []),
+      ...((validation && validation.warnings) || []).map((warning) => `Warning: ${warning}`)
+    ];
+
+    return `
+      <div class="diagnostics-section">
+        <h4>${escapeHtml(title)}</h4>
+        <span class="diagnostics-status ${isValid ? 'ok' : 'error'}">${isValid ? 'Healthy' : 'Needs attention'}</span>
+        ${issues.length ? `<ul class="diagnostics-list">${issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>` : ''}
+      </div>
+    `;
+  }
+
+  function renderDiagnostics(data) {
+    if (!diagnosticsCollection || !diagnosticsContent) return;
+    const notes = data.notes || {};
+    const indexes = data.indexes || {};
+    const files = Array.isArray(data.files) ? data.files : [];
+
+    diagnosticsCollection.textContent = data.collectionRoot || 'Current collection';
+    diagnosticsContent.innerHTML = `
+      <div class="diagnostics-grid">
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Markdown Notes</div><div class="diagnostics-stat-value">${notes.markdownFiles ?? 0}</div></div>
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Indexed Notes</div><div class="diagnostics-stat-value">${notes.indexedNotes ?? 0}</div></div>
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Inbound Links</div><div class="diagnostics-stat-value">${indexes.totalInboundLinks ?? 0}</div></div>
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Outbound Links</div><div class="diagnostics-stat-value">${indexes.totalOutboundLinks ?? 0}</div></div>
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Tasks</div><div class="diagnostics-stat-value">${notes.totalTasks ?? 0}</div></div>
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Incomplete Tasks</div><div class="diagnostics-stat-value">${notes.incompleteTasks ?? 0}</div></div>
+      </div>
+      <div class="diagnostics-section">
+        <h4>Index Summary</h4>
+        <table class="diagnostics-table">
+          <tbody>
+            <tr><th>Title entries</th><td>${indexes.titleEntries ?? 0}</td><th>Token buckets</th><td>${indexes.tokenBuckets ?? 0}</td></tr>
+            <tr><th>Forward link entries</th><td>${indexes.forwardLinkEntries ?? 0}</td><th>Backlink entries</th><td>${indexes.backLinkEntries ?? 0}</td></tr>
+            <tr><th>Search documents</th><td>${indexes.searchDocuments ?? 0}</td><th>Search posting buckets</th><td>${indexes.searchPostingBuckets ?? 0}</td></tr>
+            <tr><th>Search chunks</th><td>${indexes.searchChunks ?? 0}</td><th>Enrichment entries</th><td>${indexes.searchEnrichmentEntries ?? 0}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      ${renderValidationSection('Link Stats Validation', data.validation && data.validation.linkStats)}
+      ${renderValidationSection('Link Graph Validation', data.validation && data.validation.linkGraph)}
+      <div class="diagnostics-section">
+        <h4>Index Files</h4>
+        <table class="diagnostics-table">
+          <thead>
+            <tr><th>File</th><th>Size</th></tr>
+          </thead>
+          <tbody>
+            ${files.map((file) => `<tr><td>${escapeHtml(file.name)}</td><td>${escapeHtml(formatBytes(file.bytes))}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async function refreshDiagnostics() {
+    if (!diagnosticsContent || !diagnosticsFeedback) return;
+    diagnosticsFeedback.textContent = 'Loading diagnostics...';
+    const data = await window.api.getDiagnostics();
+    renderDiagnostics(data);
+    diagnosticsFeedback.textContent = data.generatedAt ? `Updated ${new Date(data.generatedAt).toLocaleString()}` : 'Diagnostics loaded';
+  }
+
+  function setDiagnosticsBusy(isBusy, feedback = '') {
+    diagnosticsBusy = isBusy;
+    if (diagnosticsRefreshBtn) diagnosticsRefreshBtn.disabled = isBusy;
+    if (diagnosticsRebuildBtn) diagnosticsRebuildBtn.disabled = isBusy;
+    if (diagnosticsFeedback) diagnosticsFeedback.textContent = feedback;
+  }
+
+  function closeDiagnosticsModal() {
+    if (!diagnosticsModal) return;
+    diagnosticsModal.style.display = 'none';
+    document.removeEventListener('keydown', handleDiagnosticsKeyDown);
+    diagnosticsModal.onclick = null;
+  }
+
+  async function openDiagnosticsModal() {
+    if (!diagnosticsModal) return;
+    diagnosticsModal.style.display = 'block';
+    diagnosticsModal.onclick = (event) => {
+      if (event.target === diagnosticsModal && !diagnosticsBusy) {
+        closeDiagnosticsModal();
+      }
+    };
+    document.addEventListener('keydown', handleDiagnosticsKeyDown);
+    await refreshDiagnostics();
+  }
+
+  async function rebuildIndexesFromDiagnostics() {
+    try {
+      setDiagnosticsBusy(true, 'Rebuilding indexes...');
+      await window.api.rebuildIndexes();
+      await loadNotes({ refreshOpenNote: true });
+      await refreshDiagnostics();
+      log('Indexes rebuilt from diagnostics');
+      setDiagnosticsBusy(false, 'Rebuild complete');
+    } catch (error) {
+      log('diagnostics rebuild error: ' + error.message);
+      setDiagnosticsBusy(false, 'Rebuild failed: ' + error.message);
+    }
+  }
+
+  function handleDiagnosticsKeyDown(event) {
+    if (event.key === 'Escape' && !diagnosticsBusy) {
+      closeDiagnosticsModal();
+    }
+  }
+
+  window.__openDiagnosticsModalForTest = openDiagnosticsModal;
+
+  if (diagnosticsRefreshBtn) {
+    diagnosticsRefreshBtn.onclick = async () => {
+      if (diagnosticsBusy) return;
+      try {
+        setDiagnosticsBusy(true, 'Refreshing diagnostics...');
+        await refreshDiagnostics();
+        setDiagnosticsBusy(false, diagnosticsFeedback.textContent);
+      } catch (error) {
+        setDiagnosticsBusy(false, 'Refresh failed: ' + error.message);
+      }
+    };
+  }
+
+  if (diagnosticsRebuildBtn) {
+    diagnosticsRebuildBtn.onclick = async () => {
+      if (diagnosticsBusy) return;
+      await rebuildIndexesFromDiagnostics();
+    };
+  }
+
+  if (diagnosticsCloseBtn) {
+    diagnosticsCloseBtn.onclick = () => {
+      if (diagnosticsBusy) return;
+      closeDiagnosticsModal();
+    };
+  }
+
   saveBtn.onclick = async () => { // Manual save
     if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     try {
@@ -1565,12 +1730,6 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  if (debugBtn) {
-    debugBtn.onclick = async () => {
-      toggleDebugWindow();
-    };
-  }
-
   async function saveCurrentEditorState(reason) {
     if (!currentPath) return null;
     const revision = beginStateRevision();
@@ -1668,6 +1827,10 @@ window.addEventListener('DOMContentLoaded', () => {
     window.api.onMenuCommand((command) => {
       if (command === 'toggle-debug') {
         toggleDebugWindow();
+        return;
+      }
+      if (command === 'open-diagnostics') {
+        openDiagnosticsModal();
         return;
       }
       if (command === 'find-in-note') {

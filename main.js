@@ -275,13 +275,11 @@ function createMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Rebuild Index',
+          label: 'Diagnostics',
           accelerator: 'CmdOrCtrl+R',
-          click: async () => {
+          click: () => {
             if (win && !win.isDestroyed()) {
-              // Trigger rebuild via the existing IPC mechanism
-              await notesService.rebuildIndexes();
-              win.webContents.send('indexes-rebuilt');
+              win.webContents.send('menu-command', 'open-diagnostics');
             }
           }
         },
@@ -703,6 +701,10 @@ ipcMain.handle('rebuild-indexes', async () => {
   return await notesService.rebuildIndexes();
 });
 
+ipcMain.handle('get-diagnostics', async () => {
+  return await notesService.getDiagnostics();
+});
+
 ipcMain.handle('link-stats', async () => {
   return notesService.getLinkStats();
 });
@@ -902,18 +904,19 @@ ipcMain.handle('ui-wait-for-autosave', async (e, timeoutMs = 5000) => {
   }
 });
 
-// Click the debug button
+// Open diagnostics from UI automation
 ipcMain.handle('ui-click-debug-button', async () => {
   if (!win || win.isDestroyed()) return { error: 'Window not available' };
   
   try {
     const result = await win.webContents.executeJavaScript(`
       (function() {
-        const debugBtn = document.getElementById('debugBtn');
-        if (!debugBtn) return { error: 'Debug button not found' };
+        if (window.__openDiagnosticsModalForTest) {
+          window.__openDiagnosticsModalForTest();
+          return { success: true };
+        }
         
-        debugBtn.click();
-        return { success: true };
+        return { error: 'Diagnostics opener not found' };
       })()
     `);
     return result;

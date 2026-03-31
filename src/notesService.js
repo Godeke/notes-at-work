@@ -1035,6 +1035,101 @@ class NotesService {
     return this.indexManager.getLinkStats();
   }
 
+  async getDiagnostics() {
+    const linkStats = this.indexManager.getLinkStats();
+    const linkValidation = this.validateLinkStats(linkStats);
+    const graphValidation = this.indexManager.validateLinkGraph();
+    const titleIndex = this.indexManager.titleIndex || {};
+    const contentIndex = this.indexManager.contentIndex || {};
+    const noteTokens = this.indexManager.noteTokens || {};
+    const forwardLinks = this.indexManager.forwardLinks || {};
+    const backLinks = this.indexManager.backLinks || {};
+    const taskIndex = this.indexManager.taskIndex || {};
+    const noteFreshness = this.indexManager.noteFreshness || {};
+    const searchDocuments = this.indexManager.searchDocuments || {};
+    const searchPostings = this.indexManager.searchPostings || {};
+    const searchChunks = this.indexManager.searchChunks || {};
+    const searchEnrichment = this.indexManager.searchEnrichment || {};
+
+    const noteFilenames = await fs.readdir(this.settings.notes_directory);
+    const markdownFiles = noteFilenames.filter(name => name.endsWith('.md'));
+
+    const indexFiles = [
+      'title_index.json',
+      'content_index.json',
+      'note_tokens.json',
+      'forward_links.json',
+      'back_links.json',
+      'task_index.json',
+      'note_freshness.json',
+      'search_documents.json',
+      'search_postings.json',
+      'search_enrichment.json',
+      'search_chunks.json'
+    ];
+
+    const files = await Promise.all(indexFiles.map(async (name) => {
+      const filePath = path.join(this.settings.indexes_directory, name);
+      try {
+        const stat = await fs.stat(filePath);
+        return {
+          name,
+          bytes: stat.size
+        };
+      } catch (error) {
+        return {
+          name,
+          bytes: null
+        };
+      }
+    }));
+
+    return {
+      collectionRoot: this.collectionRoot,
+      generatedAt: new Date().toISOString(),
+      notes: {
+        markdownFiles: markdownFiles.length,
+        indexedNotes: Object.keys(titleIndex).length,
+        virtualNotes: 1,
+        pinnedTaskNotes: Object.keys(taskIndex).filter((slug) => {
+          const tasks = taskIndex[slug] || [];
+          return tasks.some((task) => !task.checked);
+        }).length,
+        totalTasks: Object.values(taskIndex).reduce((sum, tasks) => sum + tasks.length, 0),
+        incompleteTasks: Object.values(taskIndex).reduce(
+          (sum, tasks) => sum + tasks.filter((task) => !task.checked).length,
+          0
+        )
+      },
+      indexes: {
+        titleEntries: Object.keys(titleIndex).length,
+        tokenBuckets: Object.keys(contentIndex).length,
+        tokenizedNotes: Object.keys(noteTokens).length,
+        forwardLinkEntries: Object.keys(forwardLinks).length,
+        backLinkEntries: Object.keys(backLinks).length,
+        notesWithInboundLinks: Object.values(linkStats).filter((stats) => stats.inbound > 0).length,
+        notesWithOutboundLinks: Object.values(linkStats).filter((stats) => stats.outbound > 0).length,
+        totalInboundLinks: Object.values(linkStats).reduce((sum, stats) => sum + stats.inbound, 0),
+        totalOutboundLinks: Object.values(linkStats).reduce((sum, stats) => sum + stats.outbound, 0),
+        taskEntries: Object.keys(taskIndex).length,
+        freshnessEntries: Object.keys(noteFreshness).length,
+        searchDocuments: Object.keys(searchDocuments).length,
+        searchPostingFields: Object.keys(searchPostings).length,
+        searchPostingBuckets: Object.values(searchPostings).reduce(
+          (sum, postingsByField) => sum + Object.keys(postingsByField || {}).length,
+          0
+        ),
+        searchChunks: Object.keys(searchChunks).length,
+        searchEnrichmentEntries: Object.keys(searchEnrichment).length
+      },
+      validation: {
+        linkStats: linkValidation,
+        linkGraph: graphValidation
+      },
+      files
+    };
+  }
+
   async toggleTask(sourceRelPath, taskLine, checked) {
     if (!sourceRelPath) {
       throw new Error('Missing source note path');

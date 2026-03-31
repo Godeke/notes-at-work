@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteNote: (relPath) => ipcRenderer.invoke('delete-note', relPath),
   search: (q) => ipcRenderer.invoke('search', q),
   rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes'),
+  getDiagnostics: () => ipcRenderer.invoke('get-diagnostics'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data),
   listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
