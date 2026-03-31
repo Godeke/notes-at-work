@@ -861,6 +861,7 @@ class IndexManager {
   validateLinkGraph() {
     const errors = [];
     const warnings = [];
+    const unresolvedTargets = new Map();
     
     // Check 1: Bidirectional consistency (forwardLinks ⟺ backLinks)
     // For all A and B: if B is in forwardLinks[A], then A must be in backLinks[B]
@@ -904,9 +905,8 @@ class IndexManager {
       // Check if all target slugs exist (warnings only - forward references are allowed)
       for (const targetSlug of targetSlugs) {
         if (!validSlugs.has(targetSlug)) {
-          warnings.push(
-            `Forward reference: ${targetSlug} in forwardLinks[${sourceSlug}] but not in titleIndex (note doesn't exist yet)`
-          );
+          if (!unresolvedTargets.has(targetSlug)) unresolvedTargets.set(targetSlug, new Set());
+          unresolvedTargets.get(targetSlug).add(sourceSlug);
         }
       }
     }
@@ -914,9 +914,10 @@ class IndexManager {
     for (const [targetSlug, sourceSlugs] of Object.entries(this.backLinks)) {
       // Check if the target slug exists (warnings only - forward references are allowed)
       if (!validSlugs.has(targetSlug)) {
-        warnings.push(
-          `Forward reference: ${targetSlug} in backLinks but not in titleIndex (note doesn't exist yet)`
-        );
+        if (!unresolvedTargets.has(targetSlug)) unresolvedTargets.set(targetSlug, new Set());
+        for (const sourceSlug of sourceSlugs) {
+          unresolvedTargets.get(targetSlug).add(sourceSlug);
+        }
       }
       
       // Check if all source slugs exist
@@ -927,6 +928,15 @@ class IndexManager {
           );
         }
       }
+    }
+
+    const sortedUnresolvedTargets = Array.from(unresolvedTargets.entries())
+      .sort(([a], [b]) => a.localeCompare(b));
+    for (const [targetSlug, sourceSlugs] of sortedUnresolvedTargets) {
+      const sortedSources = Array.from(sourceSlugs).sort((a, b) => a.localeCompare(b));
+      warnings.push(
+        `Pending note: ${targetSlug} does not exist yet; referenced from ${sortedSources.length} note(s): ${sortedSources.join(', ')}`
+      );
     }
     
     // Check 3: Duplicate entries in link arrays

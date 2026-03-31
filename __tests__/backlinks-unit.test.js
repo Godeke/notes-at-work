@@ -859,7 +859,9 @@ describe('IndexManager - validateLinkGraph', () => {
       // Should be valid (warnings don't make it invalid)
       expect(result.valid).toBe(true);
       expect(result.warnings.length).toBeGreaterThan(0);
-      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
+      expect(result.warnings).toContain(
+        'Pending note: note-x does not exist yet; referenced from 1 note(s): note-a'
+      );
     });
 
     test('should detect forward reference in backLinks target as warning', () => {
@@ -881,7 +883,9 @@ describe('IndexManager - validateLinkGraph', () => {
       // Should be valid (warnings don't make it invalid)
       expect(result.valid).toBe(true);
       expect(result.warnings.length).toBeGreaterThan(0);
-      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
+      expect(result.warnings).toContain(
+        'Pending note: note-x does not exist yet; referenced from 1 note(s): note-a'
+      );
     });
 
     test('should detect dangling reference in backLinks source as error', () => {
@@ -931,8 +935,12 @@ describe('IndexManager - validateLinkGraph', () => {
       
       // Should have warnings for note-x and note-y (forward references)
       expect(result.warnings.length).toBeGreaterThan(0);
-      expect(result.warnings.some(w => w.includes('note-x') && w.includes('Forward reference'))).toBe(true);
-      expect(result.warnings.some(w => w.includes('note-y') && w.includes('Forward reference'))).toBe(true);
+      expect(result.warnings).toContain(
+        'Pending note: note-x does not exist yet; referenced from 1 note(s): note-a'
+      );
+      expect(result.warnings).toContain(
+        'Pending note: note-y does not exist yet; referenced from 1 note(s): note-a'
+      );
     });
   });
 
@@ -1122,6 +1130,28 @@ describe('IndexManager - validateLinkGraph', () => {
 
       expect(result.valid).toBe(true);
       expect(result.errors).toEqual([]);
+    });
+
+    test('should group unresolved targets into a single pending note warning', () => {
+      im.titleIndex = {
+        'note-a': 'notes/note-a.md',
+        'note-b': 'notes/note-b.md'
+      };
+      im.forwardLinks = {
+        'note-a': ['missing-note'],
+        'note-b': ['missing-note']
+      };
+      im.backLinks = {
+        'missing-note': ['note-b', 'note-a']
+      };
+
+      const result = im.validateLinkGraph();
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.warnings).toEqual([
+        'Pending note: missing-note does not exist yet; referenced from 2 note(s): note-a, note-b'
+      ]);
     });
   });
 });
