@@ -108,7 +108,49 @@
   #preview .hljs-function .hljs-keyword,
   #preview .hljs-operator,
   #preview .hljs-punctuation { color:#cbd5e1; }
-  #attachments-header { font-weight:bold; margin-right:8px; }
+  #attachments { position:relative; margin-left:12px; }
+  #attachments-toggle {
+    border:1px solid #cbd5e1;
+    background:#fff;
+    border-radius:4px;
+    padding:2px 8px;
+    font-size:12px;
+    cursor:pointer;
+    color:#0f172a;
+  }
+  #attachments-toggle:hover:not(:disabled) { background:#f8fafc; }
+  #attachments-toggle:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+  #attachments-toggle:disabled { cursor:default; color:#94a3b8; background:#f8fafc; }
+  #attachments-panel {
+    position:absolute;
+    top:calc(100% + 6px);
+    left:0;
+    min-width:220px;
+    max-width:320px;
+    max-height:240px;
+    overflow:auto;
+    display:none;
+    flex-direction:column;
+    gap:6px;
+    padding:8px;
+    border:1px solid #d0d7de;
+    border-radius:8px;
+    background:#fff;
+    box-shadow:0 12px 24px rgba(15,23,42,0.16);
+    z-index:50;
+  }
+  #attachments-panel.open { display:flex; }
+  #attachments-panel .attachments-empty { color:#777; font-size:12px; }
+  #attachments-panel .attachment-pill {
+    border:1px solid #bbb;
+    background:#fff;
+    padding:4px 8px;
+    cursor:pointer;
+    font-size:12px;
+    border-radius:4px;
+    text-align:left;
+  }
+  #attachments-panel .attachment-pill:hover { background:#f8fafc; }
   </style>
 </head>
 <body>
@@ -134,9 +176,11 @@
       <button id="toggleWrapBtn" class="toolbar-toggle-btn" type="button" title="Toggle word wrap in the editor">Wrap Off</button>
       <button id="debugBtn" title="Emergency refresh linkStats" style="background:#ffeaa7; border:1px solid #fdcb6e;">🔧</button>
       <input type="file" id="filePicker" style="display:none;" accept="image/*" />
-      <div id="attachments" style="margin-left:12px; border:1px solid #ddd; background:#fafafa; padding:2px 4px; font-size:12px; display:flex; flex-wrap:wrap; gap:6px; max-height:46px; overflow:auto; align-items:flex-start; min-width:160px;">
-          <span id="attachments-header">Attachments:</span>
-          <span id="attachments-empty" style="color:#777;">None</span>
+      <div id="attachments">
+          <button id="attachments-toggle" type="button" aria-expanded="false" aria-controls="attachments-panel" disabled>Attachments</button>
+          <div id="attachments-panel" role="menu" aria-label="Attachments list">
+            <span class="attachments-empty">None</span>
+          </div>
       </div>
       <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
     </div>

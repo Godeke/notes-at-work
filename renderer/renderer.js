@@ -145,6 +145,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let activeFindIndex = -1;
   let replaceMode = false;
   let currentCollectionKey = '__default_collection__';
+  let attachmentsOpen = false;
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
   const EDITOR_WRAP_STORAGE_KEY = 'notesAtWorkEditorWrapByCollection';
@@ -449,6 +450,11 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.classList.toggle('selected', !!currentPath && btn.dataset.path === currentPath);
       btn.setAttribute('aria-current', btn.dataset.path === currentPath ? 'true' : 'false');
     });
+  }
+
+  function resetSidebarScroll() {
+    if (!noteListEl) return;
+    noteListEl.scrollTop = 0;
   }
   
   function updateGlobalCurrentPath(path) {
@@ -802,7 +808,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
       const requestedPath = options.preferredPath;
       if (requestedPath) {
-        await openNote(requestedPath, { revision });
+        if (options.resetSidebarScroll !== false) {
+          resetSidebarScroll();
+        }
+        await openNote(requestedPath, {
+          revision,
+          focusEditor: options.focusEditor === true
+        });
       } else if (options.refreshOpenNote && currentPath && !dirty) {
         if (Object.values(slugToPath).includes(currentPath)) {
           await openNote(currentPath, { revision });
@@ -1014,6 +1026,70 @@ window.addEventListener('DOMContentLoaded', () => {
     return button;
   }
 
+  function setAttachmentsOpen(isOpen) {
+    attachmentsOpen = Boolean(isOpen);
+    const toggle = document.getElementById('attachments-toggle');
+    const panel = document.getElementById('attachments-panel');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', attachmentsOpen ? 'true' : 'false');
+    }
+    if (panel) {
+      panel.classList.toggle('open', attachmentsOpen);
+    }
+  }
+
+  function renderAttachmentsPanel(list, options = {}) {
+    if (!attachmentsEl) return;
+    const items = Array.isArray(list) ? list : [];
+    const message = typeof options.message === 'string' ? options.message : '';
+    attachmentsEl.innerHTML = '';
+
+    const toggle = document.createElement('button');
+    toggle.id = 'attachments-toggle';
+    toggle.type = 'button';
+    toggle.setAttribute('aria-controls', 'attachments-panel');
+    toggle.textContent = items.length ? `Attachments (${items.length})` : 'Attachments';
+    toggle.disabled = items.length === 0;
+    toggle.addEventListener('click', () => {
+      if (!items.length) return;
+      setAttachmentsOpen(!attachmentsOpen);
+    });
+    attachmentsEl.appendChild(toggle);
+
+    const panel = document.createElement('div');
+    panel.id = 'attachments-panel';
+    panel.setAttribute('role', 'menu');
+    panel.setAttribute('aria-label', 'Attachments list');
+
+    if (message) {
+      const status = document.createElement('span');
+      status.className = 'attachments-empty';
+      status.textContent = message;
+      panel.appendChild(status);
+    } else if (!items.length) {
+      const empty = document.createElement('span');
+      empty.className = 'attachments-empty';
+      empty.textContent = 'None';
+      panel.appendChild(empty);
+    } else {
+      items.forEach(att => {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'attachment-pill';
+        pill.textContent = att.name;
+        pill.title = 'Open attachment';
+        pill.addEventListener('click', async () => {
+          setAttachmentsOpen(false);
+          await openNativeAttachment(att.path);
+        });
+        panel.appendChild(pill);
+      });
+    }
+
+    attachmentsEl.appendChild(panel);
+    setAttachmentsOpen(items.length > 0 && attachmentsOpen);
+  }
+
   function replaceNonImageAttachmentImage(img) {
     if (!img) return false;
     const src = img.getAttribute('src');
@@ -1158,7 +1234,11 @@ window.addEventListener('DOMContentLoaded', () => {
       const created = await window.api.createNote(trimmedTitle);
       if (!isActiveStateRevision(revision)) return;
       applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
-      await loadNotes({ revision, preferredPath: created.currentPath || created.path });
+      await loadNotes({
+        revision,
+        preferredPath: created.currentPath || created.path,
+        focusEditor: true
+      });
       log('Created note');
       return true;
     } catch(e){
@@ -1794,6 +1874,9 @@ window.addEventListener('DOMContentLoaded', () => {
     if(editorCtxMenu && editorCtxMenu.style.display==='block'){
       if(!editorCtxMenu.contains(e.target)) editorCtxMenu.style.display='none';
     }
+    if (attachmentsOpen && attachmentsEl && !attachmentsEl.contains(e.target)) {
+      setAttachmentsOpen(false);
+    }
   });
   if(editorCtxMenu){
     editorCtxMenu.addEventListener('click', (e)=>{
@@ -1811,50 +1894,14 @@ window.addEventListener('DOMContentLoaded', () => {
   async function refreshAttachments(){
     if (!attachmentsEl || !currentPath || !window.api.listAttachments) return;
     if (currentVirtualNote && currentVirtualNote.editable === false) {
-      attachmentsEl.innerHTML = '';
-      const header = document.createElement('span');
-      header.id = 'attachments-header';
-      header.style.fontWeight = 'bold';
-      header.style.marginRight = '8px';
-      header.textContent = 'Attachments:';
-      attachmentsEl.appendChild(header);
-      const empty = document.createElement('span');
-      empty.id = 'attachments-empty';
-      empty.style.color = '#777';
-      empty.textContent = 'None';
-      attachmentsEl.appendChild(empty);
+      renderAttachmentsPanel([]);
       return;
     }
     try {
       const list = await window.api.listAttachments(currentPath);
-      // Preserve header element if present
-      attachmentsEl.innerHTML = '';
-      const header = document.createElement('span');
-      header.id = 'attachments-header';
-      header.style.fontWeight = 'bold';
-      header.style.marginRight = '8px';
-      header.textContent = 'Attachments:';
-      attachmentsEl.appendChild(header);
-      if (!list.length) {
-        const empty = document.createElement('span');
-        empty.id = 'attachments-empty';
-        empty.style.color = '#777';
-        empty.textContent = 'None';
-        attachmentsEl.appendChild(empty);
-        return;
-      }
-      list.forEach(att => {
-        const pill = document.createElement('button');
-        pill.textContent = att.name;
-        pill.style.cssText = 'border:1px solid #bbb; background:#fff; padding:2px 6px; cursor:pointer; font-size:12px; border-radius:4px;';
-        pill.title = 'Open attachment';
-        pill.onclick = async () => {
-          await openNativeAttachment(att.path);
-        };
-        attachmentsEl.appendChild(pill);
-      });
+      renderAttachmentsPanel(list);
     } catch (e) {
-      attachmentsEl.textContent = 'Error loading attachments';
+      renderAttachmentsPanel([], { message: 'Error loading attachments' });
     }
   }
 
@@ -2495,7 +2542,10 @@ window.addEventListener('DOMContentLoaded', () => {
               }
               
               // Reload notes list to include the new note
-              await loadNotes({ preferredPath: created.currentPath || created.path });
+              await loadNotes({
+                preferredPath: created.currentPath || created.path,
+                focusEditor: true
+              });
               
             } catch(err) {
               log('Error creating note: ' + err.message);
