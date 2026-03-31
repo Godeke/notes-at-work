@@ -94,6 +94,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const renameBtn = document.getElementById('renameBtn');
   const deleteBtn = document.getElementById('deleteBtn');
   const attachBtn = document.getElementById('attachBtn');
+  const toggleWrapBtn = document.getElementById('toggleWrapBtn');
   const debugBtn = document.getElementById('debugBtn');
   const filePicker = document.getElementById('filePicker');
   const autosaveStatus = document.getElementById('autosaveStatus');
@@ -134,6 +135,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkStats = {}; // persistent link graph snapshot
   let stateRevision = 0;
   let openRevision = 0;
+  let previewRenderSequence = 0;
   let currentVirtualNote = null;
   let notesCache = [];
   let globalSearchItems = [];
@@ -145,6 +147,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let currentCollectionKey = '__default_collection__';
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
+  const EDITOR_WRAP_STORAGE_KEY = 'notesAtWorkEditorWrapByCollection';
   const TRACE_MODE = false;
   const scrollSyncState = {
     pending: null,
@@ -174,11 +177,13 @@ window.addEventListener('DOMContentLoaded', () => {
         collectionPathEl.textContent = 'Default Collection';
         collectionPathEl.title = 'Using default collection';
       }
+      applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
     } catch (error) {
       currentCollectionKey = '__default_collection__';
       collectionPathEl.textContent = 'Collection Error';
       collectionPathEl.title = 'Error loading collection info';
       log('Error updating collection display: ' + error.message);
+      applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
     }
   }
 
@@ -228,6 +233,63 @@ window.addEventListener('DOMContentLoaded', () => {
     return store[currentCollectionKey] && typeof store[currentCollectionKey] === 'object'
       ? store[currentCollectionKey]
       : {};
+  }
+
+  function getEditorWrapStore() {
+    try {
+      const raw = window.localStorage.getItem(EDITOR_WRAP_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function setEditorWrapStore(store) {
+    try {
+      window.localStorage.setItem(EDITOR_WRAP_STORAGE_KEY, JSON.stringify(store));
+    } catch (error) {
+      log('Failed to persist editor wrap preference: ' + error.message);
+    }
+  }
+
+  function isEditorWrapEnabled() {
+    const store = getEditorWrapStore();
+    return Boolean(store[currentCollectionKey]);
+  }
+
+  function applyEditorWrapPreference(wrapEnabled, options = {}) {
+    const enabled = Boolean(wrapEnabled);
+    editorEl.wrap = enabled ? 'soft' : 'off';
+    editorEl.style.whiteSpace = enabled ? 'pre-wrap' : 'pre';
+    editorEl.style.overflowX = enabled ? 'hidden' : 'auto';
+
+    if (toggleWrapBtn) {
+      toggleWrapBtn.textContent = enabled ? 'Wrap On' : 'Wrap Off';
+      toggleWrapBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      toggleWrapBtn.classList.toggle('active', enabled);
+      toggleWrapBtn.title = enabled ? 'Disable word wrap in the editor' : 'Enable word wrap in the editor';
+    }
+
+    if (options.syncPreview !== false) {
+      syncPreviewToEditor();
+      updateScrollDiagnostics(enabled ? 'wrap-on' : 'wrap-off');
+    }
+  }
+
+  function persistEditorWrapPreference(wrapEnabled) {
+    const store = getEditorWrapStore();
+    if (wrapEnabled) {
+      store[currentCollectionKey] = true;
+    } else {
+      delete store[currentCollectionKey];
+    }
+    setEditorWrapStore(store);
+  }
+
+  function toggleEditorWrap() {
+    const nextValue = !isEditorWrapEnabled();
+    persistEditorWrapPreference(nextValue);
+    applyEditorWrapPreference(nextValue);
   }
 
   function isFixedPinnedNote(note) {
@@ -507,6 +569,13 @@ window.addEventListener('DOMContentLoaded', () => {
     return revision === stateRevision;
   }
 
+  function isActivePreviewRender(revision, expectedOpenRevision, renderId = null) {
+    if (!isActiveStateRevision(revision)) return false;
+    if (expectedOpenRevision !== openRevision) return false;
+    if (renderId !== null && renderId !== previewRenderSequence) return false;
+    return true;
+  }
+
   function getCurrentSlug(pathValue = currentPath) {
     if (!pathValue) return null;
     return pathValue.split('/').pop().replace(/\.md$/, '');
@@ -568,6 +637,21 @@ window.addEventListener('DOMContentLoaded', () => {
     autosaveStatus.textContent = 'Idle';
     backlinksBody.textContent = 'None';
     updateScrollDiagnostics('clear');
+  }
+
+  function pickFallbackNotePath(deletedPath) {
+    const remainingNotes = (Array.isArray(notesCache) ? notesCache : [])
+      .filter(note => note && note.path && note.path !== deletedPath);
+    if (!remainingNotes.length) return null;
+
+    const previousNotes = Array.isArray(notesCache) ? notesCache : [];
+    const deletedIndex = previousNotes.findIndex(note => note && note.path === deletedPath);
+    if (deletedIndex < 0) return remainingNotes[0].path;
+
+    const fallbackIndex = Math.min(deletedIndex, remainingNotes.length - 1);
+    return remainingNotes[fallbackIndex] && remainingNotes[fallbackIndex].path
+      ? remainingNotes[fallbackIndex].path
+      : remainingNotes[0].path;
   }
 
   let currentPath = null;
@@ -734,31 +818,62 @@ window.addEventListener('DOMContentLoaded', () => {
     return null;
   }
 
-  async function ensureHomeNoteOnStartup() {
+  async function ensureHomeNoteOnStartup(options = {}) {
     const homeSlug = 'home';
+    const homePattern = /^home(?:-\d+)?$/i;
     const autoCreatedHomeText = 'This is the home document and will be loaded at startup';
-    const revision = beginStateRevision();
-    const res = await loadNotes({ revision });
-    if (!isActiveStateRevision(revision) || !res) return;
+    const revision = options.revision ?? beginStateRevision();
+    const res = options.skipLoad ? { notes: notesCache } : await loadNotes({ revision });
+    if (!isActiveStateRevision(revision) || !res) return null;
 
     const notes = Array.isArray(res.notes) ? res.notes : [];
-    const homeNote = notes.find(note => note && note.slug === homeSlug);
+    const homeNote = notes.find(note => note && homePattern.test(String(note.slug || '')));
     if (homeNote && homeNote.path) {
-      await openNote(homeNote.path, { revision });
-      return;
+      await openNote(homeNote.path, { revision, focusEditor: options.focusEditor === true });
+      return homeNote.path;
     }
 
     const created = await window.api.createNote(homeSlug, autoCreatedHomeText);
-    if (!isActiveStateRevision(revision) || !created) return;
+    if (!isActiveStateRevision(revision) || !created) return null;
     applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
-    await loadNotes({ revision, preferredPath: created.currentPath || created.path });
+    await loadNotes({ revision });
+    const createdPath = created.currentPath || created.path;
+    if (createdPath) {
+      await openNote(createdPath, { revision, focusEditor: options.focusEditor === true });
+    }
+    return createdPath || null;
   }
 
-  async function renderPreview(){
+  function schedulePreviewRender(options = {}) {
+    const revision = options.revision ?? stateRevision;
+    const expectedOpenRevision = options.openRevision ?? openRevision;
+    const renderId = ++previewRenderSequence;
+
+    previewEl.textContent = 'Rendering preview...';
+
+    requestAnimationFrame(() => {
+      Promise.resolve()
+        .then(() => renderPreview({
+          revision,
+          openRevision: expectedOpenRevision,
+          renderId
+        }))
+        .catch((error) => {
+          log('schedulePreviewRender error: ' + error.message);
+        });
+    });
+  }
+
+  async function renderPreview(options = {}){
     if(!mdInstance) {
       log('renderPreview: markdown-it instance not available!');
       return;
     }
+
+    const revision = options.revision ?? stateRevision;
+    const expectedOpenRevision = options.openRevision ?? openRevision;
+    const renderId = options.renderId ?? null;
+    if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     
     const markdown = editorEl.value || '';
     trace('renderPreview: start');
@@ -769,12 +884,15 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     
     const html = mdInstance.render(markdown);
-    
+    if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
+
     previewEl.innerHTML = html;
     await applySyntaxHighlighting();
+    if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     enhanceTaskLists();
     enhancePreviewLinks();
     await fixAttachmentImages();
+    if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     bindPreviewScrollSyncObservers();
     syncPreviewToEditor();
     updateScrollDiagnostics('render');
@@ -935,7 +1053,7 @@ window.addEventListener('DOMContentLoaded', () => {
       autosaveStatus.textContent = isEditable ? 'Idle' : 'Derived view';
       editorEl.scrollTop = 0;
       previewEl.scrollTop = 0;
-      await renderPreview();
+      schedulePreviewRender({ revision, openRevision: myOpenRevision });
       if (findBar && findBar.style.display === 'flex') {
         refreshFindMatches();
       }
@@ -951,6 +1069,17 @@ window.addEventListener('DOMContentLoaded', () => {
         editorEl.selectionStart = 0;
         editorEl.selectionEnd = 0;
         syncPreviewToEditor();
+      }
+
+      if (options.focusEditor && isEditable) {
+        requestAnimationFrame(() => {
+          if (currentPath === relPath && !editorEl.disabled) {
+            window.focus();
+            editorEl.focus({ preventScroll: true });
+            const caretOffset = editorEl.selectionEnd;
+            editorEl.setSelectionRange(caretOffset, caretOffset);
+          }
+        });
       }
       
       await refreshAttachments();
@@ -1007,6 +1136,13 @@ window.addEventListener('DOMContentLoaded', () => {
   if (openNewNoteBtn) {
     openNewNoteBtn.addEventListener('click', () => {
       showNewNoteModal();
+    });
+  }
+
+  if (toggleWrapBtn) {
+    toggleWrapBtn.addEventListener('click', () => {
+      toggleEditorWrap();
+      editorEl.focus({ preventScroll: true });
     });
   }
 
@@ -1301,15 +1437,15 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   
   // Handle successful deletion - update UI state
-  async function handleDeleteSuccess(linkStats, revision) {
+  async function handleDeleteSuccess(linkStats, revision, deletedPath) {
     log('handleDeleteSuccess: updating UI after successful deletion');
     clearOpenNoteState();
     applyAuthoritativeLinkState(linkStats, { currentPath: null, clearBacklinks: true });
-    await loadNotes({ revision });
-    log('handleDeleteSuccess: note list refreshed');
-    
-    // Show success message
-    alert('Note deleted successfully');
+    await loadNotes({ revision: beginStateRevision() });
+    window.setTimeout(() => {
+      ensureHomeNoteOnStartup({ focusEditor: true })
+        .catch((error) => log('post-delete home load error: ' + error.message));
+    }, 0);
     log('handleDeleteSuccess: UI update complete');
   }
   
@@ -1334,7 +1470,7 @@ window.addEventListener('DOMContentLoaded', () => {
       log(`Note deleted successfully: ${notePath}`);
       
       // Handle success - delegate to handleDeleteSuccess
-      await handleDeleteSuccess(result.linkStats, revision);
+      await handleDeleteSuccess(result.linkStats, revision, notePath);
       
     } catch (e) {
       log('Delete error: ' + e.message);
@@ -1434,6 +1570,7 @@ window.addEventListener('DOMContentLoaded', () => {
   });
 
   // Initialize
+  applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
   renameBtn.disabled = true;
@@ -1777,7 +1914,7 @@ window.addEventListener('DOMContentLoaded', () => {
       btn.classList.toggle('pinned', pinned);
       btn.title = pinned ? 'Pinned note' : '';
       btn.innerHTML = `${label}${pinned ? ' <span class="pin-badge">Pinned</span>' : ''}${count > 0 ? ` <span class="inbound-badge">${count}</span>` : ''}`;
-      btn.onclick = () => openNote(n.path);
+      btn.onclick = () => openNote(n.path, { focusEditor: true });
       pinBtn.type = 'button';
       pinBtn.className = 'note-pin-toggle';
       pinBtn.classList.toggle('active', userPinned);

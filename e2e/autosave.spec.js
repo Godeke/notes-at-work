@@ -123,6 +123,33 @@ test('global search can open a matching note from the modal', async ({ page, cre
   expect(uiState.editorContent).toContain('pod routing');
 });
 
+test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, createNote }) => {
+  const created = await createNote('Delete Me', '# Delete Me\n\nTemporary content.\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('delete-me'));
+  expect(openResult.success).toBe(true);
+
+  await expect(page.locator('#noteTitle')).toHaveText('Delete Me');
+  await expect(page.locator('#editor')).toBeEnabled();
+
+  await page.locator('#deleteBtn').click();
+  await page.locator('#deleteConfirmBtn').click();
+
+  await expect(page.locator('#noteTitle')).toHaveText(/home/i);
+  await expect(page.locator('#editor')).toBeEnabled();
+  await expect.poll(async () => page.evaluate(() => document.activeElement && document.activeElement.id)).toBe('editor');
+
+  const uiState = await page.evaluate(() => window.api.uiGetState());
+  expect(uiState.currentPath).toMatch(/^data\/notes\/home(?:-\d+)?\.md$/);
+  expect(uiState.currentPath).not.toBe(created.path);
+  expect(uiState.editorDisabled).toBe(false);
+
+  await page.keyboard.press('End');
+  await page.keyboard.type('\nTyping still works.');
+
+  await expect(page.locator('#editor')).toHaveValue(/Typing still works\./);
+});
+
 test('global search renders note-type badges for results', async ({ page, createNote }) => {
   await createNote('SQL Scratchpad', '```sql\nselect id, name from accounts;\n```');
 

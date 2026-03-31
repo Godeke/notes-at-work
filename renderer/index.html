@@ -41,7 +41,11 @@
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
     #editorPane { display:flex; flex-direction:column; width:50%; min-width:0; min-height:0; }
     #editor { flex:1; width:100%; min-width:0; min-height:0; height:100%; resize:none; overflow:auto; box-sizing:border-box; background:#fff; }
-    #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; }
+    #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; }
+    .toolbar-toggle-btn { font-size:12px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; }
+    .toolbar-toggle-btn:hover { background:#f8fafc; }
+    .toolbar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+    .toolbar-toggle-btn.active { background:#dbeafe; border-color:#93c5fd; color:#1d4ed8; }
     textarea { flex:1; font-family: monospace; font-size:14px; padding:8px; border:none; outline:none; }
     #previewPane { position:relative; flex:1; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
     #preview { position:relative; z-index:1; height:100%; overflow:auto; padding:8px; width:100%; min-width:0; min-height:0; box-sizing:border-box; }
@@ -126,6 +130,7 @@
       <button id="deleteBtn" title="Delete this note" style="margin-left:8px;font-size:12px;padding:2px 6px;" disabled>🗑️ Delete</button>
       <button id="saveBtn">Save</button>
       <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
+      <button id="toggleWrapBtn" class="toolbar-toggle-btn" type="button" title="Toggle word wrap in the editor">Wrap Off</button>
       <button id="debugBtn" title="Emergency refresh linkStats" style="background:#ffeaa7; border:1px solid #fdcb6e;">🔧</button>
       <input type="file" id="filePicker" style="display:none;" accept="image/*" />
       <div id="attachments" style="margin-left:12px; border:1px solid #ddd; background:#fafafa; padding:2px 4px; font-size:12px; display:flex; flex-wrap:wrap; gap:6px; max-height:46px; overflow:auto; align-items:flex-start; min-width:160px;">

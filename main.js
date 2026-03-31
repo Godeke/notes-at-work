@@ -116,6 +116,7 @@ let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
 const INTERNAL_SAVE_IGNORE_MS = 5000;
+const appIconPath = path.join(__dirname, 'build', 'icon.png');
 
 function getCollectionRoot() {
   return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
@@ -182,6 +183,7 @@ async function createWindow() {
   win = new BrowserWindow({
     width: 1100,
     height: 800,
+    icon: appIconPath,
     spellcheck: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
