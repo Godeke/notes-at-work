@@ -301,8 +301,8 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function isFixedPinnedNote(note) {
-    const slug = note && note.slug;
-    return slug === '__incomplete-tasks__' || slug === 'home';
+    const slug = String((note && note.slug) || '');
+    return slug === '__incomplete-tasks__' || /^home(?:-\d+)?$/i.test(slug);
   }
 
   function isUserPinnedNote(note) {
@@ -313,7 +313,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function getPinnedRank(note) {
     if (note && note.slug === '__incomplete-tasks__') return 0;
-    if (note && note.slug === 'home') return 1;
+    if (isFixedPinnedNote(note)) return 1;
     if (isUserPinnedNote(note)) return 2;
     return 3;
   }
@@ -562,10 +562,10 @@ window.addEventListener('DOMContentLoaded', () => {
       `delta progress=${Math.abs(editorProgress - previewProgress).toFixed(4)}`;
   }
 
-  function bindPreviewScrollSyncObservers() {
-    if (!previewEl) return;
+  function bindPreviewScrollSyncObservers(rootEl = previewEl) {
+    if (!rootEl) return;
 
-    const images = previewEl.querySelectorAll('img');
+    const images = rootEl.querySelectorAll('img');
     images.forEach((img) => {
       if (img.complete) return;
       img.addEventListener('load', syncPreviewToEditor, { once: true });
@@ -868,8 +868,6 @@ window.addEventListener('DOMContentLoaded', () => {
     const expectedOpenRevision = options.openRevision ?? openRevision;
     const renderId = ++previewRenderSequence;
 
-    previewEl.textContent = 'Rendering preview...';
-
     requestAnimationFrame(() => {
       Promise.resolve()
         .then(() => renderPreview({
@@ -905,22 +903,25 @@ window.addEventListener('DOMContentLoaded', () => {
     const html = mdInstance.render(markdown);
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
 
-    previewEl.innerHTML = html;
-    await applySyntaxHighlighting();
+    const stagedPreviewEl = document.createElement('div');
+    stagedPreviewEl.innerHTML = html;
+
+    await applySyntaxHighlighting(stagedPreviewEl);
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
-    enhanceTaskLists();
-    enhancePreviewLinks();
-    await fixAttachmentImages();
+    enhanceTaskLists(stagedPreviewEl);
+    enhancePreviewLinks(stagedPreviewEl);
+    await fixAttachmentImages(stagedPreviewEl);
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
-    bindPreviewScrollSyncObservers();
+    previewEl.replaceChildren(...Array.from(stagedPreviewEl.childNodes));
+    bindPreviewScrollSyncObservers(previewEl);
     syncPreviewToEditor();
     updateScrollDiagnostics('render');
   }
 
-  async function applySyntaxHighlighting() {
-    if (!previewEl || !window.api) return;
+  async function applySyntaxHighlighting(rootEl = previewEl) {
+    if (!rootEl || !window.api) return;
 
-    const codeBlocks = previewEl.querySelectorAll('pre code');
+    const codeBlocks = rootEl.querySelectorAll('pre code');
     log(`highlight: found ${codeBlocks.length} code blocks`);
     for (const codeEl of codeBlocks) {
       const preEl = codeEl.closest('pre');
@@ -1237,13 +1238,15 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
-      const revision = beginStateRevision();
       const created = await window.api.createNote(trimmedTitle);
-      if (!isActiveStateRevision(revision)) return;
+      const createdPath = created.currentPath || created.path;
+      const revision = beginStateRevision();
+      updateGlobalCurrentPath(createdPath);
+      markNoteViewed(createdPath);
       applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
       await loadNotes({
         revision,
-        preferredPath: created.currentPath || created.path,
+        preferredPath: createdPath,
         focusEditor: true
       });
       log('Created note');
@@ -2610,9 +2613,9 @@ window.addEventListener('DOMContentLoaded', () => {
     return true;
   }
 
-  function enhanceTaskLists(){
+  function enhanceTaskLists(rootEl = previewEl){
     let taskIndex = 0;
-    previewEl.querySelectorAll('li').forEach(li => {
+    rootEl.querySelectorAll('li').forEach(li => {
       if (li.querySelector('input[type="checkbox"]')) return;
       if (li.closest('pre, code')) return;
 
@@ -2648,10 +2651,10 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function enhancePreviewLinks(){
+  function enhancePreviewLinks(rootEl = previewEl){
     // Convert [[slug]] patterns in rendered HTML (still plain text) into anchor tags
     // Simple regex pass: find [[...]] and wrap
-    const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, null);
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
     const toTransform = [];
     while(walker.nextNode()){
       const node = walker.currentNode;
@@ -2679,7 +2682,7 @@ window.addEventListener('DOMContentLoaded', () => {
       node.parentNode.replaceChild(frag, node);
     });
     // Handle normal markdown links already rendered as <a>
-    previewEl.querySelectorAll('a').forEach(a => {
+    rootEl.querySelectorAll('a').forEach(a => {
       a.addEventListener('click', async (e) => {
         const slug = a.dataset.internalSlug;
   if(slug){
@@ -2697,6 +2700,10 @@ window.addEventListener('DOMContentLoaded', () => {
               
               // Create the new note
               const created = await window.api.createNote(slug);
+              const createdPath = created.currentPath || created.path;
+              const revision = beginStateRevision();
+              updateGlobalCurrentPath(createdPath);
+              markNoteViewed(createdPath);
               
               // Update linkStats from backend
               if(created.linkStats) {
@@ -2706,7 +2713,8 @@ window.addEventListener('DOMContentLoaded', () => {
               
               // Reload notes list to include the new note
               await loadNotes({
-                preferredPath: created.currentPath || created.path,
+                revision,
+                preferredPath: createdPath,
                 focusEditor: true
               });
               
@@ -2732,19 +2740,19 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  async function fixAttachmentImages(){
+  async function fixAttachmentImages(rootEl = previewEl){
     // Convert relative attachment paths to file:// URLs for proper display
     trace('fixAttachmentImages: Starting image fix process');
-    let images = previewEl.querySelectorAll('img');
+    let images = rootEl.querySelectorAll('img');
     trace(`Images found in preview: ${images.length}`);
 
     // Fallback: if no <img> tags but raw markdown image syntax exists, convert manually
     if (images.length === 0) {
       const rawMarkdownPattern = /!\[[^\]]*\]\([^\)]+\)/;
-      if (rawMarkdownPattern.test(previewEl.textContent)) {
+      if (rawMarkdownPattern.test(rootEl.textContent)) {
         trace('Raw image markdown detected in preview text. Applying fallback conversion.');
         // Walk text nodes and replace patterns with img elements
-        const walker = document.createTreeWalker(previewEl, NodeFilter.SHOW_TEXT, null);
+        const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
         const toProcess = [];
         while (walker.nextNode()) {
           const node = walker.currentNode;
@@ -2776,7 +2784,7 @@ window.addEventListener('DOMContentLoaded', () => {
           });
           node.parentNode.replaceChild(frag, node);
         });
-        images = previewEl.querySelectorAll('img');
+        images = rootEl.querySelectorAll('img');
       }
     }
 

@@ -173,6 +173,29 @@ test('global search highlights matched terms in the title and snippet', async ({
   await expect(resultButton.locator('.search-result-snippet .search-result-highlight').first()).toHaveText(/routing/i);
 });
 
+test('ctrl+n selects the new note and places it at the top of the unpinned sidebar notes', async ({ page, createNote }) => {
+  await createNote('Older Working Note', '# Older Working Note\n\nExisting content.\n');
+
+  await page.keyboard.press('Control+N');
+  await expect(page.locator('#newNoteModal')).toBeVisible();
+  await page.locator('#newNoteInput').fill('Newest Note');
+  await page.locator('#newNoteConfirmBtn').click();
+
+  await expect(page.locator('#noteTitle')).toHaveText('Newest Note');
+  await expect.poll(async () => {
+    return page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('#noteList .note-open-btn'));
+      const unpinnedButtons = buttons.filter((button) => !button.classList.contains('pinned'));
+      return {
+        selectedText: buttons.find((button) => button.classList.contains('selected'))?.textContent?.trim() || '',
+        firstUnpinnedText: unpinnedButtons[0]?.textContent?.trim() || ''
+      };
+    });
+  }).toEqual({
+    selectedText: 'Newest Note',
+    firstUnpinnedText: 'Newest Note'
+  });
+});
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());
   const notes = response.notes || [];
@@ -187,3 +210,4 @@ test('each test run starts from a clean collection', async ({ page }) => {
   expect(slugs).not.toContain('daily-ops');
   expect(slugs).not.toContain('kubernetes-networking');
 });
+

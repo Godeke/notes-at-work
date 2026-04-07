@@ -259,6 +259,7 @@ class NotesService {
       .map(([slug, relPath]) => ({
         slug,
         path: relPath,
+        title: this.indexManager.searchDocuments[slug]?.title || slug,
         freshness: this.indexManager.noteFreshness[slug] || null
       }))
       .sort((a, b) => {
@@ -416,8 +417,6 @@ class NotesService {
     const slug = path.basename(fullPath, '.md');
     
     console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
-    console.log(`NOTES-SERVICE: BEFORE update - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
-    console.log(`NOTES-SERVICE: BEFORE update - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     // Update the file
     await this.fileManager.updateNote(fullPath, bodyContent);
@@ -425,8 +424,6 @@ class NotesService {
     // Read back to get the updated metadata and content
     const { metadata, content } = await this.fileManager.readNote(fullPath);
     const stat = await this.getFileStat(fullPath);
-    
-    console.log(`NOTES-SERVICE: About to call updateNoteTokensAndLinks for ${slug}`);
     
     // Update indexes incrementally
     this.indexManager.updateNoteTokensAndLinks(
@@ -436,9 +433,6 @@ class NotesService {
       stat,
       metadata
     );
-    
-    console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} backlinks:`, this.indexManager.backLinks[slug]);
-    console.log(`NOTES-SERVICE: AFTER updateNoteTokensAndLinks - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     await this.indexManager.saveIndexes();
     this.enqueueSearchEnrichmentForNote(
@@ -450,11 +444,9 @@ class NotesService {
     );
     
     const finalLinkStats = this.indexManager.getLinkStats();
-    console.log(`NOTES-SERVICE: FINAL - ${slug} linkStats:`, finalLinkStats[slug]);
-    
+
     // Validate linkStats before returning to frontend
     const validation = this.validateLinkStats(finalLinkStats);
-    console.log(`NOTES-SERVICE: LinkStats validation result:`, validation);
     
     if (!validation.valid) {
       console.error(`NOTES-SERVICE: LinkStats validation failed for ${slug}:`, validation.errors);

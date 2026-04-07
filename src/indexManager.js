@@ -33,6 +33,7 @@ class IndexManager {
     this.backLinks = {}; // page_name -> array of names of pages that link to it
     this.taskIndex = {}; // page_name -> array of markdown task metadata
     this.noteFreshness = {}; // slug -> { mtimeMs, size, contentHash? }
+    this.enableVerbosePersistenceLogging = Boolean(this.settings.enable_verbose_persistence_logging);
   }
 
   serializeState() {
@@ -200,38 +201,9 @@ class IndexManager {
   }
 
   saveIndexes() {
-    // Validate link graph before persisting
-    console.log(`\n========== INDEX-MANAGER: VALIDATION BEFORE SAVE ==========`);
-    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
-    const validation = this.validateLinkGraph();
-    if (!validation.valid) {
-      console.error(`INDEX-MANAGER: Link graph validation FAILED before saving indexes`);
-      console.error(`INDEX-MANAGER: Validation errors:`, validation.errors);
-      console.error(`INDEX-MANAGER: Error count: ${validation.errors.length}`);
-      validation.errors.forEach((error, index) => {
-        console.error(`  ${index + 1}. ${error}`);
-      });
-      console.error(`\nINDEX-MANAGER: DIAGNOSTIC INFO:`);
-      console.error(`  - Total notes in titleIndex:`, Object.keys(this.titleIndex).length);
-      console.error(`  - Total forwardLinks entries:`, Object.keys(this.forwardLinks).length);
-      console.error(`  - Total backLinks entries:`, Object.keys(this.backLinks).length);
-      console.error(`\nINDEX-MANAGER: FULL LINK GRAPH STATE:`);
-      console.error(`  - All forwardLinks:`, JSON.stringify(this.forwardLinks, null, 2));
-      console.error(`  - All backLinks:`, JSON.stringify(this.backLinks, null, 2));
-      console.error(`\nINDEX-MANAGER: Call stack:`, new Error().stack);
-    } else {
-      console.log(`INDEX-MANAGER: Link graph validation PASSED before saving indexes`);
-      console.log(`  - Total notes: ${Object.keys(this.titleIndex).length}`);
-      console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
-      console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
+    if (this.enableVerbosePersistenceLogging) {
+      console.log(`INDEX-MANAGER: saveIndexes start`);
     }
-    if (validation.warnings && validation.warnings.length > 0) {
-      console.warn(`\nINDEX-MANAGER: Validation warnings (${validation.warnings.length}):`);
-      validation.warnings.forEach((warning, index) => {
-        console.warn(`  ${index + 1}. ${warning}`);
-      });
-    }
-    console.log(`========== INDEX-MANAGER: VALIDATION BEFORE SAVE END ==========\n`);
     
     return Promise.all([
       fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
