@@ -147,6 +147,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let globalSearchItems = [];
   let globalSearchActiveIndex = 0;
   let globalSearchRequestId = 0;
+  let pendingMissingLinkCreations = new Set();
   let diagnosticsBusy = false;
   let findMatches = [];
   let activeFindIndex = -1;
@@ -2690,8 +2691,13 @@ window.addEventListener('DOMContentLoaded', () => {
           // Check if note exists
           const match = allNotesCache.includes(slug);
           if(!match){ 
+            if (pendingMissingLinkCreations.has(slug)) {
+              return;
+            }
+
             // Note doesn't exist - offer to create it
             log(`Creating missing note: ${slug}`);
+            pendingMissingLinkCreations.add(slug);
             try {
               // Save current note first if dirty
               if(dirty && currentPath) {
@@ -2720,6 +2726,8 @@ window.addEventListener('DOMContentLoaded', () => {
               
             } catch(err) {
               log('Error creating note: ' + err.message);
+            } finally {
+              pendingMissingLinkCreations.delete(slug);
             }
             return; 
           }

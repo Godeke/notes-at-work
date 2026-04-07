@@ -196,6 +196,22 @@ test('ctrl+n selects the new note and places it at the top of the unpinned sideb
     firstUnpinnedText: 'Newest Note'
   });
 });
+test('clicking a missing preview link materializes only one note', async ({ page, createNote }) => {
+  await createNote('Link Source', '# Link Source\n\nCreate this: [[new-note]]\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('link-source'));
+  expect(openResult.success).toBe(true);
+
+  const missingLink = page.locator('#preview a.missing-link', { hasText: 'new-note' }).first();
+  await expect(missingLink).toBeVisible();
+  await missingLink.click();
+
+  await expect(page.locator('#noteTitle')).toHaveText('new-note');
+  await expect.poll(async () => {
+    const result = await page.evaluate(() => window.api.listNotes());
+    return (result.notes || []).filter((note) => /^new-note(?:-\d+)?$/.test(note.slug)).map((note) => note.slug);
+  }).toEqual(['new-note']);
+});
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());
   const notes = response.notes || [];
@@ -210,4 +226,5 @@ test('each test run starts from a clean collection', async ({ page }) => {
   expect(slugs).not.toContain('daily-ops');
   expect(slugs).not.toContain('kubernetes-networking');
 });
+
 
