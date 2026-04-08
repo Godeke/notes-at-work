@@ -211,6 +211,20 @@ test('clicking a missing preview link materializes only one note', async ({ page
     const result = await page.evaluate(() => window.api.listNotes());
     return (result.notes || []).filter((note) => /^new-note(?:-\d+)?$/.test(note.slug)).map((note) => note.slug);
   }).toEqual(['new-note']);
+
+  const reopenSource = await page.evaluate(() => window.api.uiOpenNote('link-source'));
+  expect(reopenSource.success).toBe(true);
+
+  await expect(page.locator('#preview a.missing-link', { hasText: 'new-note' })).toHaveCount(0);
+  const resolvedLink = page.locator('#preview a', { hasText: 'new-note' }).first();
+  await expect(resolvedLink).toBeVisible();
+  await resolvedLink.click();
+  await expect(page.locator('#noteTitle')).toHaveText('new-note');
+
+  await expect.poll(async () => {
+    const result = await page.evaluate(() => window.api.listNotes());
+    return (result.notes || []).filter((note) => /^new-note(?:-\d+)?$/.test(note.slug)).map((note) => note.slug);
+  }).toEqual(['new-note']);
 });
 test('each test run starts from a clean collection', async ({ page }) => {
   const response = await page.evaluate(() => window.api.listNotes());

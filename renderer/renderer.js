@@ -2705,7 +2705,9 @@ window.addEventListener('DOMContentLoaded', () => {
               }
               
               // Create the new note
-              const created = await window.api.createNote(slug);
+              const created = window.api.createNoteWithSlug
+                ? await window.api.createNoteWithSlug(slug, slug)
+                : await window.api.createNote(slug);
               const createdPath = created.currentPath || created.path;
               const revision = beginStateRevision();
               updateGlobalCurrentPath(createdPath);

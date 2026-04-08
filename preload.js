@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('api', {
   listNotes: () => ipcRenderer.invoke('list-notes'),
   readNote: (p) => ipcRenderer.invoke('read-note', p),
   createNote: (title, content = '') => ipcRenderer.invoke('create-note', title, content),
+  createNoteWithSlug: (title, slug, content = '') => ipcRenderer.invoke('create-note-with-slug', title, slug, content),
   saveNote: (p, body) => ipcRenderer.invoke('save-note', p, body),
   toggleTask: (notePath, taskLine, checked) => ipcRenderer.invoke('toggle-task', notePath, taskLine, checked),
   renameNote: (path, newTitle) => ipcRenderer.invoke('rename-note', path, newTitle),

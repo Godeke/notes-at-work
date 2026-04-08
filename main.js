@@ -543,6 +543,10 @@ ipcMain.handle('create-note', async (e, title, content = '') => {
   return await notesService.createNote(title, content);
 });
 
+ipcMain.handle('create-note-with-slug', async (e, title, slug, content = '') => {
+  return await notesService.createNoteWithSlug(title, slug, content);
+});
+
 ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
