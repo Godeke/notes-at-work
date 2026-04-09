@@ -8,14 +8,23 @@
   html, body { height:100%; }
   body { font-family: system-ui, sans-serif; margin:0; display:flex; height:100vh; box-sizing:border-box; overflow:hidden; }
   body.drag-over { outline: 3px dashed #4a90e2; outline-offset:-3px; }
-    #sidebar { width:280px; border-right:1px solid #ccc; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+    #sidebar { width:280px; border-right:1px solid #ccc; display:flex; flex-direction:column; min-height:0; overflow:hidden; transition:width 160ms ease, border-right-color 160ms ease; }
+    body.sidebar-collapsed #sidebar { width:0; border-right-color:transparent; }
     #search { padding:8px; }
+    #sidebarTopRow { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+    #sidebarHeading { font-size:12px; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:#475569; }
     .sidebar-action-row { display:flex; gap:8px; }
     .sidebar-action-btn { padding:2px 6px; text-align:left; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; font:12px system-ui, sans-serif; color:#0f172a; }
     .sidebar-action-btn:hover { background:#f8fafc; }
     .sidebar-action-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
     .sidebar-action-btn.primary { flex:1 1 auto; min-width:0; }
     .sidebar-action-btn.secondary { flex:0 0 auto; white-space:nowrap; }
+    .sidebar-toggle-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#334155; cursor:pointer; }
+    .sidebar-toggle-btn:hover { background:#f8fafc; }
+    .sidebar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+    #sidebarRestore { display:none; flex:0 0 auto; align-items:flex-start; justify-content:center; width:36px; padding-top:8px; border-right:1px solid #ccc; background:#f8fafc; }
+    body.sidebar-collapsed #sidebarRestore { display:flex; }
+    #sidebarRestoreBtn { width:28px; height:28px; }
     #noteList { flex:1; overflow:auto; }
     #noteList .note-list-row { display:flex; align-items:stretch; border-bottom:1px solid #eee; background:#fff; }
     #noteList .note-open-btn { display:block; flex:1 1 auto; min-width:0; text-align:left; padding:6px 8px; border:none; background:#fff; cursor:pointer; color:#111827; }
@@ -249,6 +258,10 @@
 <body>
   <div id="sidebar">
     <div id="search">
+      <div id="sidebarTopRow">
+        <span id="sidebarHeading">Notes</span>
+        <button id="sidebarCollapseBtn" class="sidebar-toggle-btn" type="button" aria-expanded="true" aria-controls="sidebar" title="Collapse note sidebar">◀</button>
+      </div>
       <div class="sidebar-action-row">
         <button id="openSearchBtn" class="sidebar-action-btn primary" type="button">Search Notes... Ctrl+K</button>
         <button id="openNewNoteBtn" class="sidebar-action-btn secondary" type="button">New Ctrl+N</button>
@@ -258,6 +271,9 @@
       </div>
     </div>
     <div id="noteList"></div>
+  </div>
+  <div id="sidebarRestore">
+    <button id="sidebarRestoreBtn" class="sidebar-toggle-btn" type="button" aria-expanded="false" aria-controls="sidebar" title="Expand note sidebar">▶</button>
   </div>
   <div id="main">
     <div id="toolbar">

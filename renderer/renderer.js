@@ -85,6 +85,9 @@ window.addEventListener('DOMContentLoaded', () => {
   log('RENDERER: Direct log function test');
 
   const noteListEl = document.getElementById('noteList');
+  const sidebarEl = document.getElementById('sidebar');
+  const sidebarCollapseBtn = document.getElementById('sidebarCollapseBtn');
+  const sidebarRestoreBtn = document.getElementById('sidebarRestoreBtn');
   const editorEl = document.getElementById('editor');
   const previewEl = document.getElementById('preview');
   const editorPaneEl = document.getElementById('editorPane');
@@ -157,6 +160,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
   const EDITOR_WRAP_STORAGE_KEY = 'notesAtWorkEditorWrapByCollection';
+  const SIDEBAR_COLLAPSED_STORAGE_KEY = 'notesAtWorkSidebarCollapsedByCollection';
   const TRACE_MODE = false;
   const scrollSyncState = {
     pending: null,
@@ -187,12 +191,14 @@ window.addEventListener('DOMContentLoaded', () => {
         collectionPathEl.title = 'Using default collection';
       }
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+      applySidebarCollapsedPreference(isSidebarCollapsed());
     } catch (error) {
       currentCollectionKey = '__default_collection__';
       collectionPathEl.textContent = 'Collection Error';
       collectionPathEl.title = 'Error loading collection info';
       log('Error updating collection display: ' + error.message);
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+      applySidebarCollapsedPreference(isSidebarCollapsed());
     }
   }
 
@@ -299,6 +305,62 @@ window.addEventListener('DOMContentLoaded', () => {
     const nextValue = !isEditorWrapEnabled();
     persistEditorWrapPreference(nextValue);
     applyEditorWrapPreference(nextValue);
+  }
+
+  function getSidebarCollapsedStore() {
+    try {
+      const raw = window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function setSidebarCollapsedStore(store) {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, JSON.stringify(store));
+    } catch (error) {
+      log('Failed to persist sidebar preference: ' + error.message);
+    }
+  }
+
+  function isSidebarCollapsed() {
+    const store = getSidebarCollapsedStore();
+    return Boolean(store[currentCollectionKey]);
+  }
+
+  function applySidebarCollapsedPreference(collapsed) {
+    const isCollapsed = Boolean(collapsed);
+    document.body.classList.toggle('sidebar-collapsed', isCollapsed);
+
+    if (sidebarEl) {
+      sidebarEl.setAttribute('aria-hidden', isCollapsed ? 'true' : 'false');
+    }
+    if (sidebarCollapseBtn) {
+      sidebarCollapseBtn.textContent = isCollapsed ? '▶' : '◀';
+      sidebarCollapseBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+      sidebarCollapseBtn.title = isCollapsed ? 'Expand note sidebar' : 'Collapse note sidebar';
+    }
+    if (sidebarRestoreBtn) {
+      sidebarRestoreBtn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+      sidebarRestoreBtn.title = isCollapsed ? 'Expand note sidebar' : 'Collapse note sidebar';
+    }
+  }
+
+  function persistSidebarCollapsedPreference(collapsed) {
+    const store = getSidebarCollapsedStore();
+    if (collapsed) {
+      store[currentCollectionKey] = true;
+    } else {
+      delete store[currentCollectionKey];
+    }
+    setSidebarCollapsedStore(store);
+  }
+
+  function toggleSidebarCollapsed(forceCollapsed) {
+    const nextValue = typeof forceCollapsed === 'boolean' ? forceCollapsed : !isSidebarCollapsed();
+    persistSidebarCollapsedPreference(nextValue);
+    applySidebarCollapsedPreference(nextValue);
   }
 
   function isFixedPinnedNote(note) {
@@ -1224,6 +1286,18 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  if (sidebarCollapseBtn) {
+    sidebarCollapseBtn.addEventListener('click', () => {
+      toggleSidebarCollapsed(true);
+    });
+  }
+
+  if (sidebarRestoreBtn) {
+    sidebarRestoreBtn.addEventListener('click', () => {
+      toggleSidebarCollapsed(false);
+    });
+  }
+
   if (toggleWrapBtn) {
     toggleWrapBtn.addEventListener('click', () => {
       toggleEditorWrap();
@@ -1814,6 +1888,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Initialize
   applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+  applySidebarCollapsedPreference(isSidebarCollapsed());
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
   renameBtn.disabled = true;
