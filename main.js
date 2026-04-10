@@ -117,6 +117,14 @@ const recentInternalSaves = new Map(); // path -> timestamp to filter our own sa
 let autosaveQueue = Promise.resolve();
 const INTERNAL_SAVE_IGNORE_MS = 5000;
 const appIconPath = path.join(__dirname, 'build', 'icon.png');
+const localAppDataRoot = process.env.LOCALAPPDATA || path.join(path.dirname(app.getPath('appData')), 'Local');
+const localSessionDataPath = path.join(localAppDataRoot, 'notes-at-work-copilot', 'session-data');
+
+try {
+  app.setPath('sessionData', localSessionDataPath);
+} catch (error) {
+  console.error('MAIN: Failed to set sessionData path:', error);
+}
 
 function getCollectionRoot() {
   return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
@@ -518,7 +526,9 @@ app.whenReady().then(async () => {
   // Ensure user data directory exists
   try {
     const userDataPath = app.getPath('userData');
+    const sessionDataPath = app.getPath('sessionData');
     console.log('MAIN: User data path:', userDataPath);
+    console.log('MAIN: Session data path:', sessionDataPath);
   } catch (error) {
     console.error('MAIN: Error setting up user data path:', error);
   }

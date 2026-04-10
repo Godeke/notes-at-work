@@ -49,19 +49,18 @@
     #noteList .note-open-btn.pinned .inbound-badge { background:#fde68a; color:#78350f; }
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
     #editorPane { display:flex; flex-direction:column; width:50%; min-width:0; min-height:0; }
-    #editor { flex:1; width:100%; min-width:0; min-height:0; height:100%; overflow:hidden; box-sizing:border-box; background:#fff; }
+    #editor { --line-number-offset:-7px; flex:1; width:100%; min-width:0; min-height:0; height:100%; overflow:hidden; box-sizing:border-box; background:#fff; }
     #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; }
     .toolbar-toggle-btn { font-size:12px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; }
     .toolbar-toggle-btn:hover { background:#f8fafc; }
     .toolbar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
     .toolbar-toggle-btn.active { background:#dbeafe; border-color:#93c5fd; color:#1d4ed8; }
-    #editor .cm-editor { height:100%; font-family: monospace; font-size:14px; }
+    #editor .cm-editor { height:100%; font-family: monospace; font-size:14px; line-height:1.4; }
     #editor .cm-scroller { overflow:auto; font-family: inherit; }
-    #editor .cm-content, #editor .cm-gutters { padding-top:8px; padding-bottom:8px; }
+    #editor .cm-content, #editor .cm-gutters { padding-top:8px; padding-bottom:8px; font-family:inherit; font-size:inherit; line-height:inherit; }
     #editor .cm-content { padding-left:8px; min-height:100%; }
     #editor .cm-gutters { border:none; background:#f8fafc; color:#64748b; }
-    #editor .cm-gutterElement { line-height:inherit; padding-top:0; padding-bottom:0; }
-    #editor .cm-lineNumbers .cm-gutterElement { display:flex; align-items:flex-start; }
+    #editor .cm-gutterElement { line-height:inherit; padding-top:0; padding-bottom:0; box-sizing:border-box; transform:translateY(var(--line-number-offset)); }
     #editor .cm-activeLine { background:rgba(219, 234, 254, 0.35); }
     #editor .cm-activeLineGutter { background:rgba(219, 234, 254, 0.55); }
     #editor .cm-focused { outline:none; }

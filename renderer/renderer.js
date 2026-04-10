@@ -189,9 +189,73 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorEditableCompartment = new Compartment();
   let codeMirrorView = null;
   let suppressEditorInputEvents = 0;
+  let pendingEditorAlignmentLogReason = '';
+  let pendingEditorAlignmentLogHandle = 0;
 
   function isEditorFocused() {
     return !!(codeMirrorView && codeMirrorView.hasFocus);
+  }
+
+  function roundMetric(value) {
+    if (!Number.isFinite(value)) return null;
+    return Math.round(value * 100) / 100;
+  }
+
+  function collectEditorAlignmentMetrics() {
+    if (!codeMirrorView) return null;
+    const editorRoot = codeMirrorView.dom;
+    const scrollDOM = codeMirrorView.scrollDOM;
+    const content = editorRoot.querySelector('.cm-content');
+    const gutters = editorRoot.querySelector('.cm-gutters');
+    const firstLine = editorRoot.querySelector('.cm-line');
+    const firstLineNumber = editorRoot.querySelector('.cm-lineNumbers .cm-gutterElement');
+    if (!scrollDOM || !content) return null;
+
+    const scrollRect = scrollDOM.getBoundingClientRect();
+    const contentRect = content.getBoundingClientRect();
+    const guttersRect = gutters ? gutters.getBoundingClientRect() : null;
+    const firstLineRect = firstLine ? firstLine.getBoundingClientRect() : null;
+    const firstLineNumberRect = firstLineNumber ? firstLineNumber.getBoundingClientRect() : null;
+    const contentStyle = window.getComputedStyle(content);
+    const gutterStyle = firstLineNumber ? window.getComputedStyle(firstLineNumber) : null;
+
+    return {
+      wrapEnabled: isEditorWrapEnabled(),
+      lineNumbersEnabled: isEditorLineNumbersEnabled(),
+      scrollTop: roundMetric(scrollDOM.scrollTop),
+      contentTopFromScroller: roundMetric(contentRect.top - scrollRect.top),
+      guttersTopFromScroller: roundMetric(guttersRect ? guttersRect.top - scrollRect.top : NaN),
+      firstLineTopFromScroller: roundMetric(firstLineRect ? firstLineRect.top - scrollRect.top : NaN),
+      firstNumberTopFromScroller: roundMetric(firstLineNumberRect ? firstLineNumberRect.top - scrollRect.top : NaN),
+      firstLineToNumberDelta: roundMetric(
+        firstLineRect && firstLineNumberRect ? firstLineNumberRect.top - firstLineRect.top : NaN
+      ),
+      contentLineHeight: contentStyle.lineHeight,
+      gutterLineHeight: gutterStyle ? gutterStyle.lineHeight : null,
+      contentPaddingTop: contentStyle.paddingTop,
+      lineNumberOffset: editorEl ? window.getComputedStyle(editorEl).getPropertyValue('--line-number-offset').trim() : null,
+      gutterCount: gutters ? gutters.children.length : 0,
+      firstNumberText: firstLineNumber ? firstLineNumber.textContent : null
+    };
+  }
+
+  function logEditorAlignment(reason) {
+    const metrics = collectEditorAlignmentMetrics();
+    if (!metrics) return;
+    console.log(`RENDERER: Editor alignment [${reason}] ${JSON.stringify(metrics)}`);
+  }
+
+  function scheduleEditorAlignmentLog(reason) {
+    pendingEditorAlignmentLogReason = reason || pendingEditorAlignmentLogReason || 'unspecified';
+    if (pendingEditorAlignmentLogHandle) return;
+    pendingEditorAlignmentLogHandle = requestAnimationFrame(() => {
+      pendingEditorAlignmentLogHandle = requestAnimationFrame(() => {
+        const nextReason = pendingEditorAlignmentLogReason || 'unspecified';
+        pendingEditorAlignmentLogHandle = 0;
+        pendingEditorAlignmentLogReason = '';
+        logEditorAlignment(nextReason);
+      });
+    });
   }
 
   function handleEditorKeyDownEvent(e) {
@@ -232,6 +296,10 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function createEditorBridge(hostEl) {
+    function emitEditorScroll() {
+      hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
+    }
+
     function getSelectionRange() {
       const main = codeMirrorView ? codeMirrorView.state.selection.main : { from: 0, to: 0 };
       return { start: main.from, end: main.to };
@@ -280,9 +348,6 @@ window.addEventListener('DOMContentLoaded', () => {
             }
           }),
           EditorView.domEventHandlers({
-            scroll: () => {
-              hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-            },
             click: (event) => {
               hostEl.dispatchEvent(new MouseEvent('click', {
                 bubbles: true,
@@ -309,6 +374,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }),
       parent: hostEl
     });
+
+    codeMirrorView.scrollDOM.addEventListener('scroll', emitEditorScroll, { passive: true });
 
     Object.defineProperties(hostEl, {
       disabled: {
@@ -408,6 +475,10 @@ window.addEventListener('DOMContentLoaded', () => {
     };
 
     window.editorBridge = hostEl;
+    window.dumpEditorAlignment = (reason = 'manual') => {
+      scheduleEditorAlignmentLog(reason);
+    };
+    scheduleEditorAlignmentLog('editor-created');
     return hostEl;
   }
 
@@ -456,7 +527,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     setEditorLineNumbersStore(store);
   }
-  
+
   // Function to update collection display
   async function updateCollectionDisplay() {
     try {
@@ -572,6 +643,7 @@ window.addEventListener('DOMContentLoaded', () => {
       syncPreviewToEditor();
       updateScrollDiagnostics(enabled ? 'wrap-on' : 'wrap-off');
     }
+    scheduleEditorAlignmentLog(enabled ? 'wrap-enabled' : 'wrap-disabled');
   }
 
   function persistEditorWrapPreference(wrapEnabled) {
@@ -600,6 +672,7 @@ window.addEventListener('DOMContentLoaded', () => {
       toggleLineNumbersBtn.classList.toggle('active', enabled);
       toggleLineNumbersBtn.title = enabled ? 'Hide line numbers in the editor' : 'Show line numbers in the editor';
     }
+    scheduleEditorAlignmentLog(enabled ? 'line-numbers-enabled' : 'line-numbers-disabled');
   }
 
   function toggleEditorLineNumbers() {
@@ -924,6 +997,19 @@ window.addEventListener('DOMContentLoaded', () => {
       `preview top=${formatScrollNumber(previewEl.scrollTop)} range=${formatScrollNumber(previewRange)} progress=${formatScrollProgress(previewProgress)}\n` +
       `range ratio preview/editor=${ratio.toFixed(3)}\n` +
       `delta progress=${Math.abs(editorProgress - previewProgress).toFixed(4)}`;
+  }
+
+  function logScrollState(reason) {
+    console.log(
+      `RENDERER: Scroll state [${reason}] ` +
+      JSON.stringify({
+        editorTop: formatScrollNumber(editorEl.scrollTop),
+        editorRange: formatScrollNumber(getScrollableRange(editorEl)),
+        previewTop: formatScrollNumber(previewEl.scrollTop),
+        previewRange: formatScrollNumber(getScrollableRange(previewEl)),
+        editorFocused: isEditorFocused()
+      })
+    );
   }
 
   function bindPreviewScrollSyncObservers(rootEl = previewEl) {
@@ -1506,6 +1592,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.scrollTop = 0;
       previewEl.scrollTop = 0;
       schedulePreviewRender({ revision, openRevision: myOpenRevision });
+      scheduleEditorAlignmentLog(`open-note:${relPath}`);
       if (findBar && findBar.style.display === 'flex') {
         refreshFindMatches();
       }
@@ -2216,6 +2303,9 @@ window.addEventListener('DOMContentLoaded', () => {
   createEditorBridge(editorEl);
   applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
   applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
+  window.addEventListener('resize', () => {
+    scheduleEditorAlignmentLog('window-resize');
+  });
   applySidebarCollapsedPreference(isSidebarCollapsed());
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
@@ -3381,6 +3471,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (scrollSyncState.suppressEditor) return;
     queueScrollSync(editorEl, previewEl, 'suppressPreview');
     updateScrollDiagnostics('editor-scroll');
+    logScrollState('editor-scroll');
   });
 
   previewEl.addEventListener('scroll', () => {
@@ -3388,6 +3479,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (isEditorFocused()) return;
     queueScrollSync(previewEl, editorEl, 'suppressEditor');
     updateScrollDiagnostics('preview-scroll');
+    logScrollState('preview-scroll');
   });
 
   // Utility: approximate caret pixel position in textarea
