@@ -787,8 +787,8 @@ ipcMain.handle('ui-get-state', async () => {
         return {
           currentPath: window.currentPath || null,
           currentSlug: window.currentPath ? window.currentPath.split('/').pop().replace(/\\.md$/, '') : null,
-          editorContent: document.getElementById('editor').value,
-          editorDisabled: document.getElementById('editor').disabled,
+          editorContent: window.editorBridge ? window.editorBridge.value : document.getElementById('editor').value,
+          editorDisabled: window.editorBridge ? window.editorBridge.disabled : document.getElementById('editor').disabled,
           noteTitle: document.getElementById('noteTitle').textContent,
           backlinksContent: document.getElementById('backlinks-body').textContent,
           backlinksHTML: document.getElementById('backlinks-body').innerHTML,
@@ -838,13 +838,15 @@ ipcMain.handle('ui-type-in-editor', async (e, text, append = true) => {
   if (!win || win.isDestroyed()) return { error: 'Window not available' };
   
   try {
+    const serializedText = JSON.stringify(String(text ?? ''));
     const result = await win.webContents.executeJavaScript(`
       (function() {
-        const editor = document.getElementById('editor');
+        const editor = window.editorBridge || document.getElementById('editor');
         if (editor.disabled) return { error: 'Editor is disabled' };
         
         const originalContent = editor.value;
-        const newContent = ${append} ? originalContent + '${text}' : '${text}';
+        const insertedText = ${serializedText};
+        const newContent = ${append ? 'true' : 'false'} ? originalContent + insertedText : insertedText;
         
         editor.value = newContent;
         editor.dispatchEvent(new Event('input', { bubbles: true }));
@@ -853,7 +855,7 @@ ipcMain.handle('ui-type-in-editor', async (e, text, append = true) => {
           success: true, 
           originalLength: originalContent.length,
           newLength: newContent.length,
-          addedText: '${text}'
+          addedText: insertedText
         };
       })()
     `);
@@ -874,11 +876,15 @@ ipcMain.handle('ui-wait-for-autosave', async (e, timeoutMs = 5000) => {
           const timeout = setTimeout(() => {
             resolve({ error: 'Autosave timeout after ${timeoutMs}ms' });
           }, ${timeoutMs});
+          let sawEditingState = false;
           
           // Check if autosave is already complete
           const checkComplete = () => {
             const status = document.getElementById('autosaveStatus').textContent;
-            if (status === 'Saved' || status === 'Idle') {
+            if (status === 'Editing...' || status === 'Saving...') {
+              sawEditingState = true;
+            }
+            if (status === 'Saved' || (sawEditingState && status === 'Idle')) {
               clearTimeout(timeout);
               resolve({ success: true, finalStatus: status });
               return true;

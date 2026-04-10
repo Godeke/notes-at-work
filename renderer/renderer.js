@@ -1,3 +1,10 @@
+import { EditorSelection, EditorState, Compartment } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { search, setSearchQuery, findNext, findPrevious, replaceNext, replaceAll, getSearchQuery, SearchCursor, SearchQuery } from '@codemirror/search';
+import { markdown } from '@codemirror/lang-markdown';
+import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+
 // Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
 
@@ -98,6 +105,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const deleteBtn = document.getElementById('deleteBtn');
   const attachBtn = document.getElementById('attachBtn');
   const toggleWrapBtn = document.getElementById('toggleWrapBtn');
+  const toggleLineNumbersBtn = document.getElementById('toggleLineNumbersBtn');
   const filePicker = document.getElementById('filePicker');
   const autosaveStatus = document.getElementById('autosaveStatus');
   const noteTitleEl = document.getElementById('noteTitle');
@@ -160,6 +168,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
   const EDITOR_WRAP_STORAGE_KEY = 'notesAtWorkEditorWrapByCollection';
+  const EDITOR_LINE_NUMBERS_STORAGE_KEY = 'notesAtWorkEditorLineNumbersByCollection';
   const SIDEBAR_COLLAPSED_STORAGE_KEY = 'notesAtWorkSidebarCollapsedByCollection';
   const TRACE_MODE = false;
   const scrollSyncState = {
@@ -173,6 +182,280 @@ window.addEventListener('DOMContentLoaded', () => {
   window.currentPath = null;
   window.slugToPath = {};
   window.dirty = false;
+  window.editorBridge = null;
+
+  const editorWrapCompartment = new Compartment();
+  const editorLineNumbersCompartment = new Compartment();
+  const editorEditableCompartment = new Compartment();
+  let codeMirrorView = null;
+  let suppressEditorInputEvents = 0;
+
+  function isEditorFocused() {
+    return !!(codeMirrorView && codeMirrorView.hasFocus);
+  }
+
+  function handleEditorKeyDownEvent(e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
+      return true;
+    }
+    if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+    const max = linkSuggestEl.children.length;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      let i = (+linkSuggestEl.dataset.activeIndex || 0) + 1;
+      if (i >= max) i = 0;
+      highlightItem(i);
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      let i = (+linkSuggestEl.dataset.activeIndex || 0) - 1;
+      if (i < 0) i = max - 1;
+      highlightItem(i);
+      return true;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const i = +linkSuggestEl.dataset.activeIndex || 0;
+      const slug = linkSuggestEl.children[i]?.textContent;
+      if (slug) applyLinkSuggestion(slug);
+      return true;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeLinkSuggest();
+      return true;
+    }
+    return false;
+  }
+
+  function createEditorBridge(hostEl) {
+    function getSelectionRange() {
+      const main = codeMirrorView ? codeMirrorView.state.selection.main : { from: 0, to: 0 };
+      return { start: main.from, end: main.to };
+    }
+
+    function setSelectionRange(start, end = start) {
+      if (!codeMirrorView) return;
+      const docLength = codeMirrorView.state.doc.length;
+      const from = Math.max(0, Math.min(start, docLength));
+      const to = Math.max(0, Math.min(end, docLength));
+      codeMirrorView.dispatch({
+        selection: { anchor: from, head: to },
+        scrollIntoView: true
+      });
+    }
+
+    codeMirrorView = new EditorView({
+      state: EditorState.create({
+        doc: '',
+        extensions: [
+          keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+          history(),
+          drawSelection(),
+          highlightActiveLine(),
+          highlightActiveLineGutter(),
+          search({ top: false }),
+          markdown(),
+          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          editorWrapCompartment.of([]),
+          editorLineNumbersCompartment.of([]),
+          editorEditableCompartment.of(EditorView.editable.of(false)),
+          EditorView.theme({
+            '&': { height: '100%' },
+            '.cm-scroller': { overflow: 'auto' }
+          }),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged && suppressEditorInputEvents === 0) {
+              const inputEvent = new Event('input', { bubbles: true });
+              inputEvent.codemirrorSynthetic = true;
+              hostEl.dispatchEvent(inputEvent);
+            }
+            if (update.docChanged || update.selectionSet) {
+              if (linkSuggestActive) {
+                handleLinkSuggestion();
+              }
+            }
+          }),
+          EditorView.domEventHandlers({
+            scroll: () => {
+              hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
+            },
+            click: (event) => {
+              hostEl.dispatchEvent(new MouseEvent('click', {
+                bubbles: true,
+                clientX: event.clientX,
+                clientY: event.clientY,
+                button: event.button
+              }));
+              return false;
+            },
+            contextmenu: (event) => {
+              hostEl.dispatchEvent(new MouseEvent('contextmenu', {
+                bubbles: true,
+                clientX: event.clientX,
+                clientY: event.clientY,
+                button: event.button
+              }));
+              return false;
+            },
+            keydown: (event) => {
+              return handleEditorKeyDownEvent(event);
+            }
+          })
+        ]
+      }),
+      parent: hostEl
+    });
+
+    Object.defineProperties(hostEl, {
+      disabled: {
+        get() {
+          return !codeMirrorView || codeMirrorView.state.facet(EditorView.editable) === false;
+        },
+        set(value) {
+          if (!codeMirrorView) return;
+          codeMirrorView.dispatch({
+            effects: editorEditableCompartment.reconfigure(EditorView.editable.of(!value))
+          });
+          hostEl.setAttribute('aria-disabled', value ? 'true' : 'false');
+        }
+      },
+      value: {
+        get() {
+          return codeMirrorView ? codeMirrorView.state.doc.toString() : '';
+        },
+        set(nextValue) {
+          if (!codeMirrorView) return;
+          const content = String(nextValue || '');
+          suppressEditorInputEvents += 1;
+          codeMirrorView.dispatch({
+            changes: { from: 0, to: codeMirrorView.state.doc.length, insert: content },
+            selection: { anchor: 0, head: 0 }
+          });
+          suppressEditorInputEvents -= 1;
+        }
+      },
+      selectionStart: {
+        get() {
+          return getSelectionRange().start;
+        },
+        set(value) {
+          const current = getSelectionRange();
+          setSelectionRange(value, current.end);
+        }
+      },
+      selectionEnd: {
+        get() {
+          return getSelectionRange().end;
+        },
+        set(value) {
+          const current = getSelectionRange();
+          setSelectionRange(current.start, value);
+        }
+      },
+      scrollTop: {
+        get() {
+          return codeMirrorView ? codeMirrorView.scrollDOM.scrollTop : 0;
+        },
+        set(value) {
+          if (codeMirrorView) codeMirrorView.scrollDOM.scrollTop = value;
+        }
+      },
+      scrollLeft: {
+        get() {
+          return codeMirrorView ? codeMirrorView.scrollDOM.scrollLeft : 0;
+        },
+        set(value) {
+          if (codeMirrorView) codeMirrorView.scrollDOM.scrollLeft = value;
+        }
+      },
+      scrollHeight: {
+        get() {
+          return codeMirrorView ? codeMirrorView.scrollDOM.scrollHeight : 0;
+        }
+      },
+      clientHeight: {
+        get() {
+          return codeMirrorView ? codeMirrorView.scrollDOM.clientHeight : 0;
+        }
+      },
+      offsetWidth: {
+        get() {
+          return codeMirrorView ? codeMirrorView.scrollDOM.offsetWidth : hostEl.getBoundingClientRect().width;
+        }
+      }
+    });
+
+    hostEl.focus = function focus(options = {}) {
+      if (!codeMirrorView) return;
+      codeMirrorView.focus();
+      if (options.preventScroll) {
+        codeMirrorView.dispatch({ scrollIntoView: false });
+      }
+    };
+    hostEl.setSelectionRange = setSelectionRange;
+    hostEl.getBoundingClientRect = function getEditorRect() {
+      return codeMirrorView ? codeMirrorView.scrollDOM.getBoundingClientRect() : HTMLElement.prototype.getBoundingClientRect.call(hostEl);
+    };
+    hostEl.coordsAtPos = function coordsAtEditorPos(pos) {
+      return codeMirrorView ? codeMirrorView.coordsAtPos(pos) : null;
+    };
+    hostEl.posAtCoords = function posAtEditorCoords(coords) {
+      return codeMirrorView ? codeMirrorView.posAtCoords(coords) : null;
+    };
+
+    window.editorBridge = hostEl;
+    return hostEl;
+  }
+
+  function configureEditorWrap(enabled) {
+    if (!codeMirrorView) return;
+    codeMirrorView.dispatch({
+      effects: editorWrapCompartment.reconfigure(enabled ? EditorView.lineWrapping : [])
+    });
+  }
+
+  function configureLineNumbers(enabled) {
+    if (!codeMirrorView) return;
+    codeMirrorView.dispatch({
+      effects: editorLineNumbersCompartment.reconfigure(enabled ? [lineNumbers()] : [])
+    });
+  }
+
+  function getEditorLineNumbersStore() {
+    try {
+      const raw = window.localStorage.getItem(EDITOR_LINE_NUMBERS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function setEditorLineNumbersStore(store) {
+    try {
+      window.localStorage.setItem(EDITOR_LINE_NUMBERS_STORAGE_KEY, JSON.stringify(store));
+    } catch (error) {
+      log('Failed to persist line number preference: ' + error.message);
+    }
+  }
+
+  function isEditorLineNumbersEnabled() {
+    const store = getEditorLineNumbersStore();
+    return Boolean(store[currentCollectionKey]);
+  }
+
+  function persistEditorLineNumbersPreference(enabled) {
+    const store = getEditorLineNumbersStore();
+    if (enabled) {
+      store[currentCollectionKey] = true;
+    } else {
+      delete store[currentCollectionKey];
+    }
+    setEditorLineNumbersStore(store);
+  }
   
   // Function to update collection display
   async function updateCollectionDisplay() {
@@ -191,6 +474,7 @@ window.addEventListener('DOMContentLoaded', () => {
         collectionPathEl.title = 'Using default collection';
       }
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+      applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
       applySidebarCollapsedPreference(isSidebarCollapsed());
     } catch (error) {
       currentCollectionKey = '__default_collection__';
@@ -198,6 +482,7 @@ window.addEventListener('DOMContentLoaded', () => {
       collectionPathEl.title = 'Error loading collection info';
       log('Error updating collection display: ' + error.message);
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+      applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
       applySidebarCollapsedPreference(isSidebarCollapsed());
     }
   }
@@ -274,9 +559,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function applyEditorWrapPreference(wrapEnabled, options = {}) {
     const enabled = Boolean(wrapEnabled);
-    editorEl.wrap = enabled ? 'soft' : 'off';
-    editorEl.style.whiteSpace = enabled ? 'pre-wrap' : 'pre';
-    editorEl.style.overflowX = enabled ? 'hidden' : 'auto';
+    configureEditorWrap(enabled);
 
     if (toggleWrapBtn) {
       toggleWrapBtn.textContent = enabled ? 'Wrap On' : 'Wrap Off';
@@ -305,6 +588,24 @@ window.addEventListener('DOMContentLoaded', () => {
     const nextValue = !isEditorWrapEnabled();
     persistEditorWrapPreference(nextValue);
     applyEditorWrapPreference(nextValue);
+  }
+
+  function applyEditorLineNumbersPreference(lineNumbersEnabled) {
+    const enabled = Boolean(lineNumbersEnabled);
+    configureLineNumbers(enabled);
+
+    if (toggleLineNumbersBtn) {
+      toggleLineNumbersBtn.textContent = enabled ? 'Line # On' : 'Line # Off';
+      toggleLineNumbersBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      toggleLineNumbersBtn.classList.toggle('active', enabled);
+      toggleLineNumbersBtn.title = enabled ? 'Hide line numbers in the editor' : 'Show line numbers in the editor';
+    }
+  }
+
+  function toggleEditorLineNumbers() {
+    const nextValue = !isEditorLineNumbersEnabled();
+    persistEditorLineNumbersPreference(nextValue);
+    applyEditorLineNumbersPreference(nextValue);
   }
 
   function getSidebarCollapsedStore() {
@@ -1174,6 +1475,10 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function openNote(relPath, options = {}){ // Load a note into editor
+    if (options.skipPendingSave !== true) {
+      const persisted = await persistDirtyEditorStateBeforeNavigation(relPath);
+      if (!persisted) return;
+    }
     const revision = options.revision ?? beginStateRevision();
     const myOpenRevision = ++openRevision;
     try {
@@ -1181,7 +1486,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const preserveEditorSelection =
         options.preserveEditorSelection !== false &&
         relPath === currentPath &&
-        document.activeElement === editorEl &&
+        isEditorFocused() &&
         !options.searchQuery;
       const previousSelection = preserveEditorSelection ? captureEditorSelectionState() : null;
       const note = await window.api.readNote(relPath);
@@ -1261,7 +1566,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
 
 
-  editorEl.addEventListener('input', () => {
+  editorEl.addEventListener('input', (event) => {
+    if (!event.codemirrorSynthetic && event.target !== editorEl) return;
     if(editorEl.disabled) return;
     
     updateGlobalDirty(true);
@@ -1271,7 +1577,7 @@ window.addEventListener('DOMContentLoaded', () => {
     renderPreview(); // async but no need to await in input handler
     scheduleAutosave();
     handleLinkSuggestion();
-    refreshFindMatches({ preserveIndex: true, updateSelection: document.activeElement !== editorEl });
+    refreshFindMatches({ preserveIndex: true, updateSelection: !isEditorFocused() });
   });
 
   if (openSearchBtn) {
@@ -1301,6 +1607,13 @@ window.addEventListener('DOMContentLoaded', () => {
   if (toggleWrapBtn) {
     toggleWrapBtn.addEventListener('click', () => {
       toggleEditorWrap();
+      editorEl.focus({ preventScroll: true });
+    });
+  }
+
+  if (toggleLineNumbersBtn) {
+    toggleLineNumbersBtn.addEventListener('click', () => {
+      toggleEditorLineNumbers();
       editorEl.focus({ preventScroll: true });
     });
   }
@@ -1821,6 +2134,19 @@ window.addEventListener('DOMContentLoaded', () => {
     return result;
   }
 
+  async function persistDirtyEditorStateBeforeNavigation(targetPath) {
+    if (!dirty || !currentPath || targetPath === currentPath) return true;
+    if (currentVirtualNote && currentVirtualNote.editable === false) return true;
+    try {
+      const saved = await saveCurrentEditorState('Saved before navigating to another note');
+      return Boolean(saved);
+    } catch (error) {
+      autosaveStatus.textContent = 'Save failed';
+      log('Navigation save failed: ' + error.message);
+      return false;
+    }
+  }
+
   if (filePicker) {
     filePicker.addEventListener('change', async () => {
       if (!filePicker.files || !filePicker.files[0] || !currentPath) return;
@@ -1887,7 +2213,9 @@ window.addEventListener('DOMContentLoaded', () => {
   });
 
   // Initialize
+  createEditorBridge(editorEl);
   applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
+  applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
   applySidebarCollapsedPreference(isSidebarCollapsed());
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
@@ -2301,36 +2629,44 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function refreshFindMatches(options = {}) {
     const query = (findInput && findInput.value || '').trim();
-    const preserveIndex = !!options.preserveIndex;
-    const updateSelection = options.updateSelection !== false;
-    const previousStart = preserveIndex && activeFindIndex >= 0 ? findMatches[activeFindIndex]?.start : null;
     findMatches = [];
     activeFindIndex = -1;
 
     if (!query) {
+      if (codeMirrorView) {
+        codeMirrorView.dispatch({
+          effects: setSearchQuery.of(new SearchQuery({ search: '', caseSensitive: false, literal: true }))
+        });
+      }
       updateFindStatus();
       return;
     }
 
-    const pattern = new RegExp(escapeRegExp(query), 'gi');
-    let match;
-    while ((match = pattern.exec(editorEl.value)) !== null) {
-      findMatches.push({ start: match.index, end: match.index + match[0].length });
-      if (match[0].length === 0) pattern.lastIndex += 1;
+    if (codeMirrorView) {
+      codeMirrorView.dispatch({
+        effects: setSearchQuery.of(new SearchQuery({ search: query, caseSensitive: false, literal: true }))
+      });
     }
 
-    if (previousStart != null) {
-      const existingIndex = findMatches.findIndex(item => item.start === previousStart);
-      activeFindIndex = existingIndex >= 0 ? existingIndex : (findMatches.length ? 0 : -1);
-    } else if (findMatches.length) {
-      activeFindIndex = 0;
+    const cursor = new SearchCursor(editorEl.value, query);
+    while (!cursor.next().done) {
+      findMatches.push({ start: cursor.value.from, end: cursor.value.to });
     }
 
-    if (activeFindIndex >= 0 && updateSelection) {
-      selectFindMatch(activeFindIndex, { focusEditor: false });
-    } else {
+    if (!findMatches.length) {
       updateFindStatus();
+      return;
     }
+
+    const currentSelectionStart = editorEl.selectionStart;
+    const firstIndexAtOrAfterSelection = findMatches.findIndex(item => item.start >= currentSelectionStart);
+    activeFindIndex = firstIndexAtOrAfterSelection >= 0 ? firstIndexAtOrAfterSelection : 0;
+
+    if (options.updateSelection !== false) {
+      selectFindMatch(activeFindIndex, { focusEditor: false });
+      return;
+    }
+    updateFindStatus();
   }
 
   function selectFindMatch(index, options = {}) {
@@ -2346,12 +2682,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (focusEditor) {
       editorEl.focus();
     }
-    editorEl.selectionStart = match.start;
-    editorEl.selectionEnd = match.end;
-    const lineHeight = parseFloat(window.getComputedStyle(editorEl).lineHeight) || 20;
-    const before = editorEl.value.slice(0, match.start);
-    const approxLine = before.split('\n').length - 1;
-    editorEl.scrollTop = Math.max(0, approxLine * lineHeight - editorEl.clientHeight / 2);
+    editorEl.setSelectionRange(match.start, match.end);
+    scrollEditorToOffset(match.start);
     updateFindStatus();
   }
 
@@ -2372,19 +2704,17 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function replaceCurrentMatch() {
-    if (editorEl.disabled || !findMatches.length || activeFindIndex < 0) return false;
-
+    if (editorEl.disabled || !findMatches.length || activeFindIndex < 0 || !codeMirrorView) return false;
     const replacement = replaceInput ? replaceInput.value : '';
-    const match = findMatches[activeFindIndex];
-    if (!match) return false;
-
-    editorEl.value =
-      editorEl.value.slice(0, match.start) +
-      replacement +
-      editorEl.value.slice(match.end);
-
-    editorEl.selectionStart = match.start;
-    editorEl.selectionEnd = match.start + replacement.length;
+    codeMirrorView.dispatch({
+      effects: setSearchQuery.of(new SearchQuery({
+        search: (findInput && findInput.value) || '',
+        caseSensitive: false,
+        literal: true,
+        replace: replacement
+      }))
+    });
+    replaceNext(codeMirrorView);
     updateEditorAfterReplace();
     refreshFindMatches();
     if (findMatches.length) {
@@ -2396,27 +2726,31 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function replaceAllMatches() {
     const query = (findInput && findInput.value || '').trim();
-    if (editorEl.disabled || !query) return 0;
+    if (editorEl.disabled || !query || !codeMirrorView) return 0;
 
     const replacement = replaceInput ? replaceInput.value : '';
-    const pattern = new RegExp(escapeRegExp(query), 'gi');
-    const matches = editorEl.value.match(pattern);
-    if (!matches || matches.length === 0) return 0;
-
-    editorEl.value = editorEl.value.replace(pattern, replacement);
-    editorEl.selectionStart = editorEl.selectionEnd = 0;
+    const matchCount = findMatches.length;
+    codeMirrorView.dispatch({
+      effects: setSearchQuery.of(new SearchQuery({
+        search: query,
+        caseSensitive: false,
+        literal: true,
+        replace: replacement
+      }))
+    });
+    replaceAll(codeMirrorView);
     updateEditorAfterReplace();
     refreshFindMatches();
-    return matches.length;
+    return matchCount;
   }
 
   function scrollEditorToOffset(offset, options = {}) {
-    const lineHeight = parseFloat(window.getComputedStyle(editorEl).lineHeight) || 20;
-    const before = editorEl.value.slice(0, Math.max(0, offset));
-    const approxLine = before.split('\n').length - 1;
-    editorEl.scrollTop = options.center === false
-      ? Math.max(0, approxLine * lineHeight)
-      : Math.max(0, approxLine * lineHeight - editorEl.clientHeight / 2);
+    if (codeMirrorView) {
+      codeMirrorView.dispatch({
+        selection: EditorSelection.cursor(Math.max(0, Math.min(offset, codeMirrorView.state.doc.length))),
+        effects: EditorView.scrollIntoView(offset, { y: options.center === false ? 'start' : 'center' })
+      });
+    }
     syncPreviewToEditor();
   }
 
@@ -2942,7 +3276,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderLinkSuggest(matches, cursor){
-    const rect = textareaCaretPosition(editorEl, cursor);
+    const rect = editorEl.coordsAtPos(cursor) || editorEl.getBoundingClientRect();
     linkSuggestEl.innerHTML='';
     matches.forEach((m,i)=>{
       const item=document.createElement('div');
@@ -2968,8 +3302,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function positionSuggest(caret){
     const editorRect = editorEl.getBoundingClientRect();
-    const top = editorRect.top + caret.top + 18; // approximate line height
-    const left = editorRect.left + caret.left + 10;
+    const top = (caret.bottom != null ? caret.bottom : editorRect.top + 18) + 2;
+    const left = caret.left != null ? caret.left : editorRect.left + 10;
     linkSuggestEl.style.top = top + 'px';
     linkSuggestEl.style.left = left + 'px';
   }
@@ -3001,7 +3335,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (editorCtxMenu && editorCtxMenu.contains(target)) return;
 
     // Force focus back into the textarea when the editor surface is clicked.
-    if (document.activeElement !== editorEl) {
+    if (!isEditorFocused()) {
       editorEl.focus({ preventScroll: true });
     }
   }
@@ -3011,21 +3345,6 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   editorEl.addEventListener('click', focusEditorFromPointerEvent);
-
-  // Keyboard navigation for suggestion list
-  editorEl.addEventListener('keydown', (e)=>{
-    if(e.key === 'Tab'){
-      e.preventDefault();
-      adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
-      return;
-    }
-    if(!linkSuggestActive || linkSuggestEl.style.display==='none') return;
-    const max = linkSuggestEl.children.length;
-    if(e.key==='ArrowDown'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)+1; if(i>=max)i=0; highlightItem(i); }
-    else if(e.key==='ArrowUp'){ e.preventDefault(); let i=(+linkSuggestEl.dataset.activeIndex||0)-1; if(i<0)i=max-1; highlightItem(i); }
-    else if(e.key==='Enter'){ e.preventDefault(); const i=+linkSuggestEl.dataset.activeIndex||0; const slug=linkSuggestEl.children[i]?.textContent; if(slug) applyLinkSuggestion(slug); }
-    else if(e.key==='Escape'){ e.preventDefault(); closeLinkSuggest(); }
-  });
 
   document.addEventListener('keydown', (e) => {
     if (!(e.ctrlKey || e.metaKey)) return;
@@ -3066,7 +3385,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   previewEl.addEventListener('scroll', () => {
     if (scrollSyncState.suppressPreview) return;
-    if (document.activeElement === editorEl) return;
+    if (isEditorFocused()) return;
     queueScrollSync(previewEl, editorEl, 'suppressEditor');
     updateScrollDiagnostics('preview-scroll');
   });

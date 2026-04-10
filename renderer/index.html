@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:;">
   <title>Notes Prototype</title>
   <style>
   html, body { height:100%; }
@@ -49,13 +49,22 @@
     #noteList .note-open-btn.pinned .inbound-badge { background:#fde68a; color:#78350f; }
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
     #editorPane { display:flex; flex-direction:column; width:50%; min-width:0; min-height:0; }
-    #editor { flex:1; width:100%; min-width:0; min-height:0; height:100%; resize:none; overflow:auto; box-sizing:border-box; background:#fff; }
+    #editor { flex:1; width:100%; min-width:0; min-height:0; height:100%; overflow:hidden; box-sizing:border-box; background:#fff; }
     #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; }
     .toolbar-toggle-btn { font-size:12px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; }
     .toolbar-toggle-btn:hover { background:#f8fafc; }
     .toolbar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
     .toolbar-toggle-btn.active { background:#dbeafe; border-color:#93c5fd; color:#1d4ed8; }
-    textarea { flex:1; font-family: monospace; font-size:14px; padding:8px; border:none; outline:none; }
+    #editor .cm-editor { height:100%; font-family: monospace; font-size:14px; }
+    #editor .cm-scroller { overflow:auto; font-family: inherit; }
+    #editor .cm-content, #editor .cm-gutters { padding-top:8px; padding-bottom:8px; }
+    #editor .cm-content { padding-left:8px; min-height:100%; }
+    #editor .cm-gutters { border:none; background:#f8fafc; color:#64748b; }
+    #editor .cm-gutterElement { line-height:inherit; padding-top:0; padding-bottom:0; }
+    #editor .cm-lineNumbers .cm-gutterElement { display:flex; align-items:flex-start; }
+    #editor .cm-activeLine { background:rgba(219, 234, 254, 0.35); }
+    #editor .cm-activeLineGutter { background:rgba(219, 234, 254, 0.55); }
+    #editor .cm-focused { outline:none; }
     #previewPane { position:relative; flex:1; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
     #preview { position:relative; z-index:1; height:100%; overflow:auto; padding:8px; width:100%; min-width:0; min-height:0; box-sizing:border-box; }
     #contentWrap { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
@@ -283,6 +292,7 @@
       <button id="saveBtn">Save</button>
       <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
       <button id="toggleWrapBtn" class="toolbar-toggle-btn" type="button" title="Toggle word wrap in the editor">Wrap Off</button>
+      <button id="toggleLineNumbersBtn" class="toolbar-toggle-btn" type="button" title="Toggle line numbers in the editor">Line # Off</button>
       <input type="file" id="filePicker" style="display:none;" accept="image/*" />
       <div id="attachments">
           <button id="attachments-toggle" type="button" aria-expanded="false" aria-controls="attachments-panel" disabled>Attachments</button>
@@ -308,16 +318,44 @@
           <button id="replaceAllBtn" type="button" style="display:none;">Replace All</button>
           <button id="findCloseBtn" type="button">Close</button>
         </div>
-        <textarea id="editor" disabled wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off"></textarea>
+        <div id="editor" aria-label="Markdown note editor"></div>
       </div>
         <div id="previewPane">
           <div id="preview"></div>
         </div>
       </div>
   </div>
+  <script type="importmap">
+    {
+      "imports": {
+        "@codemirror/state": "../node_modules/@codemirror/state/dist/index.js",
+        "@codemirror/view": "../node_modules/@codemirror/view/dist/index.js",
+        "@codemirror/commands": "../node_modules/@codemirror/commands/dist/index.js",
+        "@codemirror/search": "../node_modules/@codemirror/search/dist/index.js",
+        "@codemirror/language": "../node_modules/@codemirror/language/dist/index.js",
+        "@codemirror/lang-markdown": "../node_modules/@codemirror/lang-markdown/dist/index.js",
+        "@codemirror/lang-html": "../node_modules/@codemirror/lang-html/dist/index.js",
+        "@codemirror/lang-css": "../node_modules/@codemirror/lang-css/dist/index.js",
+        "@codemirror/lang-javascript": "../node_modules/@codemirror/lang-javascript/dist/index.js",
+        "@codemirror/autocomplete": "../node_modules/@codemirror/autocomplete/dist/index.js",
+        "@codemirror/lint": "../node_modules/@codemirror/lint/dist/index.js",
+        "@lezer/common": "../node_modules/@lezer/common/dist/index.js",
+        "@lezer/highlight": "../node_modules/@lezer/highlight/dist/index.js",
+        "@lezer/lr": "../node_modules/@lezer/lr/dist/index.js",
+        "@lezer/markdown": "../node_modules/@lezer/markdown/dist/index.js",
+        "@lezer/html": "../node_modules/@lezer/html/dist/index.js",
+        "@lezer/css": "../node_modules/@lezer/css/dist/index.js",
+        "@lezer/javascript": "../node_modules/@lezer/javascript/dist/index.js",
+        "crelt": "../node_modules/crelt/index.js",
+        "style-mod": "../node_modules/style-mod/src/style-mod.js",
+        "w3c-keyname": "../node_modules/w3c-keyname/index.js",
+        "@marijn/find-cluster-break": "../node_modules/@marijn/find-cluster-break/src/index.js"
+      }
+    }
+  </script>
   <script src="markdown-it.min.js"></script>
   <script src="debug-images.js"></script>
-  <script src="renderer.js"></script>
+  <script type="module" src="renderer.js"></script>
   <div id="linkSuggest" style="display:none; position:absolute; z-index:3000; background:#fff; border:1px solid #aaa; box-shadow:0 2px 6px rgba(0,0,0,.2); font-size:12px; font-family:system-ui, sans-serif; max-height:200px; overflow-y:auto; min-width:180px;">
     <!-- suggestions injected dynamically -->
   </div>

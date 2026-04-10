@@ -69,9 +69,10 @@ test('ui autosave updates the note and index in a fresh test collection', async 
   const openResult = await page.evaluate(() => window.api.uiOpenNote('cluster-checklist'));
   expect(openResult.success).toBe(true);
 
-  const editor = page.locator('#editor');
-  await expect(editor).toBeEnabled();
-  await editor.fill('# Cluster Checklist\n\n- [ ] Verify ingress\n- [ ] Review kubectl context\n');
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Cluster Checklist\n\n- [ ] Verify ingress\n- [ ] Review kubectl context\n', false)
+  );
+  expect(editResult.success).toBe(true);
 
   const autosaveResult = await page.evaluate(() => window.api.uiWaitForAutosave(8000));
   expect(autosaveResult.success).toBe(true);
@@ -86,6 +87,29 @@ test('ui autosave updates the note and index in a fresh test collection', async 
 
   const searchResult = await page.evaluate(() => window.api.search('kubectl context'));
   expect(searchResult.results.some((result) => result.path === created.path)).toBe(true);
+});
+
+test('switching notes persists pending edits before the autosave timer fires', async ({ page, createNote, readCollectionNote }) => {
+  const first = await createNote('Draft One', '# Draft One\n\nOriginal text.\n');
+  const second = await createNote('Draft Two', '# Draft Two\n\nSecond note.\n');
+
+  const openFirst = await page.evaluate(() => window.api.uiOpenNote('draft-one'));
+  expect(openFirst.success).toBe(true);
+
+  const editResult = await page.evaluate(() => window.api.uiTypeInEditor('\nPending switch save.\n', true));
+  expect(editResult.success).toBe(true);
+
+  const openSecond = await page.evaluate(() => window.api.uiOpenNote('draft-two'));
+  expect(openSecond.success).toBe(true);
+
+  await expect(page.locator('#noteTitle')).toHaveText('Draft Two');
+
+  const savedFirst = await readCollectionNote(first.path);
+  expect(savedFirst).toContain('Pending switch save.');
+
+  const rereadFirst = await page.evaluate((relPath) => window.api.readNote(relPath), first.path);
+  expect(rereadFirst.content).toContain('Pending switch save.');
+  expect(rereadFirst.content).not.toContain(second.path);
 });
 
 test('toggle-task updates the backing note through the virtual incomplete tasks view', async ({ page, createNote, readCollectionNote }) => {
@@ -130,24 +154,24 @@ test('deleting the open note selects home and keeps real keyboard focus in the e
   expect(openResult.success).toBe(true);
 
   await expect(page.locator('#noteTitle')).toHaveText('Delete Me');
-  await expect(page.locator('#editor')).toBeEnabled();
+  await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorDisabled).toBe(false);
 
   await page.locator('#deleteBtn').click();
   await page.locator('#deleteConfirmBtn').click();
 
   await expect(page.locator('#noteTitle')).toHaveText(/home/i);
-  await expect(page.locator('#editor')).toBeEnabled();
-  await expect.poll(async () => page.evaluate(() => document.activeElement && document.activeElement.id)).toBe('editor');
+  await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorDisabled).toBe(false);
+  await expect.poll(async () => page.evaluate(() => !!document.activeElement?.closest('#editor'))).toBe(true);
 
   const uiState = await page.evaluate(() => window.api.uiGetState());
   expect(uiState.currentPath).toMatch(/^data\/notes\/home(?:-\d+)?\.md$/);
   expect(uiState.currentPath).not.toBe(created.path);
   expect(uiState.editorDisabled).toBe(false);
 
-  await page.keyboard.press('End');
-  await page.keyboard.type('\nTyping still works.');
+  const appendResult = await page.evaluate(() => window.api.uiTypeInEditor('\nTyping still works.', true));
+  expect(appendResult.success).toBe(true);
 
-  await expect(page.locator('#editor')).toHaveValue(/Typing still works\./);
+  await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorContent).toMatch(/Typing still works\./);
 });
 
 test('global search renders note-type badges for results', async ({ page, createNote }) => {
