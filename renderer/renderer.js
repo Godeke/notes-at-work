@@ -1,9 +1,13 @@
-import { EditorSelection, EditorState, Compartment } from '@codemirror/state';
+import { EditorSelection, EditorState, Compartment, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { search, setSearchQuery, findNext, findPrevious, replaceNext, replaceAll, getSearchQuery, SearchCursor, SearchQuery } from '@codemirror/search';
 import { markdown } from '@codemirror/lang-markdown';
-import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
+import { javascript } from '@codemirror/lang-javascript';
+import { syntaxHighlighting } from '@codemirror/language';
+import { classHighlighter } from '@lezer/highlight';
 
 // Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
@@ -187,6 +191,15 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorWrapCompartment = new Compartment();
   const editorLineNumbersCompartment = new Compartment();
   const editorEditableCompartment = new Compartment();
+  const markdownCodeLanguages = {
+    html: html(),
+    css: css(),
+    js: javascript(),
+    javascript: javascript(),
+    jsx: javascript({ jsx: true }),
+    ts: javascript({ typescript: true }),
+    tsx: javascript({ typescript: true, jsx: true })
+  };
   let codeMirrorView = null;
   let suppressEditorInputEvents = 0;
   let pendingEditorAlignmentLogReason = '';
@@ -295,6 +308,62 @@ window.addEventListener('DOMContentLoaded', () => {
     return false;
   }
 
+  function runActiveLinkSuggestion() {
+    if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+    const i = +linkSuggestEl.dataset.activeIndex || 0;
+    const slug = linkSuggestEl.children[i]?.textContent;
+    if (!slug) return false;
+    applyLinkSuggestion(slug);
+    return true;
+  }
+
+  const linkSuggestionKeymap = [
+    {
+      key: 'ArrowDown',
+      run() {
+        if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+        const max = linkSuggestEl.children.length;
+        if (!max) return false;
+        let i = (+linkSuggestEl.dataset.activeIndex || 0) + 1;
+        if (i >= max) i = 0;
+        highlightItem(i);
+        return true;
+      }
+    },
+    {
+      key: 'ArrowUp',
+      run() {
+        if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+        const max = linkSuggestEl.children.length;
+        if (!max) return false;
+        let i = (+linkSuggestEl.dataset.activeIndex || 0) - 1;
+        if (i < 0) i = max - 1;
+        highlightItem(i);
+        return true;
+      }
+    },
+    {
+      key: 'Enter',
+      run() {
+        return runActiveLinkSuggestion();
+      }
+    },
+    {
+      key: 'Tab',
+      run() {
+        return runActiveLinkSuggestion();
+      }
+    },
+    {
+      key: 'Escape',
+      run() {
+        if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+        closeLinkSuggest();
+        return true;
+      }
+    }
+  ];
+
   function createEditorBridge(hostEl) {
     function emitEditorScroll() {
       hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
@@ -320,14 +389,17 @@ window.addEventListener('DOMContentLoaded', () => {
       state: EditorState.create({
         doc: '',
         extensions: [
+          Prec.high(keymap.of(linkSuggestionKeymap)),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           history(),
           drawSelection(),
           highlightActiveLine(),
           highlightActiveLineGutter(),
           search({ top: false }),
-          markdown(),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+          markdown({
+            codeLanguages: (info) => markdownCodeLanguages[info.toLowerCase()]?.language ?? null
+          }),
+          syntaxHighlighting(classHighlighter),
           editorWrapCompartment.of([]),
           editorLineNumbersCompartment.of([]),
           editorEditableCompartment.of(EditorView.editable.of(false)),
