@@ -1,4 +1,5 @@
 const fs = require('fs').promises;
+const fsSync = require('fs');
 const path = require('path');
 const os = require('os');
 const { validateLogseqImportSourceShape } = require('./logseqImport');
@@ -60,6 +61,22 @@ class ConfigManager {
     }
   }
 
+  async countMarkdownFilesRecursive(folderPath) {
+    const entries = await fs.readdir(folderPath, { withFileTypes: true });
+    let count = 0;
+
+    for (const entry of entries) {
+      const fullPath = path.join(folderPath, entry.name);
+      if (entry.isDirectory()) {
+        count += await this.countMarkdownFilesRecursive(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        count += 1;
+      }
+    }
+
+    return count;
+  }
+
   /**
    * Validate that a folder is a valid notes collection
    * @param {string} folderPath - Path to the folder to validate
@@ -94,14 +111,13 @@ class ConfigManager {
       try {
         const dataNotesStats = await fs.stat(dataNotesPath);
         if (dataNotesStats.isDirectory()) {
-          const noteFiles = await fs.readdir(dataNotesPath);
-          const mdFiles = noteFiles.filter(file => file.endsWith('.md'));
+          const noteCount = await this.countMarkdownFilesRecursive(dataNotesPath);
           
           return { 
             valid: true, 
             hasNotes: true, 
-            noteCount: mdFiles.length,
-            message: `Valid collection with ${mdFiles.length} notes` 
+            noteCount,
+            message: `Valid collection with ${noteCount} notes` 
           };
         }
       } catch (error) {
@@ -112,15 +128,13 @@ class ConfigManager {
       try {
         const notesStats = await fs.stat(notesPath);
         if (notesStats.isDirectory()) {
-          // Check if notes folder contains .md files
-          const noteFiles = await fs.readdir(notesPath);
-          const mdFiles = noteFiles.filter(file => file.endsWith('.md'));
+          const noteCount = await this.countMarkdownFilesRecursive(notesPath);
           
           return { 
             valid: true, 
             hasNotes: true, 
-            noteCount: mdFiles.length,
-            message: `Valid collection with ${mdFiles.length} notes` 
+            noteCount,
+            message: `Valid collection with ${noteCount} notes` 
           };
         }
       } catch (error) {
@@ -292,8 +306,20 @@ class ConfigManager {
    * @param {string} collectionPath - Base path of the collection
    */
   getCollectionPaths(collectionPath) {
+    const dataNotesPath = path.join(collectionPath, 'data', 'notes');
+    const notesPath = path.join(collectionPath, 'notes');
+    let notesDirectory = dataNotesPath;
+
+    if (fsSync.existsSync(dataNotesPath)) {
+      notesDirectory = dataNotesPath;
+    } else if (fsSync.existsSync(notesPath)) {
+      notesDirectory = notesPath;
+    } else {
+      notesDirectory = collectionPath;
+    }
+
     return {
-      notes_directory: path.join(collectionPath, 'data', 'notes'),
+      notes_directory: notesDirectory,
       indexes_directory: path.join(collectionPath, 'data', 'indexes'),
       attachments_directory: path.join(collectionPath, 'data', 'attachments'),
       collection_root: collectionPath

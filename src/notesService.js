@@ -215,6 +215,22 @@ class NotesService {
    */
   async initialize() {
     await this.indexManager.loadIndexes();
+
+    // Existing external collections may have notes on disk but no saved indexes yet.
+    // Rebuild once on initialization so list/search/sidebar state reflects the collection contents.
+    try {
+      const markdownFiles = await this.indexManager.listMarkdownFiles(this.settings.notes_directory);
+      const hasIndexedNotes = Object.keys(this.indexManager.titleIndex || {}).length > 0;
+      const hasSearchDocuments = Object.keys(this.indexManager.searchDocuments || {}).length > 0;
+      if (markdownFiles.length > 0 && (!hasIndexedNotes || !hasSearchDocuments)) {
+        console.log(
+          `NOTES-SERVICE: Bootstrapping indexes for ${markdownFiles.length} markdown files in ${this.settings.notes_directory}`
+        );
+        await this.indexManager.rebuildIndexes();
+      }
+    } catch (bootstrapError) {
+      console.error('NOTES-SERVICE: Failed to inspect collection for bootstrap:', bootstrapError);
+    }
     
     // Validate indexes after loading
     const validation = this.indexManager.validateLinkGraph();

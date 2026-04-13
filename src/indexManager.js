@@ -113,6 +113,22 @@ class IndexManager {
     await fs.mkdir(this.settings.notes_directory, { recursive: true });
   }
 
+  async listMarkdownFiles(rootDir = this.settings.notes_directory) {
+    const entries = await fs.readdir(rootDir, { withFileTypes: true });
+    const files = [];
+
+    for (const entry of entries) {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isDirectory()) {
+        files.push(...await this.listMarkdownFiles(fullPath));
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        files.push(fullPath);
+      }
+    }
+
+    return files;
+  }
+
   async loadIndexes() {
     await this.ensureDirs();
     try {
@@ -459,14 +475,13 @@ class IndexManager {
     this.taskIndex = {};
     this.noteFreshness = {};
     
-    const files = await fs.readdir(this.settings.notes_directory);
+    const files = await this.listMarkdownFiles(this.settings.notes_directory);
     let processed = 0;
     for (const f of files) {
-      if (!f.endsWith('.md')) continue;
-      const full = path.join(this.settings.notes_directory, f);
+      const full = f;
       const stat = await fs.stat(full);
       const raw = await fs.readFile(full, 'utf8');
-      let title = path.basename(f, '.md');
+      let title = path.basename(full, '.md');
       let metadata = {};
       let content = raw;
       if (raw.startsWith('---')) {

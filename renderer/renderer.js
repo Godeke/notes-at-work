@@ -1058,12 +1058,23 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const anchors = Array.from(rootEl.querySelectorAll('[data-source-line]'))
       .map((el) => {
-        const line = Number.parseInt(el.getAttribute('data-source-line') || '', 10);
-        return Number.isFinite(line) ? { line, el } : null;
+        const startLine = Number.parseInt(el.getAttribute('data-source-line') || '', 10);
+        const rawEndLine = Number.parseInt(el.getAttribute('data-source-line-end') || '', 10);
+        if (!Number.isFinite(startLine)) return null;
+        const endLine = Number.isFinite(rawEndLine) ? Math.max(rawEndLine, startLine) : startLine;
+        return {
+          startLine,
+          endLine,
+          span: Math.max(endLine - startLine, 0) + 1,
+          el
+        };
       })
       .filter(Boolean);
 
-    anchors.sort((a, b) => a.line - b.line);
+    anchors.sort((a, b) => {
+      if (a.startLine !== b.startLine) return a.startLine - b.startLine;
+      return a.span - b.span;
+    });
     scrollSyncState.previewLineAnchors = anchors;
   }
 
@@ -1074,44 +1085,70 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const rootRect = rootEl.getBoundingClientRect();
     const viewportTop = rootRect.top;
-    let bestLine = null;
-    let bestDistance = Infinity;
+    let containingAnchor = null;
+    let nextAnchor = null;
+    let nextDistance = Infinity;
 
     for (const anchor of anchors) {
       const rect = anchor.el.getBoundingClientRect();
-      if (rect.bottom < viewportTop) continue;
-      const distance = Math.abs(rect.top - viewportTop);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestLine = anchor.line;
+      if (rect.bottom < viewportTop) {
+        continue;
       }
-      if (rect.top >= viewportTop) break;
+
+      if (rect.top <= viewportTop) {
+        if (!containingAnchor || anchor.span < containingAnchor.span) {
+          containingAnchor = anchor;
+        }
+        continue;
+      }
+
+      const distance = rect.top - viewportTop;
+      if (distance < nextDistance || (distance === nextDistance && nextAnchor && anchor.span < nextAnchor.span)) {
+        nextDistance = distance;
+        nextAnchor = anchor;
+      }
     }
 
-    return bestLine;
+    const anchor = containingAnchor || nextAnchor;
+    if (!anchor) return null;
+
+    const rect = anchor.el.getBoundingClientRect();
+    if (anchor.span > 1 && rect.height > 1 && rect.top <= viewportTop && rect.bottom >= viewportTop) {
+      const progress = Math.min(Math.max((viewportTop - rect.top) / rect.height, 0), 1);
+      const sourceOffset = Math.floor(progress * (anchor.span - 1));
+      return Math.min(anchor.startLine + sourceOffset, anchor.endLine);
+    }
+
+    return anchor.startLine;
   }
 
   function findPreviewAnchorForLine(sourceLine) {
     const anchors = scrollSyncState.previewLineAnchors || [];
     if (!anchors.length || !Number.isFinite(sourceLine)) return null;
 
-    let low = 0;
-    let high = anchors.length - 1;
-    let match = anchors[0];
+    let containingAnchor = null;
+    let precedingAnchor = null;
 
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      const candidate = anchors[mid];
-      if (candidate.line === sourceLine) return candidate;
-      if (candidate.line < sourceLine) {
-        match = candidate;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
+    for (const anchor of anchors) {
+      if (anchor.startLine <= sourceLine && anchor.endLine >= sourceLine) {
+        if (!containingAnchor || anchor.span < containingAnchor.span) {
+          containingAnchor = anchor;
+        }
+        continue;
+      }
+
+      if (anchor.startLine <= sourceLine) {
+        if (
+          !precedingAnchor ||
+          anchor.startLine > precedingAnchor.startLine ||
+          (anchor.startLine === precedingAnchor.startLine && anchor.span < precedingAnchor.span)
+        ) {
+          precedingAnchor = anchor;
+        }
       }
     }
 
-    return match;
+    return containingAnchor || precedingAnchor || anchors[0];
   }
 
   function syncEditorTopLineToPreview() {
@@ -1122,7 +1159,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const rootRect = previewEl.getBoundingClientRect();
     const anchorRect = anchor.el.getBoundingClientRect();
-    const nextScrollTop = previewEl.scrollTop + (anchorRect.top - rootRect.top);
+    let targetOffset = 0;
+    if (anchor.span > 1 && sourceLine >= anchor.startLine && sourceLine <= anchor.endLine && anchorRect.height > 1) {
+      const progress = (sourceLine - anchor.startLine) / (anchor.span - 1);
+      targetOffset = anchorRect.height * Math.min(Math.max(progress, 0), 1);
+    }
+    const nextScrollTop = previewEl.scrollTop + (anchorRect.top - rootRect.top) + targetOffset;
     setElementScrollTop(previewEl, nextScrollTop, 'suppressPreview');
     return true;
   }
@@ -1442,7 +1484,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
     instance.core.ruler.push('source_line_attrs', (state) => {
       for (const token of state.tokens) {
-        if (!token || !token.block || token.nesting !== 1 || !Array.isArray(token.map)) continue;
+        if (!token || !token.block || !Array.isArray(token.map)) continue;
         const [startLine, endLine] = token.map;
         if (!Number.isFinite(startLine) || !Number.isFinite(endLine)) continue;
         token.attrSet('data-source-line', String(startLine + 1));
@@ -1611,6 +1653,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (!highlighted || !highlighted.value) {
         log(`highlight: fallback plain text; requested=${requestedLanguage || 'auto'} length=${code.length}`);
         codeEl.innerHTML = escapeHtml(code);
+        applyCodeLineSourceAnchors(codeEl, code);
         continue;
       }
 
@@ -1619,7 +1662,98 @@ window.addEventListener('DOMContentLoaded', () => {
         codeEl.classList.add(`language-${highlighted.language}`);
       }
       codeEl.innerHTML = highlighted.value;
+      applyCodeLineSourceAnchors(codeEl, code);
     }
+  }
+
+  function applyCodeLineSourceAnchors(codeEl, sourceCode) {
+    if (!codeEl) return;
+
+    const fenceStartLine = Number.parseInt(codeEl.getAttribute('data-source-line') || '', 10);
+    if (!Number.isFinite(fenceStartLine)) return;
+
+    const sourceLines = String(sourceCode || '').split('\n');
+    if (sourceLines.length && sourceLines[sourceLines.length - 1] === '') {
+      sourceLines.pop();
+    }
+    if (!sourceLines.length) return;
+
+    const template = document.createElement('template');
+    template.innerHTML = codeEl.innerHTML;
+
+    const lineWrappers = [];
+    let currentLineNumber = fenceStartLine + 1;
+    let currentLineEl = createCodeLineWrapper(currentLineNumber);
+    lineWrappers.push(currentLineEl);
+
+    let openTargetStack = [currentLineEl];
+    const openSourceStack = [];
+
+    function startNewLine() {
+      currentLineNumber += 1;
+      currentLineEl = createCodeLineWrapper(currentLineNumber);
+      lineWrappers.push(currentLineEl);
+      openTargetStack = [currentLineEl];
+      for (const sourceEl of openSourceStack) {
+        const clone = sourceEl.cloneNode(false);
+        openTargetStack[openTargetStack.length - 1].appendChild(clone);
+        openTargetStack.push(clone);
+      }
+    }
+
+    function appendText(value) {
+      if (!value) return;
+      openTargetStack[openTargetStack.length - 1].appendChild(document.createTextNode(value));
+    }
+
+    function walk(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const parts = node.nodeValue.split('\n');
+        for (let i = 0; i < parts.length; i += 1) {
+          appendText(parts[i]);
+          if (i < parts.length - 1) {
+            startNewLine();
+          }
+        }
+        return;
+      }
+
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+      const clone = node.cloneNode(false);
+      openTargetStack[openTargetStack.length - 1].appendChild(clone);
+      openSourceStack.push(node);
+      openTargetStack.push(clone);
+      for (const child of Array.from(node.childNodes)) {
+        walk(child);
+      }
+      openTargetStack.pop();
+      openSourceStack.pop();
+    }
+
+    for (const child of Array.from(template.content.childNodes)) {
+      walk(child);
+    }
+
+    while (lineWrappers.length > sourceLines.length) {
+      lineWrappers.pop();
+    }
+
+    lineWrappers.forEach((lineEl) => {
+      if (!lineEl.textContent && !lineEl.children.length) {
+        lineEl.appendChild(document.createTextNode('\u200b'));
+      }
+    });
+
+    codeEl.replaceChildren(...lineWrappers);
+  }
+
+  function createCodeLineWrapper(sourceLine) {
+    const lineEl = document.createElement('span');
+    lineEl.className = 'code-line';
+    lineEl.setAttribute('data-source-line', String(sourceLine));
+    lineEl.setAttribute('data-source-line-end', String(sourceLine));
+    return lineEl;
   }
 
   function ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage) {
@@ -1931,7 +2065,6 @@ window.addEventListener('DOMContentLoaded', () => {
       const created = await window.api.createNote(trimmedTitle);
       const createdPath = created.currentPath || created.path;
       const revision = beginStateRevision();
-      updateGlobalCurrentPath(createdPath);
       markNoteViewed(createdPath);
       applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
       await loadNotes({
@@ -3424,7 +3557,6 @@ window.addEventListener('DOMContentLoaded', () => {
                 : await window.api.createNote(slug);
               const createdPath = created.currentPath || created.path;
               const revision = beginStateRevision();
-              updateGlobalCurrentPath(createdPath);
               markNoteViewed(createdPath);
               
               // Update linkStats from backend
