@@ -13,6 +13,18 @@ import { classHighlighter } from '@lezer/highlight';
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
 
 window.addEventListener('DOMContentLoaded', () => {
+  const {
+    buildPreviewLineAnchors: collectPreviewLineAnchors,
+    findPreviewAnchorForLine: matchPreviewAnchorForLine,
+    getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine
+  } = window.previewScrollSync || {};
+  const { createTrackedRevision } = window.trackedRevision || {};
+
+  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision) {
+    console.error('RENDERER: Preview sync helpers are unavailable');
+    return;
+  }
+
   // TEST: Immediate logging to verify logging system works
   console.log('RENDERER: DOMContentLoaded event fired');
   console.log('RENDERER: window.api available:', !!window.api);
@@ -154,7 +166,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
   let linkStats = {}; // persistent link graph snapshot
-  let stateRevision = 0;
+  const stateRevisionController = createTrackedRevision();
   let openRevision = 0;
   let previewRenderSequence = 0;
   let currentVirtualNote = null;
@@ -1051,104 +1063,15 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function buildPreviewLineAnchors(rootEl = previewEl) {
-    if (!rootEl) {
-      scrollSyncState.previewLineAnchors = [];
-      return;
-    }
-
-    const anchors = Array.from(rootEl.querySelectorAll('[data-source-line]'))
-      .map((el) => {
-        const startLine = Number.parseInt(el.getAttribute('data-source-line') || '', 10);
-        const rawEndLine = Number.parseInt(el.getAttribute('data-source-line-end') || '', 10);
-        if (!Number.isFinite(startLine)) return null;
-        const endLine = Number.isFinite(rawEndLine) ? Math.max(rawEndLine, startLine) : startLine;
-        return {
-          startLine,
-          endLine,
-          span: Math.max(endLine - startLine, 0) + 1,
-          el
-        };
-      })
-      .filter(Boolean);
-
-    anchors.sort((a, b) => {
-      if (a.startLine !== b.startLine) return a.startLine - b.startLine;
-      return a.span - b.span;
-    });
-    scrollSyncState.previewLineAnchors = anchors;
+    scrollSyncState.previewLineAnchors = collectPreviewLineAnchors(rootEl);
   }
 
   function getTopVisiblePreviewSourceLine(rootEl = previewEl) {
-    if (!rootEl) return null;
-    const anchors = scrollSyncState.previewLineAnchors || [];
-    if (!anchors.length) return null;
-
-    const rootRect = rootEl.getBoundingClientRect();
-    const viewportTop = rootRect.top;
-    let containingAnchor = null;
-    let nextAnchor = null;
-    let nextDistance = Infinity;
-
-    for (const anchor of anchors) {
-      const rect = anchor.el.getBoundingClientRect();
-      if (rect.bottom < viewportTop) {
-        continue;
-      }
-
-      if (rect.top <= viewportTop) {
-        if (!containingAnchor || anchor.span < containingAnchor.span) {
-          containingAnchor = anchor;
-        }
-        continue;
-      }
-
-      const distance = rect.top - viewportTop;
-      if (distance < nextDistance || (distance === nextDistance && nextAnchor && anchor.span < nextAnchor.span)) {
-        nextDistance = distance;
-        nextAnchor = anchor;
-      }
-    }
-
-    const anchor = containingAnchor || nextAnchor;
-    if (!anchor) return null;
-
-    const rect = anchor.el.getBoundingClientRect();
-    if (anchor.span > 1 && rect.height > 1 && rect.top <= viewportTop && rect.bottom >= viewportTop) {
-      const progress = Math.min(Math.max((viewportTop - rect.top) / rect.height, 0), 1);
-      const sourceOffset = Math.floor(progress * (anchor.span - 1));
-      return Math.min(anchor.startLine + sourceOffset, anchor.endLine);
-    }
-
-    return anchor.startLine;
+    return getVisiblePreviewSourceLine(rootEl, scrollSyncState.previewLineAnchors || []);
   }
 
   function findPreviewAnchorForLine(sourceLine) {
-    const anchors = scrollSyncState.previewLineAnchors || [];
-    if (!anchors.length || !Number.isFinite(sourceLine)) return null;
-
-    let containingAnchor = null;
-    let precedingAnchor = null;
-
-    for (const anchor of anchors) {
-      if (anchor.startLine <= sourceLine && anchor.endLine >= sourceLine) {
-        if (!containingAnchor || anchor.span < containingAnchor.span) {
-          containingAnchor = anchor;
-        }
-        continue;
-      }
-
-      if (anchor.startLine <= sourceLine) {
-        if (
-          !precedingAnchor ||
-          anchor.startLine > precedingAnchor.startLine ||
-          (anchor.startLine === precedingAnchor.startLine && anchor.span < precedingAnchor.span)
-        ) {
-          precedingAnchor = anchor;
-        }
-      }
-    }
-
-    return containingAnchor || precedingAnchor || anchors[0];
+    return matchPreviewAnchorForLine(scrollSyncState.previewLineAnchors || [], sourceLine);
   }
 
   function syncEditorTopLineToPreview() {
@@ -1265,12 +1188,11 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function beginStateRevision() {
-    stateRevision += 1;
-    return stateRevision;
+    return stateRevisionController.bump();
   }
 
   function isActiveStateRevision(revision) {
-    return revision === stateRevision;
+    return stateRevisionController.isCurrent(revision);
   }
 
   function isActivePreviewRender(revision, expectedOpenRevision, renderId = null) {
@@ -1570,7 +1492,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function schedulePreviewRender(options = {}) {
-    const revision = options.revision ?? stateRevision;
+    const revision = options.revision ?? stateRevisionController.current;
     const expectedOpenRevision = options.openRevision ?? openRevision;
     const renderId = ++previewRenderSequence;
 
@@ -1593,7 +1515,7 @@ window.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const revision = options.revision ?? stateRevision;
+    const revision = options.revision ?? stateRevisionController.current;
     const expectedOpenRevision = options.openRevision ?? openRevision;
     const renderId = options.renderId ?? null;
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
@@ -2006,6 +1928,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!event.codemirrorSynthetic && event.target !== editorEl) return;
     if(editorEl.disabled) return;
     
+    beginStateRevision();
     updateGlobalDirty(true);
     saveBtn.disabled = false;
     autosaveStatus.textContent = 'Editing...';
