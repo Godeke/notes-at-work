@@ -42,6 +42,26 @@ describe('Minimal edit/save loop', () => {
     expect(updated.metadata.title).toBe(title);
     expect(updated.content).toBe(created.content);
   });
+
+  test('falls back when replacing an existing note via rename fails', async () => {
+    const filePath = await fm.createNote('Rename Fallback', 'Before');
+    const renameSpy = jest.spyOn(fs, 'rename').mockImplementationOnce(async () => {
+      const error = new Error('operation not permitted');
+      error.code = 'EPERM';
+      throw error;
+    });
+
+    try {
+      await fm.updateNote(filePath, 'After');
+      const updated = await fm.readNote(filePath);
+      expect(updated.content).toBe('After');
+
+      const entries = await fs.readdir(path.dirname(filePath));
+      expect(entries.some(name => name.startsWith('.tmp-'))).toBe(false);
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
 });
 
 describe('FileManager.deleteAttachments()', () => {

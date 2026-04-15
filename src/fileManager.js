@@ -22,6 +22,62 @@ class FileManager {
     }).trimEnd();
   }
 
+  isRetryableReplaceError(error) {
+    return ['EPERM', 'EBUSY', 'EACCES'].includes(error?.code);
+  }
+
+  async delay(ms) {
+    await new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async writeFileSafely(filepath, content) {
+    const dir = path.dirname(filepath);
+    const suffix = `${process.pid || 'pid'}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const tmp = path.join(dir, `.tmp-${suffix}`);
+
+    await fs.writeFile(tmp, content, 'utf8');
+
+    try {
+      try {
+        await fs.rename(tmp, filepath);
+        return;
+      } catch (error) {
+        if (!this.isRetryableReplaceError(error)) {
+          throw error;
+        }
+      }
+
+      let lastError = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          await fs.copyFile(tmp, filepath);
+          return;
+        } catch (error) {
+          lastError = error;
+          if (!this.isRetryableReplaceError(error) || attempt === 3) {
+            throw error;
+          }
+          await this.delay(50 * (attempt + 1));
+        }
+      }
+      if (lastError) {
+        throw lastError;
+      }
+    } finally {
+      await this.cleanupTempFile(tmp);
+    }
+  }
+
+  async cleanupTempFile(filepath) {
+    try {
+      await fs.unlink(filepath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+  }
+
   async createNote(title, content) {
     await this.ensureDirs();
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -88,10 +144,7 @@ class FileManager {
     const finalContent = newContent; // Don't trim trailing spaces
     // Ensure exactly one newline between frontmatter and content, regardless of whether content starts with newline
     const full = `---\n${frontLines}\n---\n${finalContent || ''}`;
-    const dir = path.dirname(filepath);
-    const tmp = path.join(dir, `.tmp-${Date.now()}`);
-    await fs.writeFile(tmp, full, 'utf8');
-    await fs.rename(tmp, filepath);
+    await this.writeFileSafely(filepath, full);
   }
 
   async updateNoteMetadata(filepath, metadata, content) {
@@ -99,10 +152,7 @@ class FileManager {
     const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = content || '';
     const full = `---\n${frontLines}\n---\n${finalContent}`;
-    const dir = path.dirname(filepath);
-    const tmp = path.join(dir, `.tmp-${Date.now()}`);
-    await fs.writeFile(tmp, full, 'utf8');
-    await fs.rename(tmp, filepath);
+    await this.writeFileSafely(filepath, full);
   }
 
   async createNoteFromMetadata(filepath, metadata, content) {
