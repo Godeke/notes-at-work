@@ -1,6 +1,7 @@
 const {
   collectFindMatches,
-  resolveActiveFindIndex
+  resolveActiveFindIndex,
+  resolveFindStepFocusElement
 } = require('../renderer/findInNote.js');
 
 describe('findInNote', () => {
@@ -19,5 +20,23 @@ describe('findInNote', () => {
     ];
 
     expect(resolveActiveFindIndex(matches, 0, { preserveIndex: true, previousIndex: 2 })).toBe(2);
+  });
+
+  test('returns the next button as the focus target for forward stepping', () => {
+    const controls = {
+      findPrevBtn: { id: 'prev' },
+      findNextBtn: { id: 'next' }
+    };
+
+    expect(resolveFindStepFocusElement(1, controls)).toBe(controls.findNextBtn);
+  });
+
+  test('returns the previous button as the focus target for reverse stepping', () => {
+    const controls = {
+      findPrevBtn: { id: 'prev' },
+      findNextBtn: { id: 'next' }
+    };
+
+    expect(resolveFindStepFocusElement(-1, controls)).toBe(controls.findPrevBtn);
   });
 });

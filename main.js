@@ -109,6 +109,23 @@ ipcMain.handle('copy-text', async (event, text) => {
   return true;
 });
 
+ipcMain.handle('clipboard-action', async (event, action) => {
+  const webContents = event.sender;
+  switch (action) {
+    case 'cut':
+      webContents.cut();
+      return true;
+    case 'copy':
+      webContents.copy();
+      return true;
+    case 'paste':
+      webContents.paste();
+      return true;
+    default:
+      return false;
+  }
+});
+
 let win;
 let notesService;
 const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH || null);

@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('api', {
   uiClickDebugButton: () => ipcRenderer.invoke('ui-click-debug-button'),
   uiGetDebugLogs: (lastN = 10) => ipcRenderer.invoke('ui-get-debug-logs', lastN),
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
+  clipboardAction: (action) => ipcRenderer.invoke('clipboard-action', action),
   highlightCode: (code, language) => ipcRenderer.invoke('highlight-code', code, language),
   highlightAuto: (code) => ipcRenderer.invoke('highlight-auto', code),
   // Logging API: send log messages to main process

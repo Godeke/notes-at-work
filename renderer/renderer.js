@@ -21,10 +21,11 @@ window.addEventListener('DOMContentLoaded', () => {
   const { createTrackedRevision } = window.trackedRevision || {};
   const {
     collectFindMatches,
-    resolveActiveFindIndex
+    resolveActiveFindIndex,
+    resolveFindStepFocusElement
   } = window.findInNote || {};
 
-  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex) {
+  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -2796,6 +2797,17 @@ window.addEventListener('DOMContentLoaded', () => {
     applyWrap('![',' ](' + url + ')','alt');
   }
 
+  async function runClipboardAction(action){
+    if (!window.api || !window.api.clipboardAction) return false;
+    editorEl.focus({ preventScroll: true });
+    try {
+      return await window.api.clipboardAction(action);
+    } catch (error) {
+      log(`clipboard action failed (${action}): ${error.message}`);
+      return false;
+    }
+  }
+
   // ---- Context menu for editor ----
   editorEl.addEventListener('contextmenu', (e)=>{
     e.preventDefault();
@@ -2814,15 +2826,16 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   });
   if(editorCtxMenu){
-    editorCtxMenu.addEventListener('click', (e)=>{
+    editorCtxMenu.addEventListener('click', async (e)=>{
       const act = e.target && e.target.dataset.action;
       if(!act) return;
       editorCtxMenu.style.display='none';
-  if(act==='bold') doBold();
-  else if(act==='italic') doItalic();
-  else if(act==='heading') doHeading();
-  else if(act==='link') doLink();
-  else if(act==='image') doImage();
+      if(act==='cut' || act==='copy' || act==='paste') await runClipboardAction(act);
+      else if(act==='bold') doBold();
+      else if(act==='italic') doItalic();
+      else if(act==='heading') doHeading();
+      else if(act==='link') doLink();
+      else if(act==='image') doImage();
     });
   }
 
@@ -3052,11 +3065,26 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function stepFindMatch(direction) {
+    return stepFindMatchWithOptions(direction);
+  }
+
+  function stepFindMatchWithOptions(direction, options = {}) {
     if (!findMatches.length) {
       refreshFindMatches();
-      return;
+      return false;
     }
-    selectFindMatch(activeFindIndex + direction);
+    selectFindMatch(activeFindIndex + direction, {
+      focusEditor: options.focusEditor !== false
+    });
+
+    if (options.focusControl === true) {
+      const control = resolveFindStepFocusElement(direction, { findPrevBtn, findNextBtn });
+      if (control && typeof control.focus === 'function') {
+        control.focus({ preventScroll: true });
+      }
+    }
+
+    return true;
   }
 
   function updateEditorAfterReplace() {
@@ -3273,7 +3301,10 @@ window.addEventListener('DOMContentLoaded', () => {
     findInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        stepFindMatch(e.shiftKey ? -1 : 1);
+        stepFindMatchWithOptions(e.shiftKey ? -1 : 1, {
+          focusEditor: false,
+          focusControl: true
+        });
       } else if (e.key === 'Escape') {
         e.preventDefault();
         closeFindBar();
@@ -3297,8 +3328,8 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  if (findPrevBtn) findPrevBtn.addEventListener('click', () => stepFindMatch(-1));
-  if (findNextBtn) findNextBtn.addEventListener('click', () => stepFindMatch(1));
+  if (findPrevBtn) findPrevBtn.addEventListener('click', () => stepFindMatchWithOptions(-1, { focusEditor: false }));
+  if (findNextBtn) findNextBtn.addEventListener('click', () => stepFindMatchWithOptions(1, { focusEditor: false }));
   if (replaceBtn) replaceBtn.addEventListener('click', () => replaceCurrentMatch());
   if (replaceAllBtn) replaceAllBtn.addEventListener('click', () => replaceAllMatches());
   if (findCloseBtn) findCloseBtn.addEventListener('click', () => closeFindBar());

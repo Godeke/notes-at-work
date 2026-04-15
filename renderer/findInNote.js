@@ -43,9 +43,17 @@
     return firstIndexAtOrAfterSelection >= 0 ? firstIndexAtOrAfterSelection : 0;
   }
 
+  function resolveFindStepFocusElement(direction, controls = {}) {
+    if (direction < 0) {
+      return controls.findPrevBtn || controls.findNextBtn || null;
+    }
+    return controls.findNextBtn || controls.findPrevBtn || null;
+  }
+
   const api = {
     collectFindMatches,
-    resolveActiveFindIndex
+    resolveActiveFindIndex,
+    resolveFindStepFocusElement
   };
 
   if (typeof module !== 'undefined' && module.exports) {
