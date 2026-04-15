@@ -1,7 +1,7 @@
 import { EditorSelection, EditorState, Compartment, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { search, setSearchQuery, findNext, findPrevious, replaceNext, replaceAll, getSearchQuery, SearchCursor, SearchQuery } from '@codemirror/search';
+import { search, setSearchQuery, findNext, findPrevious, replaceNext, replaceAll, getSearchQuery, SearchQuery } from '@codemirror/search';
 import { markdown } from '@codemirror/lang-markdown';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
@@ -19,8 +19,12 @@ window.addEventListener('DOMContentLoaded', () => {
     getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine
   } = window.previewScrollSync || {};
   const { createTrackedRevision } = window.trackedRevision || {};
+  const {
+    collectFindMatches,
+    resolveActiveFindIndex
+  } = window.findInNote || {};
 
-  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision) {
+  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -2990,6 +2994,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function refreshFindMatches(options = {}) {
     const query = (findInput && findInput.value || '').trim();
+    const previousActiveIndex = activeFindIndex;
     findMatches = [];
     activeFindIndex = -1;
 
@@ -3009,19 +3014,17 @@ window.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-    const cursor = new SearchCursor(editorEl.value, query);
-    while (!cursor.next().done) {
-      findMatches.push({ start: cursor.value.from, end: cursor.value.to });
-    }
+    findMatches = collectFindMatches(editorEl.value, query, { caseSensitive: false });
 
     if (!findMatches.length) {
       updateFindStatus();
       return;
     }
 
-    const currentSelectionStart = editorEl.selectionStart;
-    const firstIndexAtOrAfterSelection = findMatches.findIndex(item => item.start >= currentSelectionStart);
-    activeFindIndex = firstIndexAtOrAfterSelection >= 0 ? firstIndexAtOrAfterSelection : 0;
+    activeFindIndex = resolveActiveFindIndex(findMatches, editorEl.selectionStart, {
+      preserveIndex: options.preserveIndex === true,
+      previousIndex: previousActiveIndex
+    });
 
     if (options.updateSelection !== false) {
       selectFindMatch(activeFindIndex, { focusEditor: false });
