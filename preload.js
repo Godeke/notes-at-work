@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('api', {
   search: (q) => ipcRenderer.invoke('search', q),
   rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes'),
   getDiagnostics: () => ipcRenderer.invoke('get-diagnostics'),
+  getIndexHealth: () => ipcRenderer.invoke('get-index-health'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data),
   listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
@@ -20,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
   linkStats: () => ipcRenderer.invoke('link-stats'),
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
   onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback()),
+  onIndexHealthChanged: (callback) => ipcRenderer.on('index-health-changed', (event, data) => callback(data)),
   onCollectionChanged: (callback) => ipcRenderer.on('collection-changed', (event, data) => callback(data)),
   onNotesStateChanged: (callback) => ipcRenderer.on('notes-state-changed', (event, data) => callback(data)),
   

@@ -24,8 +24,9 @@ window.addEventListener('DOMContentLoaded', () => {
     resolveActiveFindIndex,
     resolveFindStepFocusElement
   } = window.findInNote || {};
+  const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
 
-  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement) {
+  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -185,6 +186,14 @@ window.addEventListener('DOMContentLoaded', () => {
   let activeFindIndex = -1;
   let replaceMode = false;
   let currentCollectionKey = '__default_collection__';
+  let currentIndexHealth = {
+    phase: 'idle',
+    busy: false,
+    label: 'Index ready',
+    message: 'Index ready',
+    progress: null
+  };
+  let latestDiagnosticsData = null;
   let attachmentsOpen = false;
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
   const PINNED_NOTES_STORAGE_KEY = 'notesAtWorkPinnedNotesByCollection';
@@ -618,21 +627,54 @@ window.addEventListener('DOMContentLoaded', () => {
     setEditorLineNumbersStore(store);
   }
 
+  function formatIndexHealthLabel(health) {
+    if (!health || !health.phase || health.phase === 'idle') return '';
+    if (health.phase === 'rebuilding' && health.progress && health.progress.total) {
+      return `Index ${health.progress.processed}/${health.progress.total}`;
+    }
+    if (health.phase === 'checking') return 'Index checking';
+    if (health.phase === 'repairing') return 'Index repairing';
+    if (health.phase === 'error') return 'Index issue';
+    return '';
+  }
+
+  function renderCollectionDisplay(collectionPath) {
+    const displayPath = collectionPath
+      ? (collectionPath.length > 40 ? '...' + collectionPath.slice(-37) : collectionPath)
+      : 'Default Collection';
+    const healthLabel = formatIndexHealthLabel(currentIndexHealth);
+
+    collectionPathEl.textContent = healthLabel ? `${displayPath} | ${healthLabel}` : displayPath;
+    collectionPathEl.title = collectionPath
+      ? `${collectionPath}${currentIndexHealth && currentIndexHealth.message ? `\n${currentIndexHealth.message}` : ''}`
+      : 'Using default collection';
+  }
+
+  async function refreshIndexHealth() {
+    try {
+      if (!window.api || !window.api.getIndexHealth) return;
+      const nextHealth = await window.api.getIndexHealth();
+      if (nextHealth && typeof nextHealth === 'object') {
+        currentIndexHealth = nextHealth;
+      }
+    } catch (error) {
+      log('Error updating index health display: ' + error.message);
+    }
+  }
+
   // Function to update collection display
   async function updateCollectionDisplay() {
     try {
-      const collectionInfo = await window.api.getCurrentCollection();
+      const [collectionInfo] = await Promise.all([
+        window.api.getCurrentCollection(),
+        refreshIndexHealth()
+      ]);
       if (collectionInfo.path) {
         currentCollectionKey = collectionInfo.path;
-        const displayPath = collectionInfo.path.length > 40 
-          ? '...' + collectionInfo.path.slice(-37)
-          : collectionInfo.path;
-        collectionPathEl.textContent = displayPath;
-        collectionPathEl.title = collectionInfo.path;
+        renderCollectionDisplay(collectionInfo.path);
       } else {
         currentCollectionKey = '__default_collection__';
-        collectionPathEl.textContent = 'Default Collection';
-        collectionPathEl.title = 'Using default collection';
+        renderCollectionDisplay(null);
       }
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
       applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
@@ -2115,6 +2157,31 @@ window.addEventListener('DOMContentLoaded', () => {
     `;
   }
 
+  function renderIndexHealthSection(health) {
+    const phase = health && health.phase ? health.phase : 'idle';
+    const isHealthy = phase === 'ready' || phase === 'idle';
+    const progress = health && health.progress && health.progress.total
+      ? `${health.progress.processed}/${health.progress.total}`
+      : 'None';
+    const lastUpdated = health && health.lastUpdatedAt
+      ? new Date(health.lastUpdatedAt).toLocaleString()
+      : 'Unavailable';
+
+    return `
+      <div class="diagnostics-section">
+        <h4>Live Index Health</h4>
+        <span class="diagnostics-status ${isHealthy ? 'ok' : 'error'}">${escapeHtml(health && health.label ? health.label : 'Unknown')}</span>
+        <table class="diagnostics-table">
+          <tbody>
+            <tr><th>Phase</th><td>${escapeHtml(phase)}</td><th>Busy</th><td>${health && health.busy ? 'Yes' : 'No'}</td></tr>
+            <tr><th>Message</th><td colspan="3">${escapeHtml(health && health.message ? health.message : 'No status available')}</td></tr>
+            <tr><th>Progress</th><td>${escapeHtml(progress)}</td><th>Updated</th><td>${escapeHtml(lastUpdated)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   function renderDiagnostics(data) {
     if (!diagnosticsCollection || !diagnosticsContent) return;
     const notes = data.notes || {};
@@ -2142,6 +2209,7 @@ window.addEventListener('DOMContentLoaded', () => {
           </tbody>
         </table>
       </div>
+      ${renderIndexHealthSection(currentIndexHealth)}
       ${renderValidationSection('Link Stats Validation', data.validation && data.validation.linkStats)}
       ${renderValidationSection('Link Graph Validation', data.validation && data.validation.linkGraph)}
       <div class="diagnostics-section">
@@ -2161,7 +2229,14 @@ window.addEventListener('DOMContentLoaded', () => {
   async function refreshDiagnostics() {
     if (!diagnosticsContent || !diagnosticsFeedback) return;
     diagnosticsFeedback.textContent = 'Loading diagnostics...';
-    const data = await window.api.getDiagnostics();
+    const [data, health] = await Promise.all([
+      window.api.getDiagnostics(),
+      window.api.getIndexHealth ? window.api.getIndexHealth() : Promise.resolve(null)
+    ]);
+    if (health && typeof health === 'object') {
+      currentIndexHealth = health;
+    }
+    latestDiagnosticsData = data;
     renderDiagnostics(data);
     diagnosticsFeedback.textContent = data.generatedAt ? `Updated ${new Date(data.generatedAt).toLocaleString()}` : 'Diagnostics loaded';
   }
@@ -2622,7 +2697,26 @@ window.addEventListener('DOMContentLoaded', () => {
   if (window.api && window.api.onIndexesRebuilt) {
     window.api.onIndexesRebuilt(() => {
       loadNotes({ refreshOpenNote: true });
+      updateCollectionDisplay();
       log('Indexes rebuilt from menu');
+    });
+  }
+
+  if (window.api && window.api.onIndexHealthChanged) {
+    window.api.onIndexHealthChanged(async (data) => {
+      currentIndexHealth = data || currentIndexHealth;
+      await updateCollectionDisplay();
+      if (diagnosticsModal && diagnosticsModal.style.display === 'block' && latestDiagnosticsData) {
+        renderDiagnostics(latestDiagnosticsData);
+        if (!diagnosticsBusy && diagnosticsFeedback) {
+          diagnosticsFeedback.textContent = currentIndexHealth.message || 'Diagnostics loaded';
+        }
+      }
+      if (currentIndexHealth.phase === 'ready') {
+        log(currentIndexHealth.message || 'Index ready');
+      } else if (currentIndexHealth.phase === 'error') {
+        log(currentIndexHealth.message || 'Index validation issue');
+      }
     });
   }
 
@@ -3683,8 +3777,10 @@ window.addEventListener('DOMContentLoaded', () => {
       linkSuggestEl.appendChild(item);
     });
     highlightItem(0);
-    positionSuggest(rect);
     linkSuggestEl.style.display='block';
+    linkSuggestEl.style.visibility='hidden';
+    positionSuggest(rect);
+    linkSuggestEl.style.visibility='visible';
   }
 
   function highlightItem(i){
@@ -3696,10 +3792,35 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function positionSuggest(caret){
     const editorRect = editorEl.getBoundingClientRect();
-    const top = (caret.bottom != null ? caret.bottom : editorRect.top + 18) + 2;
-    const left = caret.left != null ? caret.left : editorRect.left + 10;
-    linkSuggestEl.style.top = top + 'px';
-    linkSuggestEl.style.left = left + 'px';
+    if (!linkSuggestEl.dataset.defaultMaxHeight) {
+      const computedMaxHeight = parseFloat(window.getComputedStyle(linkSuggestEl).maxHeight);
+      linkSuggestEl.dataset.defaultMaxHeight = Number.isFinite(computedMaxHeight) ? String(computedMaxHeight) : '200';
+    }
+
+    const defaultMaxHeight = Number(linkSuggestEl.dataset.defaultMaxHeight) || 200;
+    linkSuggestEl.style.maxHeight = defaultMaxHeight + 'px';
+
+    const placement = resolveLinkSuggestPlacement(
+      {
+        top: caret.top != null ? caret.top : editorRect.top,
+        bottom: caret.bottom != null ? caret.bottom : editorRect.top + 18,
+        left: caret.left != null ? caret.left : editorRect.left + 10
+      },
+      linkSuggestEl.getBoundingClientRect(),
+      {
+        width: window.innerWidth,
+        height: window.innerHeight
+      },
+      {
+        gap: 2,
+        margin: 8,
+        defaultMaxHeight
+      }
+    );
+
+    linkSuggestEl.style.top = placement.top + 'px';
+    linkSuggestEl.style.left = placement.left + 'px';
+    linkSuggestEl.style.maxHeight = placement.maxHeight + 'px';
   }
 
   function applyLinkSuggestion(slug){

@@ -178,42 +178,14 @@ class IndexManager {
     }
     
     // Ensure fast backlinks consistency (rebuild if empty but we have notes)
-    await this.repairFastBacklinks();
-    await this.repairSearchIndexes();
+    const repairedFastBacklinks = await this.repairFastBacklinks();
+    const repairedSearchIndexes = await this.repairSearchIndexes();
     this.bumpSearchPostingsVersion();
-    
-    // Validate link graph after loading
-    console.log(`\n========== INDEX-MANAGER: VALIDATION AFTER LOAD ==========`);
-    console.log(`INDEX-MANAGER: Timestamp: ${new Date().toISOString()}`);
-    const validation = this.validateLinkGraph();
-    if (!validation.valid) {
-      console.error(`INDEX-MANAGER: Link graph validation FAILED after loading indexes`);
-      console.error(`INDEX-MANAGER: Validation errors:`, validation.errors);
-      console.error(`INDEX-MANAGER: Error count: ${validation.errors.length}`);
-      validation.errors.forEach((error, index) => {
-        console.error(`  ${index + 1}. ${error}`);
-      });
-      console.error(`\nINDEX-MANAGER: DIAGNOSTIC INFO:`);
-      console.error(`  - Total notes in titleIndex:`, Object.keys(this.titleIndex).length);
-      console.error(`  - Total forwardLinks entries:`, Object.keys(this.forwardLinks).length);
-      console.error(`  - Total backLinks entries:`, Object.keys(this.backLinks).length);
-      console.error(`\nINDEX-MANAGER: FULL LINK GRAPH STATE:`);
-      console.error(`  - All forwardLinks:`, JSON.stringify(this.forwardLinks, null, 2));
-      console.error(`  - All backLinks:`, JSON.stringify(this.backLinks, null, 2));
-      console.error(`\nINDEX-MANAGER: Call stack:`, new Error().stack);
-    } else {
-      console.log(`INDEX-MANAGER: Link graph validation PASSED after loading indexes`);
-      console.log(`  - Total notes: ${Object.keys(this.titleIndex).length}`);
-      console.log(`  - Total forward link entries: ${Object.keys(this.forwardLinks).length}`);
-      console.log(`  - Total back link entries: ${Object.keys(this.backLinks).length}`);
-    }
-    if (validation.warnings && validation.warnings.length > 0) {
-      console.warn(`\nINDEX-MANAGER: Validation warnings (${validation.warnings.length}):`);
-      validation.warnings.forEach((warning, index) => {
-        console.warn(`  ${index + 1}. ${warning}`);
-      });
-    }
-    console.log(`========== INDEX-MANAGER: VALIDATION AFTER LOAD END ==========\n`);
+
+    return {
+      repairedFastBacklinks,
+      repairedSearchIndexes
+    };
   }
 
   saveIndexes() {
@@ -588,10 +560,47 @@ class IndexManager {
 
   // Fast and reliable backlinks management
   // When saving a page, scan the forward links as compared to the current set of links being saved.
+  syncLinksForSource(pageName, content, options = {}) {
+    const forcedCurrentTargets = Array.isArray(options.forceCurrentTargets)
+      ? options.forceCurrentTargets
+      : [];
+    const newForwardLinks = this.extractLinks(content);
+    const currentForwardLinks = Array.from(
+      new Set([...(this.forwardLinks[pageName] || []), ...forcedCurrentTargets])
+    );
+
+    if (!this.forwardLinks[pageName]) this.forwardLinks[pageName] = [];
+    if (!this.backLinks[pageName]) this.backLinks[pageName] = [];
+
+    for (const removedLink of currentForwardLinks) {
+      if (!newForwardLinks.includes(removedLink) && this.backLinks[removedLink]) {
+        this.backLinks[removedLink] = this.backLinks[removedLink].filter((p) => p !== pageName);
+        if (this.backLinks[removedLink].length === 0) {
+          delete this.backLinks[removedLink];
+        }
+      }
+    }
+
+    for (const addedLink of newForwardLinks) {
+      if (!this.backLinks[addedLink]) this.backLinks[addedLink] = [];
+      if (!this.backLinks[addedLink].includes(pageName)) {
+        this.backLinks[addedLink].push(pageName);
+      }
+    }
+
+    this.forwardLinks[pageName] = newForwardLinks;
+
+    return {
+      currentForwardLinks,
+      newForwardLinks,
+      addedLinks: newForwardLinks.filter((link) => !currentForwardLinks.includes(link)),
+      removedLinks: currentForwardLinks.filter((link) => !newForwardLinks.includes(link)),
+      unchangedLinks: newForwardLinks.filter((link) => currentForwardLinks.includes(link))
+    };
+  }
+
   updateLinksForNote(notePath, content) {
     const pageName = path.basename(notePath, '.md');
-    const newForwardLinks = this.extractLinks(content);
-    const currentForwardLinks = this.forwardLinks[pageName] || [];
     
     // Detailed logging: Entry point with call stack
     console.log(`\n========== INDEX-MANAGER: updateLinksForNote START ==========`);
@@ -601,50 +610,21 @@ class IndexManager {
     
     // Detailed logging: Before state
     console.log(`\nINDEX-MANAGER: BEFORE STATE:`);
-    console.log(`  - ${pageName} forwardLinks (outbound):`, JSON.stringify(currentForwardLinks));
+    console.log(`  - ${pageName} forwardLinks (outbound):`, JSON.stringify(this.forwardLinks[pageName] || []));
     console.log(`  - ${pageName} backLinks (inbound):`, JSON.stringify(this.backLinks[pageName] || []));
-    console.log(`  - New forward links from content:`, JSON.stringify(newForwardLinks));
-    
-    // Calculate and log link changes
-    const addedLinks = newForwardLinks.filter(link => !currentForwardLinks.includes(link));
-    const removedLinks = currentForwardLinks.filter(link => !newForwardLinks.includes(link));
-    const unchangedLinks = newForwardLinks.filter(link => currentForwardLinks.includes(link));
+    console.log(`  - New forward links from content:`, JSON.stringify(this.extractLinks(content)));
+
+    const {
+      newForwardLinks,
+      addedLinks,
+      removedLinks,
+      unchangedLinks
+    } = this.syncLinksForSource(pageName, content);
     
     console.log(`\nINDEX-MANAGER: LINK CHANGES:`);
     console.log(`  - Added links: ${addedLinks.length > 0 ? JSON.stringify(addedLinks) : 'none'}`);
     console.log(`  - Removed links: ${removedLinks.length > 0 ? JSON.stringify(removedLinks) : 'none'}`);
     console.log(`  - Unchanged links: ${unchangedLinks.length > 0 ? JSON.stringify(unchangedLinks) : 'none'}`);
-    
-    // Ensure arrays exist
-    if (!this.forwardLinks[pageName]) this.forwardLinks[pageName] = [];
-    if (!this.backLinks[pageName]) this.backLinks[pageName] = [];
-    
-    // Process links that were removed
-    for (const removedLink of currentForwardLinks) {
-      if (!newForwardLinks.includes(removedLink)) {
-        // Link was removed, remove from the appropriate backlinks and then remove from forward links
-        if (this.backLinks[removedLink]) {
-          this.backLinks[removedLink] = this.backLinks[removedLink].filter(p => p !== pageName);
-          if (this.backLinks[removedLink].length === 0) {
-            delete this.backLinks[removedLink];
-          }
-        }
-      }
-    }
-    
-    // Process links that were added
-    for (const addedLink of newForwardLinks) {
-      if (!currentForwardLinks.includes(addedLink)) {
-        // Link was added, add to the appropriate backlinks and then add to the forward links
-        if (!this.backLinks[addedLink]) this.backLinks[addedLink] = [];
-        if (!this.backLinks[addedLink].includes(pageName)) {
-          this.backLinks[addedLink].push(pageName);
-        }
-      }
-    }
-    
-    // Update forward links
-    this.forwardLinks[pageName] = newForwardLinks;
     
     // Detailed logging: After state
     console.log(`\nINDEX-MANAGER: AFTER STATE:`);
@@ -743,7 +723,7 @@ class IndexManager {
     
     if (!needsRebuild) {
       // Fast backlinks appear to be intact
-      return;
+      return false;
     }
     
     // Rebuild from scratch only if necessary
@@ -767,6 +747,8 @@ class IndexManager {
         // Skip files that can't be read
       }
     }
+
+    return true;
   }
 
   async repairSearchIndexes() {
@@ -776,7 +758,7 @@ class IndexManager {
     const hasNotes = Object.keys(this.titleIndex || {}).length > 0;
 
     if (!hasNotes || (hasDocuments && hasPostings && hasChunks)) {
-      return;
+      return false;
     }
 
     this.searchDocuments = {};
@@ -809,6 +791,140 @@ class IndexManager {
       }
     }
     this.bumpSearchPostingsVersion();
+    return true;
+  }
+
+  extractNoteContent(raw) {
+    if (!raw || !raw.startsWith('---')) return raw || '';
+    const end = raw.indexOf('\n---', 3);
+    if (end === -1) return raw;
+    return raw.substring(end + 5);
+  }
+
+  parseLinkGraphValidationError(error) {
+    let match = error.match(/^Bidirectional consistency violated: (.+?) links to (.+?) but .+ backlinks don't include .+$/);
+    if (match) {
+      return {
+        type: 'missing-backlink',
+        sourceSlug: match[1],
+        targetSlug: match[2]
+      };
+    }
+
+    match = error.match(/^Bidirectional consistency violated: (.+?) is in (.+?)'s backlinks but .+ is not in .+'s forwardLinks$/);
+    if (match) {
+      return {
+        type: 'missing-forward',
+        sourceSlug: match[1],
+        targetSlug: match[2]
+      };
+    }
+
+    match = error.match(/^Duplicate entries in forwardLinks\[(.+?)\]: /);
+    if (match) {
+      return {
+        type: 'duplicate-forward',
+        sourceSlug: match[1]
+      };
+    }
+
+    match = error.match(/^Duplicate entries in backLinks\[(.+?)\]: /);
+    if (match) {
+      return {
+        type: 'duplicate-back',
+        targetSlug: match[1]
+      };
+    }
+
+    match = error.match(/^Dangling reference: (.+?) in forwardLinks but not in titleIndex$/);
+    if (match) {
+      return {
+        type: 'dangling-forward-source',
+        sourceSlug: match[1]
+      };
+    }
+
+    match = error.match(/^Dangling reference: (.+?) in backLinks\[(.+?)\] but not in titleIndex$/);
+    if (match) {
+      return {
+        type: 'dangling-back-source',
+        sourceSlug: match[1],
+        targetSlug: match[2]
+      };
+    }
+
+    return null;
+  }
+
+  async repairLinkGraphFromValidation(validation = this.validateLinkGraph()) {
+    const affectedSources = new Map();
+    const duplicateBackTargets = new Set();
+    const removedDanglingSources = new Set();
+
+    for (const error of validation.errors || []) {
+      const parsed = this.parseLinkGraphValidationError(error);
+      if (!parsed) continue;
+
+      if (parsed.type === 'duplicate-back') {
+        duplicateBackTargets.add(parsed.targetSlug);
+        continue;
+      }
+
+      if (parsed.type === 'dangling-forward-source' || parsed.type === 'dangling-back-source') {
+        this.removePageFromFastBacklinks(parsed.sourceSlug);
+        removedDanglingSources.add(parsed.sourceSlug);
+        continue;
+      }
+
+      if (!affectedSources.has(parsed.sourceSlug)) {
+        affectedSources.set(parsed.sourceSlug, { forceCurrentTargets: new Set() });
+      }
+
+      if (parsed.type === 'missing-forward') {
+        affectedSources.get(parsed.sourceSlug).forceCurrentTargets.add(parsed.targetSlug);
+      }
+    }
+
+    duplicateBackTargets.forEach((targetSlug) => {
+      if (!Array.isArray(this.backLinks[targetSlug])) return;
+      const nextSources = Array.from(
+        new Set((this.backLinks[targetSlug] || []).filter((sourceSlug) => this.titleIndex[sourceSlug]))
+      );
+      if (nextSources.length > 0) {
+        this.backLinks[targetSlug] = nextSources;
+      } else {
+        delete this.backLinks[targetSlug];
+      }
+    });
+
+    let repairedSources = 0;
+    for (const [sourceSlug, options] of affectedSources.entries()) {
+      const relPath = this.titleIndex[sourceSlug];
+      if (!relPath) {
+        this.removePageFromFastBacklinks(sourceSlug);
+        removedDanglingSources.add(sourceSlug);
+        continue;
+      }
+
+      try {
+        const fullPath = path.join(this.settings.collection_root, relPath);
+        const raw = await fs.readFile(fullPath, 'utf8');
+        const content = this.extractNoteContent(raw);
+        this.syncLinksForSource(sourceSlug, content, {
+          forceCurrentTargets: Array.from(options.forceCurrentTargets)
+        });
+        repairedSources += 1;
+      } catch (error) {
+        console.warn(`INDEX-MANAGER: Failed targeted link repair for ${sourceSlug}: ${error.message}`);
+      }
+    }
+
+    return {
+      changed: repairedSources > 0 || duplicateBackTargets.size > 0 || removedDanglingSources.size > 0,
+      repairedSources,
+      duplicateBackTargets: Array.from(duplicateBackTargets),
+      removedDanglingSources: Array.from(removedDanglingSources)
+    };
   }
 
   /**

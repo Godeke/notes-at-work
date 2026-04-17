@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, Menu, dialog, clipboard } = require(
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
+const { runAutosaveWorkerTask } = require('./src/autosaveWorkerRunner');
 const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
@@ -132,6 +133,17 @@ const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH ||
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
+let indexHealthPromise = null;
+let indexHealthState = {
+  phase: 'idle',
+  busy: false,
+  label: 'Index ready',
+  message: 'Index ready',
+  progress: null,
+  reason: null,
+  changed: false,
+  lastUpdatedAt: null
+};
 const INTERNAL_SAVE_IGNORE_MS = 5000;
 const appIconPath = path.join(__dirname, 'build', 'icon.png');
 const localAppDataRoot = process.env.LOCALAPPDATA || path.join(path.dirname(app.getPath('appData')), 'Local');
@@ -157,8 +169,169 @@ function emitNotesStateChanged(reason, relPath = null) {
   }
 }
 
+function getIndexHealthState() {
+  return {
+    ...indexHealthState
+  };
+}
+
+function emitIndexHealthChanged() {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('index-health-changed', getIndexHealthState());
+  }
+}
+
+function setIndexHealthState(patch = {}) {
+  indexHealthState = {
+    ...indexHealthState,
+    ...patch,
+    lastUpdatedAt: new Date().toISOString()
+  };
+  emitIndexHealthChanged();
+}
+
+async function runManagedRebuild(reason = 'manual') {
+  setIndexHealthState({
+    phase: 'rebuilding',
+    busy: true,
+    label: 'Rebuilding index',
+    message: 'Rebuilding indexes',
+    reason,
+    progress: null,
+    changed: false
+  });
+
+  await notesService.rebuildIndexes((processed, total) => {
+    setIndexHealthState({
+      phase: 'rebuilding',
+      busy: true,
+      label: `Rebuilding ${processed}/${total}`,
+      message: `Rebuilding indexes (${processed}/${total})`,
+      reason,
+      progress: { processed, total }
+    });
+  });
+
+  setIndexHealthState({
+    phase: 'ready',
+    busy: false,
+    label: 'Index ready',
+    message: 'Index ready',
+    reason,
+    progress: null,
+    changed: true
+  });
+
+  emitNotesStateChanged('index-rebuilt');
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('indexes-rebuilt');
+  }
+
+  return true;
+}
+
+async function runDeferredIndexHealthCheck(reason = 'startup') {
+  if (!notesService) return null;
+  if (indexHealthPromise) return indexHealthPromise;
+
+  setIndexHealthState({
+    phase: 'checking',
+    busy: true,
+    label: 'Checking index',
+    message: 'Checking index health',
+    reason,
+    progress: null,
+    changed: false
+  });
+
+  indexHealthPromise = notesService.ensureIndexHealth({
+    allowFullRebuild: true,
+    onStatus: (status) => {
+      const progress = status.progress || null;
+      let label = 'Checking index';
+      if (status.phase === 'repairing') label = 'Repairing index';
+      if (status.phase === 'rebuilding') {
+        label = progress && progress.total
+          ? `Rebuilding ${progress.processed}/${progress.total}`
+          : 'Rebuilding index';
+      }
+
+      setIndexHealthState({
+        phase: status.phase || 'checking',
+        busy: true,
+        label,
+        message: status.message || label,
+        reason,
+        progress
+      });
+    }
+  }).then((result) => {
+    if (result && result.changed) {
+      emitNotesStateChanged(result.rebuilt ? 'index-rebuilt' : 'index-repaired');
+      if (result.rebuilt && win && !win.isDestroyed()) {
+        win.webContents.send('indexes-rebuilt');
+      }
+    }
+
+    setIndexHealthState({
+      phase: result && result.valid ? 'ready' : 'error',
+      busy: false,
+      label: result && result.valid ? 'Index ready' : 'Index issue',
+      message: result && result.valid
+        ? (result.rebuilt ? 'Index rebuilt in background' : (result.repaired ? 'Index repaired in background' : 'Index ready'))
+        : 'Index validation still has issues',
+      reason,
+      progress: null,
+      changed: Boolean(result && result.changed)
+    });
+
+    return result;
+  }).catch((error) => {
+    console.error('MAIN: Deferred index health check failed:', error);
+    setIndexHealthState({
+      phase: 'error',
+      busy: false,
+      label: 'Index issue',
+      message: error.message || 'Deferred index health check failed',
+      reason,
+      progress: null,
+      changed: false
+    });
+    return { ok: false, valid: false, error: error.message };
+  }).finally(() => {
+    indexHealthPromise = null;
+  });
+
+  return indexHealthPromise;
+}
+
 async function runAutosaveWorker(relPath, bodyContent) {
-  return notesService.updateNote(relPath, bodyContent);
+  const workerSettings = {
+    ...notesService.settings,
+    collection_root: notesService.collectionRoot,
+    enable_search_enrichment: false,
+    enable_search_semantics: false
+  };
+
+  const { result, indexState, workerDurationMs } = await runAutosaveWorkerTask({
+    settings: workerSettings,
+    indexState: notesService.indexManager.serializeState(),
+    relPath,
+    bodyContent
+  });
+
+  if (indexState) {
+    notesService.indexManager.hydrateState(indexState);
+  }
+
+  if (notesService.settings.enable_search_enrichment !== false) {
+    notesService.enqueueSearchEnrichmentByRelPath(relPath, 'update').catch((error) => {
+      console.warn(`MAIN: Autosave enrichment enqueue failed for ${relPath}:`, error);
+    });
+  }
+
+  console.log(`MAIN: Autosave worker completed in ${workerDurationMs.toFixed(2)}ms for ${relPath}`);
+  return result;
 }
 
 // TEST: Main process startup logging
@@ -193,7 +366,7 @@ async function createWindow() {
     notesService = await initializeDefaultCollection();
   }
   
-  await notesService.initialize();
+  await notesService.initialize({ deferHealthCheck: true });
   console.log('MAIN: NotesService initialized');
   
   // DIAGNOSTIC: Check what IndexManager loaded
@@ -221,6 +394,12 @@ async function createWindow() {
   createMenu();
   
   win.loadFile('renderer/index.html');
+  win.webContents.once('did-finish-load', () => {
+    emitIndexHealthChanged();
+    runDeferredIndexHealthCheck('startup').catch((error) => {
+      console.error('MAIN: Startup deferred index health check failed:', error);
+    });
+  });
 
   // set up file watcher for external changes
   setupWatcher();
@@ -512,13 +691,23 @@ async function openCollection(collectionPath) {
     // Create new NotesService with the collection paths
     const collectionPaths = configManager.getCollectionPaths(collectionPath);
     notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
-    await notesService.initialize();
+    await notesService.initialize({ deferHealthCheck: true });
 
     // Update menu to reflect new recent collections
     createMenu();
 
     // Restart watcher for new collection
     setupWatcher();
+
+    setIndexHealthState({
+      phase: 'checking',
+      busy: true,
+      label: 'Checking index',
+      message: 'Checking index health',
+      reason: 'collection-switch',
+      progress: null,
+      changed: false
+    });
 
     // Notify renderer to refresh
     if (win && !win.isDestroyed()) {
@@ -527,6 +716,9 @@ async function openCollection(collectionPath) {
         validation: validation
       });
     }
+    runDeferredIndexHealthCheck('collection-switch').catch((healthError) => {
+      console.error('MAIN: Deferred collection health check failed:', healthError);
+    });
 
     console.log('MAIN: Collection switched successfully');
 
@@ -578,11 +770,24 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal save for:', fullPath);
+  const requestStartedAt = process.hrtime.bigint();
 
   const savePromise = autosaveQueue.then(async () => {
-    const result = await runAutosaveWorker(relPath, bodyContent);
+    const queueDelayMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
+    let result;
+
+    try {
+      result = await runAutosaveWorker(relPath, bodyContent);
+    } catch (error) {
+      console.error(`MAIN: Autosave worker failed for ${relPath}, falling back to main-thread save:`, error);
+      result = await notesService.updateNote(relPath, bodyContent);
+    }
+
     recentInternalSaves.set(fullPath, Date.now());
-    console.log('MAIN: Internal save completed for:', fullPath);
+    const totalDurationMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
+    console.log(
+      `MAIN: Internal save completed for: ${fullPath} (queue=${queueDelayMs.toFixed(2)}ms total=${totalDurationMs.toFixed(2)}ms)`
+    );
     return result;
   });
 
@@ -729,7 +934,7 @@ ipcMain.handle('search', async (e, query) => {
 });
 
 ipcMain.handle('rebuild-indexes', async () => {
-  return await notesService.rebuildIndexes();
+  return await runManagedRebuild('manual');
 });
 
 ipcMain.handle('get-diagnostics', async () => {
@@ -793,6 +998,10 @@ ipcMain.handle('get-current-collection', async () => {
     path: configManager.getCurrentCollection(),
     recent: configManager.getRecentCollections()
   };
+});
+
+ipcMain.handle('get-index-health', async () => {
+  return getIndexHealthState();
 });
 
 ipcMain.handle('open-collection', async (e, collectionPath) => {

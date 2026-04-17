@@ -213,8 +213,12 @@ class NotesService {
   /**
    * Initialize the service by loading existing indexes
    */
-  async initialize() {
-    await this.indexManager.loadIndexes();
+  async initialize(options = {}) {
+    const {
+      deferHealthCheck = false
+    } = options;
+    const loadResult = await this.indexManager.loadIndexes();
+    let persistedDuringInitialize = false;
 
     // Existing external collections may have notes on disk but no saved indexes yet.
     // Rebuild once on initialization so list/search/sidebar state reflects the collection contents.
@@ -227,42 +231,119 @@ class NotesService {
           `NOTES-SERVICE: Bootstrapping indexes for ${markdownFiles.length} markdown files in ${this.settings.notes_directory}`
         );
         await this.indexManager.rebuildIndexes();
+        persistedDuringInitialize = true;
       }
     } catch (bootstrapError) {
       console.error('NOTES-SERVICE: Failed to inspect collection for bootstrap:', bootstrapError);
     }
-    
-    // Validate indexes after loading
-    const validation = this.indexManager.validateLinkGraph();
-    console.log('NOTES-SERVICE: Link graph validation after loading:', validation);
-    
-    if (!validation.valid) {
-      console.error('NOTES-SERVICE: Link graph validation FAILED after loading indexes');
-      console.error('NOTES-SERVICE: Validation errors:', validation.errors);
-      
-      // Attempt repair by rebuilding indexes
-      console.log('NOTES-SERVICE: Attempting to repair by rebuilding indexes...');
-      try {
-        await this.indexManager.rebuildIndexes();
-        
-        // Validate again after rebuild
-        const rebuildValidation = this.indexManager.validateLinkGraph();
-        console.log('NOTES-SERVICE: Link graph validation after rebuild:', rebuildValidation);
-        
-        if (rebuildValidation.valid) {
-          console.log('NOTES-SERVICE: Repair successful, indexes rebuilt and validated');
-        } else {
-          console.error('NOTES-SERVICE: Repair failed, validation still failing after rebuild:', rebuildValidation.errors);
-        }
-      } catch (repairError) {
-        console.error('NOTES-SERVICE: Repair attempt failed with error:', repairError);
-      }
-    } else {
-      console.log('NOTES-SERVICE: Link graph validation passed');
+
+    if (
+      !persistedDuringInitialize &&
+      loadResult &&
+      (loadResult.repairedFastBacklinks || loadResult.repairedSearchIndexes)
+    ) {
+      await this.indexManager.saveIndexes();
+      persistedDuringInitialize = true;
     }
-    
-    // Persist any structural repairs to link graph
-    await this.indexManager.saveIndexes();
+
+    if (deferHealthCheck) {
+      return {
+        deferred: true,
+        persistedDuringInitialize,
+        loadResult
+      };
+    }
+
+    return this.ensureIndexHealth({ allowFullRebuild: true });
+  }
+
+  async ensureIndexHealth(options = {}) {
+    const {
+      allowFullRebuild = false,
+      onStatus = null,
+      onRebuildProgress = null
+    } = options;
+
+    const emitStatus = (status) => {
+      if (typeof onStatus === 'function') {
+        onStatus(status);
+      }
+    };
+
+    emitStatus({ phase: 'checking', message: 'Checking index health' });
+    const validation = this.indexManager.validateLinkGraph();
+    console.log('NOTES-SERVICE: Link graph validation:', validation);
+
+    if (validation.valid) {
+      console.log('NOTES-SERVICE: Link graph validation passed');
+      return {
+        ok: true,
+        valid: true,
+        changed: false,
+        repaired: false,
+        rebuilt: false,
+        validation
+      };
+    }
+
+    console.warn('NOTES-SERVICE: Link graph validation failed, attempting targeted repair');
+    emitStatus({ phase: 'repairing', message: 'Repairing index links' });
+    const repairResult = await this.indexManager.repairLinkGraphFromValidation(validation);
+
+    if (repairResult.changed) {
+      await this.indexManager.saveIndexes();
+    }
+
+    const repairedValidation = this.indexManager.validateLinkGraph();
+    if (repairedValidation.valid) {
+      console.log('NOTES-SERVICE: Targeted link graph repair succeeded');
+      return {
+        ok: true,
+        valid: true,
+        changed: repairResult.changed,
+        repaired: true,
+        rebuilt: false,
+        validation: repairedValidation,
+        repairResult
+      };
+    }
+
+    console.warn('NOTES-SERVICE: Targeted repair did not fully resolve index health');
+    if (!allowFullRebuild) {
+      return {
+        ok: false,
+        valid: false,
+        changed: repairResult.changed,
+        repaired: repairResult.changed,
+        rebuilt: false,
+        validation: repairedValidation,
+        repairResult
+      };
+    }
+
+    console.warn('NOTES-SERVICE: Falling back to full background rebuild');
+    emitStatus({ phase: 'rebuilding', message: 'Rebuilding indexes', progress: null });
+    await this.rebuildIndexes((processed, total) => {
+      emitStatus({
+        phase: 'rebuilding',
+        message: `Rebuilding indexes (${processed}/${total})`,
+        progress: { processed, total }
+      });
+      if (typeof onRebuildProgress === 'function') {
+        onRebuildProgress(processed, total);
+      }
+    });
+
+    const rebuiltValidation = this.indexManager.validateLinkGraph();
+    return {
+      ok: rebuiltValidation.valid,
+      valid: rebuiltValidation.valid,
+      changed: true,
+      repaired: repairResult.changed,
+      rebuilt: true,
+      validation: rebuiltValidation,
+      repairResult
+    };
   }
 
   /**

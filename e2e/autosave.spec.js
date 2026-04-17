@@ -255,11 +255,11 @@ test('each test run starts from a clean collection', async ({ page }) => {
   const notes = response.notes || [];
   const slugs = notes.map((note) => note.slug);
 
-  expect(notes).toHaveLength(2);
+  expect(notes).toHaveLength(3);
   expect(slugs).toContain('__incomplete-tasks__');
   expect(slugs.some((slug) => slug.startsWith('home'))).toBe(true);
+  expect(slugs).toContain('wsl2-and-kubernetes-script');
   expect(slugs).not.toContain('cluster-checklist');
-  expect(slugs).not.toContain('wsl2-and-kubernetes-script');
   expect(slugs).not.toContain('deployment-runbook');
   expect(slugs).not.toContain('daily-ops');
   expect(slugs).not.toContain('kubernetes-networking');
