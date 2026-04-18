@@ -1,6 +1,6 @@
-# NotesAtWorkCopilot - Prototype
+# NotesAtWorkCopilot
 
-This repository contains a minimal prototype of core modules for a markdown-based local-first note app.
+This repository contains the core modules for a markdown-based local-first note app.
 
 Quick working reference:
 - [`MARKDOWN-REFERENCE.md`](./docs/reference/MARKDOWN-REFERENCE.md) documents the Markdown actually supported by this app's editor/preview.
@@ -10,12 +10,12 @@ What I added:
 - `src/slugManager.js` - slugify and ensure unique slugs
 - `src/indexManager.js` - build and query title/content indexes
 - `src/searchManager.js` - combined search wrapper
-- `src/linkResolver.js` - resolve [[Internal Links]] (prototype)
+- `src/linkResolver.js` - resolve [[Internal Links]]
 - `src/autosaveManager.js` - debounced autosave logic (not yet wired to UI)
 - `src/imageHandler.js` - attachment and linked image helpers
 - `cli/rebuild-index.js` - CLI entry to rebuild indexes
 - Jest unit tests for slug and index manager
- - Minimal Electron prototype (`main.js`, `preload.js`, `renderer/`)
+ - Electron app shell (`main.js`, `preload.js`, `renderer/`)
 
 How to safely update packages (avoiding the most blatent supply chain attacks):
 `npm install -g npm-check-updates`  - Once, installs the ncu utility.
@@ -36,7 +36,7 @@ How to rebuild indexes manually:
 npm run rebuild-index
 ```
 
-Run the Electron prototype:
+Run the Electron app:
 
 ```powershell
 npm install
