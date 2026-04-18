@@ -15,6 +15,7 @@ import { classHighlighter } from '@lezer/highlight';
 window.addEventListener('DOMContentLoaded', () => {
   const {
     buildPreviewLineAnchors: collectPreviewLineAnchors,
+    getBottomVisiblePreviewSourceLine: getBottomVisiblePreviewSourceLineForRoot,
     findPreviewAnchorForLine: matchPreviewAnchorForLine,
     getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine
   } = window.previewScrollSync || {};
@@ -26,7 +27,7 @@ window.addEventListener('DOMContentLoaded', () => {
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
 
-  if (!collectPreviewLineAnchors || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
+  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -1133,6 +1134,15 @@ window.addEventListener('DOMContentLoaded', () => {
     return codeMirrorView.state.doc.lineAt(block.from).number;
   }
 
+  function getBottomVisibleEditorSourceLine() {
+    if (!codeMirrorView) return null;
+    const scrollRect = codeMirrorView.scrollDOM.getBoundingClientRect();
+    const bottomHeight = scrollRect.bottom - codeMirrorView.documentTop - 1;
+    const block = codeMirrorView.lineBlockAtHeight(Math.max(bottomHeight, 0));
+    if (!block) return null;
+    return codeMirrorView.state.doc.lineAt(block.from).number;
+  }
+
   function buildPreviewLineAnchors(rootEl = previewEl) {
     scrollSyncState.previewLineAnchors = collectPreviewLineAnchors(rootEl);
   }
@@ -1141,12 +1151,15 @@ window.addEventListener('DOMContentLoaded', () => {
     return getVisiblePreviewSourceLine(rootEl, scrollSyncState.previewLineAnchors || []);
   }
 
+  function getBottomVisiblePreviewSourceLine(rootEl = previewEl) {
+    return getBottomVisiblePreviewSourceLineForRoot(rootEl, scrollSyncState.previewLineAnchors || []);
+  }
+
   function findPreviewAnchorForLine(sourceLine) {
     return matchPreviewAnchorForLine(scrollSyncState.previewLineAnchors || [], sourceLine);
   }
 
-  function syncEditorTopLineToPreview() {
-    const sourceLine = getTopVisibleEditorSourceLine();
+  function syncEditorLineToPreview(sourceLine, alignToBottom = false) {
     if (!Number.isFinite(sourceLine)) return false;
     const anchor = findPreviewAnchorForLine(sourceLine);
     if (!anchor?.el) return false;
@@ -1158,9 +1171,32 @@ window.addEventListener('DOMContentLoaded', () => {
       const progress = (sourceLine - anchor.startLine) / (anchor.span - 1);
       targetOffset = anchorRect.height * Math.min(Math.max(progress, 0), 1);
     }
-    const nextScrollTop = previewEl.scrollTop + (anchorRect.top - rootRect.top) + targetOffset;
+    const viewportEdge = alignToBottom ? rootRect.bottom : rootRect.top;
+    const nextScrollTop = previewEl.scrollTop + (anchorRect.top - viewportEdge) + targetOffset;
     setElementScrollTop(previewEl, nextScrollTop, 'suppressPreview');
     return true;
+  }
+
+  function syncEditorTopLineToPreview() {
+    return syncEditorLineToPreview(getTopVisibleEditorSourceLine());
+  }
+
+  function syncEditorBottomLineToPreview() {
+    return syncEditorLineToPreview(getBottomVisibleEditorSourceLine(), true);
+  }
+
+  function shouldPreferBottomPreviewAlignment() {
+    if (!codeMirrorView) return false;
+    const bottomLine = getBottomVisibleEditorSourceLine();
+    if (!Number.isFinite(bottomLine)) return false;
+    return bottomLine >= codeMirrorView.state.doc.lines;
+  }
+
+  function shouldPreferBottomEditorAlignment() {
+    if (!codeMirrorView) return false;
+    const bottomLine = getBottomVisiblePreviewSourceLine();
+    if (!Number.isFinite(bottomLine)) return false;
+    return bottomLine >= codeMirrorView.state.doc.lines;
   }
 
   function syncPreviewTopLineToEditor() {
@@ -1181,6 +1217,24 @@ window.addEventListener('DOMContentLoaded', () => {
     return true;
   }
 
+  function syncPreviewBottomLineToEditor() {
+    if (!codeMirrorView) return false;
+    const sourceLine = getBottomVisiblePreviewSourceLine();
+    if (!Number.isFinite(sourceLine)) return false;
+
+    const maxLine = codeMirrorView.state.doc.lines;
+    const clampedLine = Math.min(Math.max(sourceLine, 1), maxLine);
+    const line = codeMirrorView.state.doc.line(clampedLine);
+    const block = codeMirrorView.lineBlockAt(line.from);
+    if (!block) return false;
+
+    const scrollRect = codeMirrorView.scrollDOM.getBoundingClientRect();
+    const viewportBottom = scrollRect.bottom - codeMirrorView.documentTop;
+    const nextScrollTop = codeMirrorView.scrollDOM.scrollTop + ((block.top + block.height) - viewportBottom);
+    setElementScrollTop(editorEl, nextScrollTop, 'suppressEditor');
+    return true;
+  }
+
   function flushQueuedScrollSync() {
     scrollSyncState.frameRequested = false;
     const pending = scrollSyncState.pending;
@@ -1189,9 +1243,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const synced =
       pending.sourceEl === editorEl && pending.targetEl === previewEl
-        ? syncEditorTopLineToPreview()
+        ? shouldPreferBottomPreviewAlignment()
+          ? syncEditorBottomLineToPreview()
+          : syncEditorTopLineToPreview()
         : pending.sourceEl === previewEl && pending.targetEl === editorEl
-          ? syncPreviewTopLineToEditor()
+          ? shouldPreferBottomEditorAlignment()
+            ? syncPreviewBottomLineToEditor()
+            : syncPreviewTopLineToEditor()
           : false;
 
     if (synced) return;

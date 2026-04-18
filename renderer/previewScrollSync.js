@@ -27,46 +27,78 @@
     return anchors;
   }
 
-  function getTopVisiblePreviewSourceLine(rootEl, anchors = []) {
+  function getVisiblePreviewSourceLine(rootEl, anchors = [], edge = 'top') {
     if (!rootEl || !anchors.length) return null;
 
     const rootRect = rootEl.getBoundingClientRect();
-    const viewportTop = rootRect.top;
+    const viewportEdge = edge === 'bottom' ? rootRect.bottom : rootRect.top;
     let containingAnchor = null;
-    let nextAnchor = null;
-    let nextDistance = Infinity;
+    let fallbackAnchor = null;
+    let fallbackDistance = Infinity;
 
     for (const anchor of anchors) {
       const rect = anchor.el.getBoundingClientRect();
-      if (rect.bottom < viewportTop) {
+      if (edge === 'bottom') {
+        if (rect.top <= viewportEdge && rect.bottom >= viewportEdge) {
+          if (!containingAnchor || anchor.span < containingAnchor.span) {
+            containingAnchor = anchor;
+          }
+          continue;
+        }
+
+        if (rect.bottom <= viewportEdge) {
+          const distance = viewportEdge - rect.bottom;
+          if (
+            distance < fallbackDistance ||
+            (distance === fallbackDistance && fallbackAnchor && anchor.span < fallbackAnchor.span)
+          ) {
+            fallbackDistance = distance;
+            fallbackAnchor = anchor;
+          }
+        }
         continue;
       }
 
-      if (rect.top <= viewportTop) {
+      if (rect.bottom < viewportEdge) {
+        continue;
+      }
+
+      if (rect.top <= viewportEdge) {
         if (!containingAnchor || anchor.span < containingAnchor.span) {
           containingAnchor = anchor;
         }
         continue;
       }
 
-      const distance = rect.top - viewportTop;
-      if (distance < nextDistance || (distance === nextDistance && nextAnchor && anchor.span < nextAnchor.span)) {
-        nextDistance = distance;
-        nextAnchor = anchor;
+      const distance = rect.top - viewportEdge;
+      if (
+        distance < fallbackDistance ||
+        (distance === fallbackDistance && fallbackAnchor && anchor.span < fallbackAnchor.span)
+      ) {
+        fallbackDistance = distance;
+        fallbackAnchor = anchor;
       }
     }
 
-    const anchor = containingAnchor || nextAnchor;
+    const anchor = containingAnchor || fallbackAnchor;
     if (!anchor) return null;
 
     const rect = anchor.el.getBoundingClientRect();
-    if (anchor.span > 1 && rect.height > 1 && rect.top <= viewportTop && rect.bottom >= viewportTop) {
-      const progress = Math.min(Math.max((viewportTop - rect.top) / rect.height, 0), 1);
+    if (anchor.span > 1 && rect.height > 1 && rect.top <= viewportEdge && rect.bottom >= viewportEdge) {
+      const progress = Math.min(Math.max((viewportEdge - rect.top) / rect.height, 0), 1);
       const sourceOffset = Math.floor(progress * (anchor.span - 1));
       return Math.min(anchor.startLine + sourceOffset, anchor.endLine);
     }
 
     return anchor.startLine;
+  }
+
+  function getTopVisiblePreviewSourceLine(rootEl, anchors = []) {
+    return getVisiblePreviewSourceLine(rootEl, anchors, 'top');
+  }
+
+  function getBottomVisiblePreviewSourceLine(rootEl, anchors = []) {
+    return getVisiblePreviewSourceLine(rootEl, anchors, 'bottom');
   }
 
   function findPreviewAnchorForLine(anchors = [], sourceLine) {
@@ -99,6 +131,7 @@
 
   const api = {
     buildPreviewLineAnchors,
+    getBottomVisiblePreviewSourceLine,
     getTopVisiblePreviewSourceLine,
     findPreviewAnchorForLine
   };

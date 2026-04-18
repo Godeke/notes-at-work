@@ -1,5 +1,6 @@
 const {
   buildPreviewLineAnchors,
+  getBottomVisiblePreviewSourceLine,
   findPreviewAnchorForLine,
   getTopVisiblePreviewSourceLine
 } = require('../renderer/previewScrollSync.js');
@@ -27,14 +28,18 @@ function createAnchorElement({ startLine, endLine, top, bottom }) {
   };
 }
 
-function createRootElement({ top, anchors }) {
+function createRootElement({ top, bottom, height = (bottom ?? top) - top, anchors }) {
   return {
     querySelectorAll(selector) {
       if (selector !== '[data-source-line]') return [];
       return anchors;
     },
     getBoundingClientRect() {
-      return { top };
+      return {
+        top,
+        bottom: bottom ?? top + height,
+        height
+      };
     }
   };
 }
@@ -72,5 +77,31 @@ describe('previewScrollSync', () => {
     ]);
 
     expect(sourceLine).toBe(21);
+  });
+
+  test('maps the bottom visible position inside a multi-line preview block back to the corresponding source line', () => {
+    const anchor = createAnchorElement({ startLine: 20, endLine: 23, top: 90, bottom: 210 });
+    const root = createRootElement({ top: 40, bottom: 170, anchors: [anchor] });
+
+    const sourceLine = getBottomVisiblePreviewSourceLine(root, [
+      {
+        startLine: 20,
+        endLine: 23,
+        span: 4,
+        el: anchor
+      }
+    ]);
+
+    expect(sourceLine).toBe(22);
+  });
+
+  test('prefers the closest preceding anchor when the preview bottom extends past the last anchored block', () => {
+    const anchor = createAnchorElement({ startLine: 90, endLine: 90, top: 200, bottom: 240 });
+    const laterAnchor = createAnchorElement({ startLine: 95, endLine: 95, top: 280, bottom: 320 });
+    const root = createRootElement({ top: 120, bottom: 260, anchors: [anchor, laterAnchor] });
+
+    const sourceLine = getBottomVisiblePreviewSourceLine(root, buildPreviewLineAnchors(root));
+
+    expect(sourceLine).toBe(90);
   });
 });
