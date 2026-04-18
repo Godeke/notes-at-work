@@ -40,6 +40,7 @@ class SearchManager {
           path: document.path,
           title: document.title,
           snippet: this.buildSnippet(document, analysis, ranking),
+          jumpTarget: this.buildJumpTarget(document, ranking),
           matchType: ranking.matchType,
           noteType: document.noteType || 'mixed',
           usedEnrichment: !!ranking.usedEnrichment,
@@ -565,6 +566,105 @@ class SearchManager {
     const prefix = start > 0 ? '...' : '';
     const suffix = end < fallback.length ? '...' : '';
     return `${prefix}${fallback.slice(start, end).trim()}${suffix}`;
+  }
+
+  clampJumpOffset(value, fallback = 0) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : fallback;
+  }
+
+  buildEntryJumpTarget(type, entry, matchText = '') {
+    if (!entry) return null;
+
+    const text = String(entry.text || '');
+    const lowerText = text.toLowerCase();
+    const baseStart = this.clampJumpOffset(entry.contentStart, this.clampJumpOffset(entry.start, 0));
+    const defaultEnd = this.clampJumpOffset(entry.contentEnd, baseStart);
+    let start = baseStart;
+    let end = defaultEnd >= start ? defaultEnd : start;
+
+    if (matchText && lowerText.includes(matchText)) {
+      const localIndex = lowerText.indexOf(matchText);
+      start = baseStart + localIndex;
+      end = start + matchText.length;
+    }
+
+    return {
+      type,
+      line: this.clampJumpOffset(entry.line, 0),
+      lineEnd: this.clampJumpOffset(entry.lineEnd, this.clampJumpOffset(entry.line, 0)),
+      start,
+      end,
+      anchorStart: this.clampJumpOffset(entry.start, start),
+      anchorEnd: this.clampJumpOffset(entry.end, end),
+      text
+    };
+  }
+
+  findBestMatchingEntry(entries, matchText = '') {
+    const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    if (!list.length) return null;
+    if (!matchText) return list[0];
+
+    const lowerMatch = String(matchText || '').toLowerCase();
+    return list.find((entry) => {
+      const text = String(entry.text || entry.slug || '').toLowerCase();
+      return text.includes(lowerMatch);
+    }) || list[0];
+  }
+
+  buildJumpTarget(document, ranking = {}) {
+    if (!document || !ranking) return null;
+
+    const matchType = String(ranking.matchType || 'body');
+    const matchText = String(ranking.matchValue || ranking.matchTerm || '').toLowerCase();
+    const fieldEntries = {
+      heading: document.headingEntries,
+      task: document.taskEntries,
+      link: document.linkEntries,
+      command: document.commandEntries,
+      code: document.codeBlockEntries,
+      body: document.bodyEntries
+    };
+
+    if (matchType === 'title') {
+      return {
+        type: 'title',
+        line: 0,
+        lineEnd: 0,
+        start: 0,
+        end: 0,
+        anchorStart: 0,
+        anchorEnd: 0,
+        text: String(document.title || '')
+      };
+    }
+
+    if (fieldEntries[matchType]) {
+      return this.buildEntryJumpTarget(
+        matchType,
+        this.findBestMatchingEntry(fieldEntries[matchType], matchText),
+        matchText
+      );
+    }
+
+    if (matchType === 'identifier') {
+      const identifierSources = [
+        ['command', document.commandEntries],
+        ['code', document.codeBlockEntries],
+        ['heading', document.headingEntries],
+        ['link', document.linkEntries],
+        ['body', document.bodyEntries]
+      ];
+      for (const [type, entries] of identifierSources) {
+        const entry = this.findBestMatchingEntry(entries, matchText);
+        if (entry) {
+          return this.buildEntryJumpTarget(type, entry, matchText);
+        }
+      }
+    }
+
+    return null;
   }
 }
 

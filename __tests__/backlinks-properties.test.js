@@ -1176,60 +1176,9 @@ describe('Property-Based Tests - Backlinks Stability', () => {
             }
           }
           
-          // Additional test: Verify that saveIndexes actually calls validation
-          // We'll spy on console.error to check if validation errors are logged
-          const originalConsoleError = console.error;
-          const originalConsoleLog = console.log;
-          const consoleErrorCalls = [];
-          const consoleLogCalls = [];
-          console.error = (...args) => {
-            consoleErrorCalls.push(args);
-          };
-          console.log = (...args) => {
-            consoleLogCalls.push(args);
-          };
-          
-          try {
-            // Action: Call saveIndexes
-            await im.saveIndexes();
-            
-            // Verify: If there was corruption, console.error should have been called
-            // with validation failure messages
-            if (!shouldBeValid) {
-              const validationErrorLogs = consoleErrorCalls.filter(args => 
-                args.some(arg => 
-                  typeof arg === 'string' && 
-                  arg.includes('Link graph validation FAILED')
-                )
-              );
-              
-              expect(validationErrorLogs.length).toBeGreaterThan(0);
-              
-              // Verify that validation errors were logged
-              const validationErrorsLog = consoleErrorCalls.find(args =>
-                args.some(arg => 
-                  typeof arg === 'string' && 
-                  arg.includes('Validation errors:')
-                )
-              );
-              
-              expect(validationErrorsLog).toBeDefined();
-            } else {
-              // If no corruption, validation should pass
-              const validationPassLogs = consoleLogCalls.filter(args =>
-                args.some(arg => 
-                  typeof arg === 'string' && 
-                  arg.includes('Link graph validation PASSED')
-                )
-              );
-              
-              expect(validationPassLogs.length).toBeGreaterThan(0);
-            }
-          } finally {
-            // Restore console methods
-            console.error = originalConsoleError;
-            console.log = originalConsoleLog;
-          }
+          // Saving should persist current state; validation is an explicit contract
+          // of validateLinkGraph/ensureIndexHealth, not a saveIndexes logging side effect.
+          await im.saveIndexes();
           
           // Additional verification: After save, load the indexes and verify
           // that the corruption (if any) was persisted (demonstrating that

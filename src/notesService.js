@@ -2,6 +2,7 @@ const FileManager = require('./fileManager');
 const IndexManager = require('./indexManager');
 const SearchManager = require('./searchManager');
 const { SearchEnrichmentManager } = require('./searchEnrichmentManager');
+const RevisionStore = require('./revisionStore');
 const SlugManager = require('./slugManager');
 const fs = require('fs').promises;
 const path = require('path');
@@ -29,6 +30,7 @@ class NotesService {
       notes_directory: path.join(process.cwd(), 'data', 'notes'),
       indexes_directory: path.join(process.cwd(), 'data', 'indexes'),
       attachments_directory: path.join(process.cwd(), 'data', 'attachments'),
+      history_directory: null,
       collection_root: null,
       enable_content_hashing: false,
       enable_search_enrichment: false,
@@ -37,10 +39,17 @@ class NotesService {
     }, settings);
 
     this.collectionRoot = this.settings.collection_root || this.deriveCollectionRoot(this.settings.notes_directory);
+    this.settings.history_directory = this.settings.history_directory || this.deriveHistoryDirectory(
+      this.settings.notes_directory,
+      this.collectionRoot
+    );
 
     this.fileManager = new FileManager({
       notes_directory: this.settings.notes_directory,
       attachments_directory: this.settings.attachments_directory
+    });
+    this.revisionStore = new RevisionStore({
+      history_directory: this.settings.history_directory
     });
     
     this.indexManager = new IndexManager({
@@ -72,6 +81,17 @@ class NotesService {
       return path.dirname(path.dirname(normalized));
     }
     return path.dirname(normalized);
+  }
+
+  deriveHistoryDirectory(notesDirectory, collectionRoot) {
+    const normalized = path.normalize(notesDirectory);
+    if (
+      path.basename(normalized) === 'notes' &&
+      path.basename(path.dirname(normalized)) === 'data'
+    ) {
+      return path.join(path.dirname(normalized), 'history');
+    }
+    return path.join(collectionRoot || path.dirname(normalized), 'data', 'history');
   }
 
   toCollectionRelative(filePath) {
@@ -412,6 +432,107 @@ class NotesService {
     return await this.fileManager.readNote(fullPath);
   }
 
+  async readRawNoteSnapshot(relPath) {
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const raw = await this.fileManager.readRawNote(fullPath);
+    const parsed = this.fileManager.parseNote(raw);
+    return {
+      relPath: this.toCollectionRelative(fullPath),
+      fullPath,
+      raw,
+      metadata: parsed.metadata || {},
+      content: parsed.content || ''
+    };
+  }
+
+  async createRevisionSnapshot(relPath, options = {}) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks is a derived page and has no revision history');
+    }
+
+    const snapshot = await this.readRawNoteSnapshot(relPath);
+    return this.revisionStore.createRevision(snapshot.relPath, snapshot, options);
+  }
+
+  async listNoteHistory(relPath) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      return [];
+    }
+    const normalizedRelPath = path.isAbsolute(relPath)
+      ? this.toCollectionRelative(relPath)
+      : relPath;
+    return this.revisionStore.listRevisions(normalizedRelPath);
+  }
+
+  async readNoteRevision(relPath, revisionId) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks is a derived page and has no revision history');
+    }
+    const normalizedRelPath = path.isAbsolute(relPath)
+      ? this.toCollectionRelative(relPath)
+      : relPath;
+    return this.revisionStore.readRevision(normalizedRelPath, revisionId);
+  }
+
+  async restoreNoteRevision(relPath, revisionId) {
+    if (this.isVirtualIncompleteTasksPath(relPath)) {
+      throw new Error('Incomplete Tasks is a derived page and cannot be restored');
+    }
+
+    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const normalizedRelPath = this.toCollectionRelative(fullPath);
+    const revision = await this.revisionStore.readRevision(normalizedRelPath, revisionId);
+    const currentSnapshot = await this.readRawNoteSnapshot(normalizedRelPath);
+
+    if (String(currentSnapshot.raw || '') !== String(revision.raw || '')) {
+      await this.revisionStore.createRevision(normalizedRelPath, currentSnapshot, {
+        reason: 'restore-backup'
+      });
+    }
+
+    await this.fileManager.updateNoteMetadata(
+      fullPath,
+      { ...(revision.metadata || {}) },
+      revision.content || ''
+    );
+
+    const { metadata, content } = await this.fileManager.readNote(fullPath);
+    const stat = await this.getFileStat(fullPath);
+    this.indexManager.updateNoteTokensAndLinks(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      content,
+      stat,
+      metadata
+    );
+    await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(
+      fullPath,
+      metadata.title || path.basename(fullPath, '.md'),
+      content,
+      metadata,
+      'restore'
+    );
+
+    return {
+      ok: true,
+      currentPath: normalizedRelPath,
+      revisionId,
+      restoredRevision: {
+        revisionId: revision.revisionId,
+        createdAt: revision.createdAt,
+        reason: revision.reason || 'update',
+        title: revision.title || metadata.title || path.basename(fullPath, '.md'),
+        preview: revision.preview || ''
+      },
+      note: {
+        metadata,
+        content
+      },
+      linkStats: this.indexManager.getLinkStats()
+    };
+  }
+
   /**
    * Create a new note with automatic slug generation
    */
@@ -511,9 +632,18 @@ class NotesService {
     }
     // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const normalizedRelPath = this.toCollectionRelative(fullPath);
     const slug = path.basename(fullPath, '.md');
     
     console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
+
+    const existingSnapshot = await this.readRawNoteSnapshot(normalizedRelPath);
+    const contentChanged = String(existingSnapshot.content || '') !== String(bodyContent || '');
+    if (contentChanged) {
+      await this.revisionStore.createRevision(normalizedRelPath, existingSnapshot, {
+        reason: 'update'
+      });
+    }
     
     // Update the file
     await this.fileManager.updateNote(fullPath, bodyContent);
@@ -585,7 +715,7 @@ class NotesService {
     
     return {
       ok: true,
-      currentPath: this.toCollectionRelative(fullPath),
+      currentPath: normalizedRelPath,
       linkStats: finalLinkStats
     };
   }

@@ -18,6 +18,7 @@ describe('NotesService Integration Tests', () => {
   const notesDir = path.join(testBase, 'notes');
   const indexesDir = path.join(testBase, 'indexes');
   const attachmentsDir = path.join(testBase, 'attachments');
+  const historyDir = path.join(testBase, 'history');
   
   let service;
 
@@ -27,11 +28,13 @@ describe('NotesService Integration Tests', () => {
     await fs.mkdir(notesDir, { recursive: true });
     await fs.mkdir(indexesDir, { recursive: true });
     await fs.mkdir(attachmentsDir, { recursive: true });
+    await fs.mkdir(historyDir, { recursive: true });
     
     service = new NotesService({
       notes_directory: notesDir,
       indexes_directory: indexesDir,
-      attachments_directory: attachmentsDir
+      attachments_directory: attachmentsDir,
+      history_directory: historyDir
     });
     
     await service.initialize();
@@ -139,6 +142,53 @@ describe('NotesService Integration Tests', () => {
       expect(updated.metadata.created_at).toBeDefined();
       expect(updated.metadata.updated_at).not.toBe(original.metadata.updated_at);
       expect(new Date(updated.metadata.updated_at) > new Date(original.metadata.updated_at)).toBe(true);
+    });
+
+    test('stores revisions only when note content actually changes', async () => {
+      const created = await service.createNote('History Test', 'Original content');
+
+      let history = await service.listNoteHistory(created.path);
+      expect(history).toEqual([]);
+
+      await service.updateNote(created.path, 'Updated content once');
+      history = await service.listNoteHistory(created.path);
+      expect(history).toHaveLength(1);
+      expect(history[0]).toEqual(
+        expect.objectContaining({
+          reason: 'update',
+          title: 'History Test'
+        })
+      );
+
+      const revision = await service.readNoteRevision(created.path, history[0].revisionId);
+      expect(revision.content).toContain('Original content');
+
+      await service.updateNote(created.path, 'Updated content once');
+      history = await service.listNoteHistory(created.path);
+      expect(history).toHaveLength(1);
+    });
+
+    test('restores a prior revision and snapshots the pre-restore state', async () => {
+      const created = await service.createNote('Restore Test', 'Version one');
+      await service.updateNote(created.path, 'Version two');
+      await service.updateNote(created.path, 'Version three');
+
+      const historyBeforeRestore = await service.listNoteHistory(created.path);
+      expect(historyBeforeRestore).toHaveLength(2);
+
+      const oldestRevision = historyBeforeRestore[historyBeforeRestore.length - 1];
+      const restored = await service.restoreNoteRevision(created.path, oldestRevision.revisionId);
+      expect(restored.ok).toBe(true);
+
+      const note = await service.readNote(created.path);
+      expect(note.content).toContain('Version one');
+
+      const historyAfterRestore = await service.listNoteHistory(created.path);
+      expect(historyAfterRestore).toHaveLength(3);
+      expect(historyAfterRestore[0].reason).toBe('restore-backup');
+
+      const backupRevision = await service.readNoteRevision(created.path, historyAfterRestore[0].revisionId);
+      expect(backupRevision.content).toContain('Version three');
     });
 
     test('builds and updates the virtual incomplete tasks note', async () => {
@@ -710,23 +760,6 @@ describe('NotesService Integration Tests', () => {
       expect(result.linkStats['note-a'].inboundFrom).toContain('note-b');
     });
 
-    test('updateNote logs validation results', async () => {
-      const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
-      
-      // Spy on console.log to verify logging
-      const consoleSpy = jest.spyOn(console, 'log');
-      
-      await service.updateNote(noteA.path, 'Updated content.');
-      
-      // Should log validation result
-      expect(consoleSpy).toHaveBeenCalledWith(
-        expect.stringContaining('LinkStats validation result:'),
-        expect.any(Object)
-      );
-      
-      consoleSpy.mockRestore();
-    });
-
     test('updateNote attempts recovery when validation fails', async () => {
       const noteA = await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
       
@@ -967,7 +1000,7 @@ describe('NotesService Integration Tests', () => {
   });
 
   describe('Initialize Validation and Repair', () => {
-    test('initialize validates indexes after loading', async () => {
+    test('initialize returns a healthy status result for a valid graph', async () => {
       // Create notes with links
       await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
       await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
@@ -979,209 +1012,154 @@ describe('NotesService Integration Tests', () => {
       const newService = new NotesService({
         notes_directory: notesDir,
         indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
+        attachments_directory: attachmentsDir,
+        history_directory: historyDir
       });
-      
-      // Spy on console.log to verify validation logging
-      const consoleSpy = jest.spyOn(console, 'log');
-      
-      await newService.initialize();
-      
-      // Should log validation result
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Link graph validation after loading:',
+
+      const result = await newService.initialize();
+
+      expect(result).toEqual(
         expect.objectContaining({
-          valid: expect.any(Boolean),
-          errors: expect.any(Array)
+          ok: true,
+          valid: true,
+          rebuilt: false
         })
       );
-      
-      // Should log that validation passed
-      expect(consoleSpy).toHaveBeenCalledWith('NOTES-SERVICE: Link graph validation passed');
-      
-      consoleSpy.mockRestore();
     });
 
-    test('initialize attempts repair when validation fails', async () => {
-      // Create notes with links
-      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
-      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
-      
-      // Save indexes
-      await service.indexManager.saveIndexes();
-      
-      // Create a new service instance
+    test('ensureIndexHealth uses targeted repair first and persists changed repairs', async () => {
+      const validateSpy = jest.spyOn(service.indexManager, 'validateLinkGraph')
+        .mockReturnValueOnce({ valid: false, errors: ['broken'], warnings: [] })
+        .mockReturnValueOnce({ valid: true, errors: [], warnings: [] });
+      const repairSpy = jest.spyOn(service.indexManager, 'repairLinkGraphFromValidation')
+        .mockResolvedValue({
+          changed: true,
+          repairedSources: 1,
+          duplicateBackTargets: [],
+          removedDanglingSources: []
+        });
+      const saveSpy = jest.spyOn(service.indexManager, 'saveIndexes').mockResolvedValue(undefined);
+      const rebuildSpy = jest.spyOn(service, 'rebuildIndexes').mockResolvedValue(undefined);
+
+      const result = await service.ensureIndexHealth({ allowFullRebuild: true });
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: true,
+          valid: true,
+          repaired: true,
+          rebuilt: false,
+          changed: true
+        })
+      );
+      expect(repairSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          valid: false,
+          errors: ['broken']
+        })
+      );
+      expect(saveSpy).toHaveBeenCalled();
+      expect(rebuildSpy).not.toHaveBeenCalled();
+
+      validateSpy.mockRestore();
+      repairSpy.mockRestore();
+      saveSpy.mockRestore();
+      rebuildSpy.mockRestore();
+    });
+
+    test('ensureIndexHealth falls back to full rebuild only when targeted repair is insufficient', async () => {
+      const validateSpy = jest.spyOn(service.indexManager, 'validateLinkGraph')
+        .mockReturnValueOnce({ valid: false, errors: ['broken'], warnings: [] })
+        .mockReturnValueOnce({ valid: false, errors: ['still broken'], warnings: [] })
+        .mockReturnValueOnce({ valid: true, errors: [], warnings: [] });
+      const repairSpy = jest.spyOn(service.indexManager, 'repairLinkGraphFromValidation')
+        .mockResolvedValue({
+          changed: false,
+          repairedSources: 0,
+          duplicateBackTargets: [],
+          removedDanglingSources: []
+        });
+      const rebuildSpy = jest.spyOn(service, 'rebuildIndexes').mockResolvedValue(undefined);
+
+      const result = await service.ensureIndexHealth({ allowFullRebuild: true });
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: true,
+          valid: true,
+          rebuilt: true
+        })
+      );
+      expect(repairSpy).toHaveBeenCalled();
+      expect(rebuildSpy).toHaveBeenCalled();
+
+      validateSpy.mockRestore();
+      repairSpy.mockRestore();
+      rebuildSpy.mockRestore();
+    });
+
+    test('ensureIndexHealth returns invalid without rebuild when full rebuild is disabled', async () => {
+      const validateSpy = jest.spyOn(service.indexManager, 'validateLinkGraph')
+        .mockReturnValueOnce({ valid: false, errors: ['broken'], warnings: [] })
+        .mockReturnValueOnce({ valid: false, errors: ['still broken'], warnings: [] });
+      const repairSpy = jest.spyOn(service.indexManager, 'repairLinkGraphFromValidation')
+        .mockResolvedValue({
+          changed: false,
+          repairedSources: 0,
+          duplicateBackTargets: [],
+          removedDanglingSources: []
+        });
+      const rebuildSpy = jest.spyOn(service, 'rebuildIndexes').mockResolvedValue(undefined);
+
+      const result = await service.ensureIndexHealth({ allowFullRebuild: false });
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: false,
+          valid: false,
+          rebuilt: false
+        })
+      );
+      expect(repairSpy).toHaveBeenCalled();
+      expect(rebuildSpy).not.toHaveBeenCalled();
+
+      validateSpy.mockRestore();
+      repairSpy.mockRestore();
+      rebuildSpy.mockRestore();
+    });
+
+    test('initialize persists structural repairs reported by loadIndexes', async () => {
       const newService = new NotesService({
         notes_directory: notesDir,
         indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
+        attachments_directory: attachmentsDir,
+        history_directory: historyDir
       });
-      
-      // Mock validateLinkGraph BEFORE calling initialize
-      // This ensures the mock is in place when loadIndexes calls it
-      const originalValidate = newService.indexManager.validateLinkGraph.bind(newService.indexManager);
-      let callCount = 0;
-      newService.indexManager.validateLinkGraph = jest.fn(() => {
-        callCount++;
-        if (callCount === 1 || callCount === 2) {
-          // First two calls (after loading in IndexManager and NotesService) - return failure
-          return {
-            valid: false,
-            errors: ['Simulated corruption in loaded indexes']
-          };
-        } else {
-          // Third call (after rebuild) - use real validation
-          return originalValidate();
-        }
+      const loadSpy = jest.spyOn(newService.indexManager, 'loadIndexes').mockResolvedValue({
+        repairedFastBacklinks: true,
+        repairedSearchIndexes: false
       });
-      
-      // Spy on console to verify repair attempt
-      const consoleSpy = jest.spyOn(console, 'log');
-      const consoleErrorSpy = jest.spyOn(console, 'error');
-      
-      await newService.initialize();
-      
-      // Should log validation failure (check for the message, not exact call order)
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Link graph validation FAILED after loading indexes')
-      );
-      
-      // Should log repair attempt
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
-      );
-      
-      // Should log successful repair
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Repair successful, indexes rebuilt and validated'
-      );
-      
-      // Verify indexes were rebuilt (called multiple times: after load in IndexManager, after load in NotesService, after rebuild)
-      expect(newService.indexManager.validateLinkGraph).toHaveBeenCalled();
-      
-      consoleSpy.mockRestore();
-      consoleErrorSpy.mockRestore();
-      newService.indexManager.validateLinkGraph = originalValidate;
-    });
+      const saveSpy = jest.spyOn(newService.indexManager, 'saveIndexes').mockResolvedValue(undefined);
+      const healthSpy = jest.spyOn(newService, 'ensureIndexHealth').mockResolvedValue({
+        ok: true,
+        valid: true,
+        rebuilt: false
+      });
 
-    test('initialize logs error when repair fails', async () => {
-      // Create notes
-      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
-      await service.indexManager.saveIndexes();
-      
-      // Create a new service instance
-      const newService = new NotesService({
-        notes_directory: notesDir,
-        indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
-      });
-      
-      // Mock validateLinkGraph to always fail
-      newService.indexManager.validateLinkGraph = jest.fn().mockReturnValue({
-        valid: false,
-        errors: ['Persistent corruption']
-      });
-      
-      // Mock rebuildIndexes to fail
-      newService.indexManager.rebuildIndexes = jest.fn().mockRejectedValue(
-        new Error('Rebuild failed')
-      );
-      
-      const consoleSpy = jest.spyOn(console, 'log');
-      const consoleErrorSpy = jest.spyOn(console, 'error');
-      
-      await newService.initialize();
-      
-      // Should log validation failure
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
-      );
-      
-      // Should log repair attempt
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
-      );
-      
-      // Should log repair failure
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Repair attempt failed with error:',
-        expect.any(Error)
-      );
-      
-      consoleSpy.mockRestore();
-      consoleErrorSpy.mockRestore();
-    });
+      const result = await newService.initialize();
 
-    test('initialize logs error when validation still fails after rebuild', async () => {
-      // Create notes
-      await service.createNoteWithSlug('Note A', 'note-a', 'Content.');
-      await service.indexManager.saveIndexes();
-      
-      // Create a new service instance
-      const newService = new NotesService({
-        notes_directory: notesDir,
-        indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
-      });
-      
-      // Mock validateLinkGraph to always fail
-      newService.indexManager.validateLinkGraph = jest.fn().mockReturnValue({
-        valid: false,
-        errors: ['Persistent corruption that rebuild cannot fix']
-      });
-      
-      // Mock rebuildIndexes to succeed (but validation still fails)
-      newService.indexManager.rebuildIndexes = jest.fn().mockResolvedValue(undefined);
-      
-      const consoleSpy = jest.spyOn(console, 'log');
-      const consoleErrorSpy = jest.spyOn(console, 'error');
-      
-      await newService.initialize();
-      
-      // Should log validation failure after loading
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
+      expect(saveSpy).toHaveBeenCalled();
+      expect(healthSpy).toHaveBeenCalledWith({ allowFullRebuild: true });
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: true,
+          valid: true
+        })
       );
-      
-      // Should log repair attempt
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
-      );
-      
-      // Should log that validation still fails after rebuild
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Repair failed, validation still failing after rebuild:',
-        ['Persistent corruption that rebuild cannot fix']
-      );
-      
-      consoleSpy.mockRestore();
-      consoleErrorSpy.mockRestore();
-    });
 
-    test('initialize persists structural repairs to disk', async () => {
-      // Create notes with links
-      await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
-      await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
-      
-      // Save indexes
-      await service.indexManager.saveIndexes();
-      
-      // Create a new service instance
-      const newService = new NotesService({
-        notes_directory: notesDir,
-        indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
-      });
-      
-      // Spy on saveIndexes to verify it's called
-      const saveIndexesSpy = jest.spyOn(newService.indexManager, 'saveIndexes');
-      
-      await newService.initialize();
-      
-      // Should save indexes after initialization (to persist any repairs)
-      expect(saveIndexesSpy).toHaveBeenCalled();
-      
-      saveIndexesSpy.mockRestore();
+      loadSpy.mockRestore();
+      saveSpy.mockRestore();
+      healthSpy.mockRestore();
     });
 
     test('initialize handles empty indexes gracefully', async () => {
@@ -1189,22 +1167,21 @@ describe('NotesService Integration Tests', () => {
       const emptyService = new NotesService({
         notes_directory: notesDir,
         indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
+        attachments_directory: attachmentsDir,
+        history_directory: historyDir
       });
-      
-      const consoleSpy = jest.spyOn(console, 'log');
-      
-      await emptyService.initialize();
-      
-      // Should validate successfully (empty graph is valid)
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Link graph validation passed'
+
+      const result = await emptyService.initialize();
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: true,
+          valid: true
+        })
       );
-      
-      consoleSpy.mockRestore();
     });
 
-    test('initialize validates and repairs corrupted link graph', async () => {
+    test('initialize repairs a corrupted persisted link graph to a valid state', async () => {
       // Create notes with links
       await service.createNoteWithSlug('Note A', 'note-a', 'Content for note A.');
       await service.createNoteWithSlug('Note B', 'note-b', 'Links to [[note-a]].');
@@ -1217,36 +1194,23 @@ describe('NotesService Integration Tests', () => {
       const newService = new NotesService({
         notes_directory: notesDir,
         indexes_directory: indexesDir,
-        attachments_directory: attachmentsDir
+        attachments_directory: attachmentsDir,
+        history_directory: historyDir
       });
-      
-      const consoleSpy = jest.spyOn(console, 'log');
-      const consoleErrorSpy = jest.spyOn(console, 'error');
-      
-      await newService.initialize();
-      
-      // Should detect corruption
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Link graph validation FAILED after loading indexes'
-      );
-      
-      // Should attempt repair
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Attempting to repair by rebuilding indexes...'
-      );
-      
-      // Should succeed in repair
-      expect(consoleSpy).toHaveBeenCalledWith(
-        'NOTES-SERVICE: Repair successful, indexes rebuilt and validated'
+
+      const result = await newService.initialize();
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          ok: true,
+          valid: true
+        })
       );
       
       // Verify the link graph is now correct
       const linkStats = newService.getLinkStats();
       expect(linkStats['note-a'].inbound).toBe(1);
       expect(linkStats['note-a'].inboundFrom).toContain('note-b');
-      
-      consoleSpy.mockRestore();
-      consoleErrorSpy.mockRestore();
     });
   });
 });

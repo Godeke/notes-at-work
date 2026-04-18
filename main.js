@@ -758,6 +758,18 @@ ipcMain.handle('read-note', async (e, relPath) => {
   return await notesService.readNote(relPath);
 });
 
+ipcMain.handle('list-note-history', async (e, relPath) => {
+  return await notesService.listNoteHistory(relPath);
+});
+
+ipcMain.handle('read-note-revision', async (e, relPath, revisionId) => {
+  return await notesService.readNoteRevision(relPath, revisionId);
+});
+
+ipcMain.handle('restore-note-revision', async (e, relPath, revisionId) => {
+  return await notesService.restoreNoteRevision(relPath, revisionId);
+});
+
 ipcMain.handle('create-note', async (e, title, content = '') => {
   return await notesService.createNote(title, content);
 });

@@ -2,6 +2,30 @@ const fs = require('fs').promises;
 const path = require('path');
 const { test, expect } = require('./fixtures');
 
+async function attachRendererDebugContext(page, testInfo, label = 'renderer-debug') {
+  const [debugLogs, uiState] = await Promise.all([
+    page.evaluate(() => window.api.uiGetDebugLogs(120)),
+    page.evaluate(() => window.api.uiGetState())
+  ]);
+
+  const body = JSON.stringify({
+    debugLogs,
+    uiState
+  }, null, 2);
+
+  const attachmentPath = testInfo.outputPath(`${label}.json`);
+  await fs.writeFile(attachmentPath, body, 'utf8');
+  await testInfo.attach(`${label}.json`, {
+    path: attachmentPath,
+    contentType: 'application/json'
+  });
+}
+
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  await attachRendererDebugContext(page, testInfo, 'renderer-debug-on-failure');
+});
+
 test('save-note persists changes to the isolated test collection', async ({ page, appContext, createNote, readCollectionNote }) => {
   const collectionInfo = await page.evaluate(() => window.api.getCurrentCollection());
   expect(collectionInfo.path).toBe(appContext.collectionRoot);
@@ -63,7 +87,7 @@ test('rename-note updates the file path and note metadata', async ({ page, appCo
   expect(slugs).not.toContain('deploy-scratchpad');
 });
 
-test('ui autosave updates the note and index in a fresh test collection', async ({ page, createNote, readCollectionNote }) => {
+test('ui autosave updates the note and index in a fresh test collection', async ({ page, createNote, readCollectionNote }, testInfo) => {
   const created = await createNote('Cluster Checklist', '# Cluster Checklist\n\n- [ ] Verify ingress\n');
 
   const openResult = await page.evaluate(() => window.api.uiOpenNote('cluster-checklist'));
@@ -79,7 +103,12 @@ test('ui autosave updates the note and index in a fresh test collection', async 
   expect(autosaveResult.finalStatus).toBe('Saved');
 
   const uiState = await page.evaluate(() => window.api.uiGetState());
-  expect(uiState.currentPath).toBe(created.path);
+  try {
+    expect(uiState.currentPath).toBe(created.path);
+  } catch (error) {
+    await attachRendererDebugContext(page, testInfo, 'ui-autosave-current-path-failure');
+    throw error;
+  }
   expect(uiState.editorContent).toContain('Review kubectl context');
 
   const saved = await readCollectionNote(created.path);
@@ -197,7 +226,7 @@ test('global search highlights matched terms in the title and snippet', async ({
   await expect(resultButton.locator('.search-result-snippet .search-result-highlight').first()).toHaveText(/routing/i);
 });
 
-test('ctrl+n selects the new note and places it at the top of the unpinned sidebar notes', async ({ page, createNote }) => {
+test('ctrl+n selects the new note and places it at the top of the unpinned sidebar notes', async ({ page, createNote }, testInfo) => {
   await createNote('Older Working Note', '# Older Working Note\n\nExisting content.\n');
 
   await page.keyboard.press('Control+N');
@@ -205,7 +234,12 @@ test('ctrl+n selects the new note and places it at the top of the unpinned sideb
   await page.locator('#newNoteInput').fill('Newest Note');
   await page.locator('#newNoteConfirmBtn').click();
 
-  await expect(page.locator('#noteTitle')).toHaveText('Newest Note');
+  try {
+    await expect(page.locator('#noteTitle')).toHaveText('Newest Note');
+  } catch (error) {
+    await attachRendererDebugContext(page, testInfo, 'ctrl-n-note-selection-failure');
+    throw error;
+  }
   await expect.poll(async () => {
     return page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll('#noteList .note-open-btn'));

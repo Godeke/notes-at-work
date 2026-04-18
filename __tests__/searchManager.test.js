@@ -1,4 +1,5 @@
 const SearchManager = require('../src/searchManager');
+const { buildSearchDocument } = require('../src/searchDocumentBuilder');
 
 describe('SearchManager', () => {
   test('matches terms across title and body without rereading files', async () => {
@@ -39,6 +40,82 @@ describe('SearchManager', () => {
     const result = await searchManager.search('alpha deadlines');
     expect(result.results).toHaveLength(1);
     expect(result.results[0].path).toBe('notes/project-alpha.md');
+  });
+
+  test('returns a structured jump target for command matches', async () => {
+    const notePath = 'notes/deploy-command.md';
+    const document = buildSearchDocument({
+      notePath,
+      collectionRoot: 'notes',
+      title: 'Deploy Command',
+      content: [
+        '# Runbook',
+        '',
+        '$ sf deploy metadata --target-org prod',
+        '',
+        'Confirm the production validation run.'
+      ].join('\n')
+    });
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        'deploy-command': document
+      },
+      searchPostings: {
+        command: {
+          deploy: ['deploy-command.md'],
+          metadata: ['deploy-command.md']
+        },
+        identifier: {
+          '--target-org': ['deploy-command.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('--target-org');
+    expect(result.results[0].jumpTarget).toEqual(
+      expect.objectContaining({
+        type: 'command',
+        line: 2,
+        text: '$ sf deploy metadata --target-org prod'
+      })
+    );
+    expect(result.results[0].jumpTarget.start).toBeLessThan(result.results[0].jumpTarget.end);
+  });
+
+  test('returns a structured jump target for prose body matches', async () => {
+    const notePath = 'notes/release-plan.md';
+    const document = buildSearchDocument({
+      notePath,
+      collectionRoot: 'notes',
+      title: 'Release Plan',
+      content: [
+        '# Timeline',
+        '',
+        'The release timeline depends on customer communication.',
+        'Keep the rollout schedule visible to support teams.'
+      ].join('\n')
+    });
+    const searchManager = new SearchManager({
+      searchDocuments: {
+        'release-plan': document
+      },
+      searchPostings: {
+        body: {
+          rollout: ['release-plan.md'],
+          schedule: ['release-plan.md']
+        }
+      }
+    }, {});
+
+    const result = await searchManager.search('rollout schedule');
+    expect(result.results[0].jumpTarget).toEqual(
+      expect.objectContaining({
+        type: 'body',
+        line: 2,
+        lineEnd: 3
+      })
+    );
+    expect(result.results[0].jumpTarget.start).toBeLessThan(result.results[0].jumpTarget.end);
   });
 
   test('ranks command exact matches ahead of body-only prose matches', async () => {

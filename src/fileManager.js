@@ -22,6 +22,31 @@ class FileManager {
     }).trimEnd();
   }
 
+  serializeNote(metadata = {}, content = '') {
+    const frontLines = this.serializeFrontmatter(metadata);
+    const finalContent = content || '';
+    return `---\n${frontLines}\n---\n${finalContent}`;
+  }
+
+  parseNote(raw) {
+    const source = String(raw || '');
+    let metadata = {};
+    let content = source;
+    if (source.startsWith('---')) {
+      const end = source.indexOf('\n---', 3);
+      if (end !== -1) {
+        const yamlText = source.substring(3, end + 1);
+        try {
+          metadata = yaml.load(yamlText) || {};
+          content = source.substring(end + 5);
+        } catch (e) {
+          metadata = {};
+        }
+      }
+    }
+    return { metadata, content };
+  }
+
   isRetryableReplaceError(error) {
     return ['EPERM', 'EBUSY', 'EACCES'].includes(error?.code);
   }
@@ -84,14 +109,13 @@ class FileManager {
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const frontmatter = this.serializeFrontmatter({
+    const metadata = {
       title,
       created_at: now,
       updated_at: now
-    });
-    const front = `---\n${frontmatter}\n---\n`;
+    };
     const finalContent = content.trim() ? content.trim() : '';
-    await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), { encoding: 'utf8' });
+    await fs.writeFile(filepath, this.serializeNote(metadata, finalContent ? `\n${finalContent}` : ''), { encoding: 'utf8' });
     return filepath;
   }
 
@@ -100,35 +124,23 @@ class FileManager {
     const filename = `${slug}.md`;
     const filepath = path.join(this.settings.notes_directory, filename);
     const now = new Date().toISOString();
-    const frontmatter = this.serializeFrontmatter({
+    const metadata = {
       title,
       created_at: now,
       updated_at: now
-    });
-    const front = `---\n${frontmatter}\n---\n`;
+    };
     const finalContent = content.trim() ? content.trim() : '';
-    await fs.writeFile(filepath, front + (finalContent ? '\n' + finalContent : ''), 'utf8');
+    await fs.writeFile(filepath, this.serializeNote(metadata, finalContent ? `\n${finalContent}` : ''), 'utf8');
     return filepath;
   }
 
   async readNote(filepath) {
-    const raw = await fs.readFile(filepath, 'utf8');
-    // naive YAML frontmatter parse (if present)
-    let metadata = {};
-    let content = raw;
-    if (raw.startsWith('---')) {
-      const end = raw.indexOf('\n---', 3);
-      if (end !== -1) {
-        const yamlText = raw.substring(3, end + 1);
-        try {
-          metadata = yaml.load(yamlText) || {};
-          content = raw.substring(end + 5);
-        } catch (e) {
-          metadata = {};
-        }
-      }
-    }
-    return { metadata, content };
+    const raw = await this.readRawNote(filepath);
+    return this.parseNote(raw);
+  }
+
+  async readRawNote(filepath) {
+    return fs.readFile(filepath, 'utf8');
   }
 
   async updateNote(filepath, newContent) {
@@ -140,19 +152,13 @@ class FileManager {
       metadata = existing.metadata || metadata;
     } catch (e) { /* file may not exist */ }
     metadata.updated_at = new Date().toISOString();
-    const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = newContent; // Don't trim trailing spaces
-    // Ensure exactly one newline between frontmatter and content, regardless of whether content starts with newline
-    const full = `---\n${frontLines}\n---\n${finalContent || ''}`;
-    await this.writeFileSafely(filepath, full);
+    await this.writeFileSafely(filepath, this.serializeNote(metadata, finalContent));
   }
 
   async updateNoteMetadata(filepath, metadata, content) {
     metadata.updated_at = new Date().toISOString();
-    const frontLines = this.serializeFrontmatter(metadata);
-    const finalContent = content || '';
-    const full = `---\n${frontLines}\n---\n${finalContent}`;
-    await this.writeFileSafely(filepath, full);
+    await this.writeFileSafely(filepath, this.serializeNote(metadata, content || ''));
   }
 
   async createNoteFromMetadata(filepath, metadata, content) {
@@ -161,11 +167,13 @@ class FileManager {
     if (!metadata.created_at) {
       metadata.created_at = metadata.updated_at;
     }
-    const frontLines = this.serializeFrontmatter(metadata);
     const finalContent = content || '';
-    const full = `---\n${frontLines}\n---\n${finalContent}`;
-    await fs.writeFile(filepath, full, 'utf8');
+    await fs.writeFile(filepath, this.serializeNote(metadata, finalContent), 'utf8');
     return filepath;
+  }
+
+  async writeRawNote(filepath, rawContent) {
+    await this.writeFileSafely(filepath, String(rawContent || ''));
   }
 
   async moveAttachments(oldSlug, newSlug) {

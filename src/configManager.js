@@ -276,10 +276,12 @@ class ConfigManager {
     const notesDir = path.join(folderPath, 'data', 'notes');
     const indexesDir = path.join(folderPath, 'data', 'indexes');
     const attachmentsDir = path.join(folderPath, 'data', 'attachments');
+    const historyDir = path.join(folderPath, 'data', 'history');
 
     await fs.mkdir(notesDir, { recursive: true });
     await fs.mkdir(indexesDir, { recursive: true });
     await fs.mkdir(attachmentsDir, { recursive: true });
+    await fs.mkdir(historyDir, { recursive: true });
 
     // If there are .md files in root, move them to notes folder
     if (validation.hasRootNotes) {
@@ -297,7 +299,8 @@ class ConfigManager {
       initialized: true,
       notesPath: notesDir,
       indexesPath: indexesDir,
-      attachmentsPath: attachmentsDir
+      attachmentsPath: attachmentsDir,
+      historyPath: historyDir
     };
   }
 
@@ -322,6 +325,7 @@ class ConfigManager {
       notes_directory: notesDirectory,
       indexes_directory: path.join(collectionPath, 'data', 'indexes'),
       attachments_directory: path.join(collectionPath, 'data', 'attachments'),
+      history_directory: path.join(collectionPath, 'data', 'history'),
       collection_root: collectionPath
     };
   }

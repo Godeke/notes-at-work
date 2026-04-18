@@ -1058,6 +1058,30 @@ window.addEventListener('DOMContentLoaded', () => {
     if (TRACE_MODE) log(msg);
   }
 
+  function collectNoteListSnapshot(limit = 5) {
+    if (!noteListEl) return [];
+    return Array.from(noteListEl.querySelectorAll('.note-open-btn'))
+      .slice(0, limit)
+      .map((button) => ({
+        text: button.textContent ? button.textContent.trim() : '',
+        path: button.dataset.path || '',
+        selected: button.classList.contains('selected'),
+        pinned: button.classList.contains('pinned')
+      }));
+  }
+
+  function logNavigationState(label, extra = {}) {
+    console.log(`RENDERER: NAV ${label} ${JSON.stringify({
+      currentPath,
+      currentTitle: noteTitleEl ? noteTitleEl.textContent : '',
+      dirty,
+      stateRevision: stateRevisionController.current,
+      openRevision,
+      noteList: collectNoteListSnapshot(),
+      ...extra
+    })}`);
+  }
+
   function formatScrollNumber(value) {
     return Number.isFinite(value) ? Math.round(value) : 0;
   }
@@ -1472,10 +1496,21 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function loadNotes(options = {}){ // Populate note list using linkStats
     const revision = options.revision ?? beginStateRevision();
+    logNavigationState('loadNotes:start', {
+      revision,
+      requestedPath: options.preferredPath || null,
+      refreshOpenNote: options.refreshOpenNote === true
+    });
     try {
       if(!window.api){ log('window.api missing'); return; }
       const res = await window.api.listNotes();
-      if (!isActiveStateRevision(revision)) return null;
+      if (!isActiveStateRevision(revision)) {
+        logNavigationState('loadNotes:stale-after-listNotes', {
+          revision,
+          requestedPath: options.preferredPath || null
+        });
+        return null;
+      }
       const rawNotes = Array.isArray(res) ? res : (res.notes || []);
       syncPinnedNotesStore(rawNotes);
       const notes = sortNotesByRecentViews(rawNotes);
@@ -1487,26 +1522,56 @@ window.addEventListener('DOMContentLoaded', () => {
       updateGlobalSlugToPath(Object.fromEntries(notes.map(n => [n.slug, n.path])));
       renderNoteListWithBadges(notes);
       refreshBacklinksPanel();
+      logNavigationState('loadNotes:rendered', {
+        revision,
+        requestedPath: options.preferredPath || null,
+        notesCount: notes.length
+      });
 
       const requestedPath = options.preferredPath;
       if (requestedPath) {
         if (options.resetSidebarScroll !== false) {
           resetSidebarScroll();
         }
+        logNavigationState('loadNotes:open-requested', {
+          revision,
+          requestedPath
+        });
         await openNote(requestedPath, {
           revision,
-          focusEditor: options.focusEditor === true
+          focusEditor: options.focusEditor === true,
+          ...(options.openNoteOptions || {})
+        });
+        logNavigationState('loadNotes:open-requested-complete', {
+          revision,
+          requestedPath
         });
       } else if (options.refreshOpenNote && currentPath && !dirty) {
         if (Object.values(slugToPath).includes(currentPath)) {
+          logNavigationState('loadNotes:refresh-open-note', {
+            revision,
+            requestedPath: currentPath
+          });
           await openNote(currentPath, { revision });
         } else {
+          logNavigationState('loadNotes:refresh-open-note-clearing-missing', {
+            revision,
+            requestedPath: currentPath
+          });
           clearOpenNoteState();
         }
       } else if (currentPath && !Object.values(slugToPath).includes(currentPath)) {
+        logNavigationState('loadNotes:clear-missing-current', {
+          revision,
+          requestedPath: currentPath
+        });
         clearOpenNoteState();
       }
 
+      logNavigationState('loadNotes:complete', {
+        revision,
+        requestedPath: options.preferredPath || null
+      });
       return res;
     } catch(e){ log('loadNotes error: ' + e.message); }
     return null;
@@ -1885,6 +1950,14 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     const revision = options.revision ?? beginStateRevision();
     const myOpenRevision = ++openRevision;
+    logNavigationState('openNote:start', {
+      relPath,
+      revision,
+      myOpenRevision,
+      searchQuery: options.searchQuery || null,
+      jumpTarget: options.jumpTarget || null,
+      focusEditor: options.focusEditor === true
+    });
     try {
       trace(`openNote: loading ${relPath}`);
       const preserveEditorSelection =
@@ -1894,7 +1967,16 @@ window.addEventListener('DOMContentLoaded', () => {
         !options.searchQuery;
       const previousSelection = preserveEditorSelection ? captureEditorSelectionState() : null;
       const note = await window.api.readNote(relPath);
-      if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) return;
+      if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) {
+        logNavigationState('openNote:stale-after-read', {
+          relPath,
+          revision,
+          myOpenRevision,
+          activeRevision: stateRevisionController.current,
+          activeOpenRevision: openRevision
+        });
+        return;
+      }
       updateGlobalCurrentPath(relPath);
       currentVirtualNote = note.virtual || null;
       editorEl.value = note.content;
@@ -1914,17 +1996,16 @@ window.addEventListener('DOMContentLoaded', () => {
       if (findBar && findBar.style.display === 'flex') {
         refreshFindMatches();
       }
-      const searchOffset = locateSearchOffset(note.content, options.searchQuery);
+      const appliedJumpTarget = applyJumpTargetSelection(note.content, options.jumpTarget);
+      const searchOffset = appliedJumpTarget ? -1 : locateSearchOffset(note.content, options.searchQuery);
       if (searchOffset >= 0) {
         const selectionLength = String(options.searchQuery || '').trim().length || 0;
-        editorEl.selectionStart = searchOffset;
-        editorEl.selectionEnd = searchOffset + selectionLength;
-        scrollEditorToOffset(searchOffset);
+        editorEl.setSelectionRange(searchOffset, searchOffset + selectionLength);
+        scrollEditorToOffset(searchOffset, { selectionEnd: searchOffset + selectionLength });
       } else if (preserveEditorSelection) {
         restoreEditorSelectionState(previousSelection);
       } else {
-        editorEl.selectionStart = 0;
-        editorEl.selectionEnd = 0;
+        editorEl.setSelectionRange(0, 0);
         syncPreviewToEditor();
       }
 
@@ -1933,8 +2014,9 @@ window.addEventListener('DOMContentLoaded', () => {
           if (currentPath === relPath && !editorEl.disabled) {
             window.focus();
             editorEl.focus({ preventScroll: true });
-            const caretOffset = editorEl.selectionEnd;
-            editorEl.setSelectionRange(caretOffset, caretOffset);
+            const selectionStart = editorEl.selectionStart;
+            const selectionEnd = editorEl.selectionEnd;
+            editorEl.setSelectionRange(selectionStart, selectionEnd);
           }
         });
       }
@@ -1942,6 +2024,11 @@ window.addEventListener('DOMContentLoaded', () => {
       await refreshAttachments();
       refreshBacklinksPanel();
       markNoteViewed(relPath);
+      logNavigationState('openNote:complete', {
+        relPath,
+        revision,
+        myOpenRevision
+      });
     } catch(e){ log('openNote error: ' + e.message); }
   }
 
@@ -2032,15 +2119,28 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
+      logNavigationState('createNoteWithTitle:start', {
+        title: trimmedTitle
+      });
       const created = await window.api.createNote(trimmedTitle);
       const createdPath = created.currentPath || created.path;
       const revision = beginStateRevision();
+      logNavigationState('createNoteWithTitle:created', {
+        title: trimmedTitle,
+        createdPath,
+        revision
+      });
       markNoteViewed(createdPath);
       applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
       await loadNotes({
         revision,
         preferredPath: createdPath,
         focusEditor: true
+      });
+      logNavigationState('createNoteWithTitle:after-loadNotes', {
+        title: trimmedTitle,
+        createdPath,
+        revision
       });
       log('Created note');
       return true;
@@ -2743,8 +2843,36 @@ window.addEventListener('DOMContentLoaded', () => {
 
   if (window.api && window.api.onNotesStateChanged) {
     window.api.onNotesStateChanged(async (data) => {
-      log(`Notes state changed: ${data.reason}`);
-      await loadNotes({ refreshOpenNote: true });
+      const reason = data && data.reason ? data.reason : 'unknown';
+      const relPath = data && data.relPath ? data.relPath : null;
+      const shouldRefreshOpenNote =
+        !relPath ||
+        relPath === currentPath ||
+        reason === 'index-rebuilt' ||
+        reason === 'index-repaired' ||
+        reason === 'logseq-import';
+      const refreshRevision = shouldRefreshOpenNote
+        ? undefined
+        : stateRevisionController.current;
+
+      logNavigationState('notes-state-changed:event', {
+        reason,
+        relPath,
+        shouldRefreshOpenNote,
+        refreshRevision: refreshRevision ?? null
+      });
+
+      await loadNotes({
+        revision: refreshRevision,
+        refreshOpenNote: shouldRefreshOpenNote
+      });
+
+      logNavigationState('notes-state-changed:after-refresh', {
+        reason,
+        relPath,
+        shouldRefreshOpenNote,
+        refreshRevision: refreshRevision ?? null
+      });
     });
   }
 
@@ -3231,13 +3359,34 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function scrollEditorToOffset(offset, options = {}) {
+    const docLength = codeMirrorView ? codeMirrorView.state.doc.length : editorEl.value.length;
+    const start = Math.max(0, Math.min(offset, docLength));
+    const end = Math.max(
+      start,
+      Math.min(Number.isFinite(Number(options.selectionEnd)) ? Number(options.selectionEnd) : start, docLength)
+    );
     if (codeMirrorView) {
       codeMirrorView.dispatch({
-        selection: EditorSelection.cursor(Math.max(0, Math.min(offset, codeMirrorView.state.doc.length))),
-        effects: EditorView.scrollIntoView(offset, { y: options.center === false ? 'start' : 'center' })
+        selection: { anchor: start, head: end },
+        effects: EditorView.scrollIntoView(start, { y: options.center === false ? 'start' : 'center' })
       });
     }
     syncPreviewToEditor();
+  }
+
+  function applyJumpTargetSelection(content, jumpTarget) {
+    if (!jumpTarget || typeof jumpTarget !== 'object') return false;
+
+    const docLength = String(content || '').length;
+    const rawStart = Number(jumpTarget.start);
+    const rawEnd = Number(jumpTarget.end);
+    if (!Number.isFinite(rawStart)) return false;
+
+    const start = Math.max(0, Math.min(rawStart, docLength));
+    const end = Math.max(start, Math.min(Number.isFinite(rawEnd) ? rawEnd : start, docLength));
+    editorEl.setSelectionRange(start, end);
+    scrollEditorToOffset(start, { selectionEnd: end });
+    return true;
   }
 
   function locateSearchOffset(content, query) {
@@ -3372,16 +3521,14 @@ window.addEventListener('DOMContentLoaded', () => {
     const query = globalSearchInput.value.trim();
     closeGlobalSearchModal();
     const revision = beginStateRevision();
-    await loadNotes({ revision, preferredPath: item.path });
-    if (currentPath === item.path) {
-      const searchOffset = locateSearchOffset(editorEl.value || '', query);
-      if (searchOffset >= 0) {
-        const selectionLength = String(query || '').trim().length || 0;
-        editorEl.selectionStart = searchOffset;
-        editorEl.selectionEnd = searchOffset + selectionLength;
-        scrollEditorToOffset(searchOffset);
+    await loadNotes({
+      revision,
+      preferredPath: item.path,
+      openNoteOptions: {
+        jumpTarget: item.jumpTarget || null,
+        searchQuery: query
       }
-    }
+    });
     editorEl.focus();
   }
 
