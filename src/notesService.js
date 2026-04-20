@@ -4,6 +4,7 @@ const SearchManager = require('./searchManager');
 const { SearchEnrichmentManager } = require('./searchEnrichmentManager');
 const RevisionStore = require('./revisionStore');
 const SlugManager = require('./slugManager');
+const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
 const {
@@ -100,6 +101,23 @@ class NotesService {
 
   async getFileStat(filePath) {
     return fs.stat(filePath);
+  }
+
+  async buildFreshnessForNote(fullPath, metadata = {}, content = '', stat = null, rawContent = null) {
+    const effectiveStat = stat || await this.getFileStat(fullPath);
+    const title = metadata.title || path.basename(fullPath, '.md');
+    const contentHash = this.settings.enable_content_hashing
+      ? this.indexManager.createContentHash(title, content)
+      : undefined;
+    const freshness = this.indexManager.normalizeFreshness(effectiveStat, contentHash);
+    const saveTokenSource = rawContent == null
+      ? this.fileManager.serializeNote(metadata || {}, content || '')
+      : String(rawContent || '');
+
+    return {
+      ...freshness,
+      saveToken: crypto.createHash('sha1').update(saveTokenSource, 'utf8').digest('hex')
+    };
   }
 
   async getExternalFileSnapshot(filePath) {
@@ -429,19 +447,28 @@ class NotesService {
     }
     // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
-    return await this.fileManager.readNote(fullPath);
+    const raw = await this.fileManager.readRawNote(fullPath);
+    const note = this.fileManager.parseNote(raw);
+    const stat = await this.getFileStat(fullPath);
+    return {
+      ...note,
+      freshness: await this.buildFreshnessForNote(fullPath, note.metadata || {}, note.content || '', stat, raw)
+    };
   }
 
   async readRawNoteSnapshot(relPath) {
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const raw = await this.fileManager.readRawNote(fullPath);
     const parsed = this.fileManager.parseNote(raw);
+    const stat = await this.getFileStat(fullPath);
     return {
       relPath: this.toCollectionRelative(fullPath),
       fullPath,
       raw,
+      stat,
       metadata: parsed.metadata || {},
-      content: parsed.content || ''
+      content: parsed.content || '',
+      freshness: await this.buildFreshnessForNote(fullPath, parsed.metadata || {}, parsed.content || '', stat, raw)
     };
   }
 
@@ -527,8 +554,22 @@ class NotesService {
       },
       note: {
         metadata,
-        content
+        content,
+        freshness: await this.buildFreshnessForNote(
+          fullPath,
+          metadata || {},
+          content || '',
+          stat,
+          await this.fileManager.readRawNote(fullPath)
+        )
       },
+      freshness: await this.buildFreshnessForNote(
+        fullPath,
+        metadata || {},
+        content || '',
+        stat,
+        await this.fileManager.readRawNote(fullPath)
+      ),
       linkStats: this.indexManager.getLinkStats()
     };
   }
@@ -626,7 +667,7 @@ class NotesService {
   /**
    * Update an existing note's content
    */
-  async updateNote(relPath, bodyContent) {
+  async updateNote(relPath, bodyContent, options = {}) {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks is a derived page and cannot be edited directly');
     }
@@ -638,6 +679,27 @@ class NotesService {
     console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
 
     const existingSnapshot = await this.readRawNoteSnapshot(normalizedRelPath);
+    const expectedFreshness = options && options.expectedFreshness ? options.expectedFreshness : null;
+    const freshnessMismatch = expectedFreshness && (
+      (expectedFreshness.saveToken && expectedFreshness.saveToken !== existingSnapshot.freshness.saveToken) ||
+      (!expectedFreshness.saveToken && !this.indexManager.sameFreshness(expectedFreshness, existingSnapshot.freshness))
+    );
+    if (freshnessMismatch) {
+      return {
+        ok: false,
+        conflict: true,
+        code: 'save-conflict',
+        message: 'Note changed on disk since it was loaded',
+        currentPath: normalizedRelPath,
+        expectedFreshness,
+        actualFreshness: existingSnapshot.freshness,
+        diskNote: {
+          metadata: existingSnapshot.metadata,
+          content: existingSnapshot.content,
+          freshness: existingSnapshot.freshness
+        }
+      };
+    }
     const contentChanged = String(existingSnapshot.content || '') !== String(bodyContent || '');
     if (contentChanged) {
       await this.revisionStore.createRevision(normalizedRelPath, existingSnapshot, {
@@ -651,6 +713,7 @@ class NotesService {
     // Read back to get the updated metadata and content
     const { metadata, content } = await this.fileManager.readNote(fullPath);
     const stat = await this.getFileStat(fullPath);
+    const savedRaw = await this.fileManager.readRawNote(fullPath);
     
     // Update indexes incrementally
     this.indexManager.updateNoteTokensAndLinks(
@@ -716,6 +779,7 @@ class NotesService {
     return {
       ok: true,
       currentPath: normalizedRelPath,
+      freshness: await this.buildFreshnessForNote(fullPath, metadata || {}, content || '', stat, savedRaw),
       linkStats: finalLinkStats
     };
   }

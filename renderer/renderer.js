@@ -124,9 +124,11 @@ window.addEventListener('DOMContentLoaded', () => {
   const openSearchBtn = document.getElementById('openSearchBtn');
   const openNewNoteBtn = document.getElementById('openNewNoteBtn');
   const saveBtn = document.getElementById('saveBtn');
+  const historyBtn = document.getElementById('historyBtn');
   const renameBtn = document.getElementById('renameBtn');
   const deleteBtn = document.getElementById('deleteBtn');
   const attachBtn = document.getElementById('attachBtn');
+  const noteStateIndicator = document.getElementById('noteStateIndicator');
   const toggleWrapBtn = document.getElementById('toggleWrapBtn');
   const toggleLineNumbersBtn = document.getElementById('toggleLineNumbersBtn');
   const filePicker = document.getElementById('filePicker');
@@ -160,6 +162,16 @@ window.addEventListener('DOMContentLoaded', () => {
   const diagnosticsRefreshBtn = document.getElementById('diagnosticsRefreshBtn');
   const diagnosticsRebuildBtn = document.getElementById('diagnosticsRebuildBtn');
   const diagnosticsCloseBtn = document.getElementById('diagnosticsCloseBtn');
+  const historyModal = document.getElementById('historyModal');
+  const historyModalSubtitle = document.getElementById('historyModalSubtitle');
+  const historyListEl = document.getElementById('historyList');
+  const historyPreviewMetaEl = document.getElementById('historyPreviewMeta');
+  const historyPreviewContentEl = document.getElementById('historyPreviewContent');
+  const historyFeedbackEl = document.getElementById('historyFeedback');
+  const historyActionFeedbackEl = document.getElementById('historyActionFeedback');
+  const historyRefreshBtn = document.getElementById('historyRefreshBtn');
+  const historyRestoreBtn = document.getElementById('historyRestoreBtn');
+  const historyCloseBtn = document.getElementById('historyCloseBtn');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -177,12 +189,20 @@ window.addEventListener('DOMContentLoaded', () => {
   let openRevision = 0;
   let previewRenderSequence = 0;
   let currentVirtualNote = null;
+  let currentNoteFreshness = null;
+  let pendingExternalChange = null;
+  let saveConflictState = null;
   let notesCache = [];
   let globalSearchItems = [];
   let globalSearchActiveIndex = 0;
   let globalSearchRequestId = 0;
   let pendingMissingLinkCreations = new Set();
   let diagnosticsBusy = false;
+  let noteHistoryItems = [];
+  let noteHistorySelectedRevisionId = null;
+  let noteHistorySelectedRevision = null;
+  let noteHistoryRequestId = 0;
+  let noteHistoryBusy = false;
   let findMatches = [];
   let activeFindIndex = -1;
   let replaceMode = false;
@@ -214,7 +234,10 @@ window.addEventListener('DOMContentLoaded', () => {
   window.currentPath = null;
   window.slugToPath = {};
   window.dirty = false;
+  window.pendingExternalChange = null;
+  window.saveConflict = null;
   window.editorBridge = null;
+  window.__noteHistoryModalOpen = false;
 
   const editorWrapCompartment = new Compartment();
   const editorLineNumbersCompartment = new Compartment();
@@ -1055,6 +1078,64 @@ window.addEventListener('DOMContentLoaded', () => {
     window.linkStats = linkStats;
   }
 
+  function updateCurrentNoteFreshness(freshness) {
+    currentNoteFreshness = freshness && typeof freshness === 'object' ? { ...freshness } : null;
+  }
+
+  function isHistoryAvailableForCurrentNote() {
+    return Boolean(currentPath && !(currentVirtualNote && currentVirtualNote.editable === false));
+  }
+
+  function updateHistoryButtonState() {
+    if (!historyBtn) return;
+    historyBtn.disabled = !isHistoryAvailableForCurrentNote();
+  }
+
+  function setAutosaveStatus(text, options = {}) {
+    if (!autosaveStatus) return;
+    const nextText = String(text || '');
+    const shouldPreserveConflict =
+      !options.allowConflictOverride &&
+      saveConflictState &&
+      (nextText === 'Saved' || nextText === 'Idle');
+
+    autosaveStatus.textContent = shouldPreserveConflict ? 'Conflict detected' : nextText;
+  }
+
+  function renderNoteStateIndicator() {
+    if (!noteStateIndicator) return;
+
+    let text = '';
+    let className = 'note-state-indicator';
+    let title = '';
+
+    if (saveConflictState) {
+      text = 'Save conflict';
+      className += ' visible conflict';
+      title = saveConflictState.message || 'Save conflict detected';
+    } else if (pendingExternalChange) {
+      text = 'Changed on disk';
+      className += ' visible external';
+      title = 'This note changed on disk while you have unsaved edits';
+    }
+
+    noteStateIndicator.className = className;
+    noteStateIndicator.textContent = text;
+    noteStateIndicator.title = title;
+  }
+
+  function setPendingExternalChange(state) {
+    pendingExternalChange = state ? { ...state } : null;
+    window.pendingExternalChange = pendingExternalChange;
+    renderNoteStateIndicator();
+  }
+
+  function setSaveConflictState(state) {
+    saveConflictState = state ? { ...state } : null;
+    window.saveConflict = saveConflictState;
+    renderNoteStateIndicator();
+  }
+
   function trace(msg) {
     if (TRACE_MODE) log(msg);
   }
@@ -1125,6 +1206,11 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function isElementScrolledToBottom(el, epsilon = 8) {
+    if (!el) return false;
+    return getScrollableRange(el) - el.scrollTop <= epsilon;
+  }
+
   function getTopVisibleEditorSourceLine() {
     if (!codeMirrorView) return null;
     const scrollRect = codeMirrorView.scrollDOM.getBoundingClientRect();
@@ -1185,6 +1271,11 @@ window.addEventListener('DOMContentLoaded', () => {
     return syncEditorLineToPreview(getBottomVisibleEditorSourceLine(), true);
   }
 
+  function syncEditorBottomToPreviewBottom() {
+    setElementScrollTop(previewEl, getScrollableRange(previewEl), 'suppressPreview');
+    return true;
+  }
+
   function shouldPreferBottomPreviewAlignment() {
     if (!codeMirrorView) return false;
     const bottomLine = getBottomVisibleEditorSourceLine();
@@ -1235,6 +1326,11 @@ window.addEventListener('DOMContentLoaded', () => {
     return true;
   }
 
+  function syncPreviewBottomToEditorBottom() {
+    setElementScrollTop(editorEl, getScrollableRange(editorEl), 'suppressEditor');
+    return true;
+  }
+
   function flushQueuedScrollSync() {
     scrollSyncState.frameRequested = false;
     const pending = scrollSyncState.pending;
@@ -1243,11 +1339,15 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const synced =
       pending.sourceEl === editorEl && pending.targetEl === previewEl
-        ? shouldPreferBottomPreviewAlignment()
+        ? isElementScrolledToBottom(editorEl)
+          ? syncEditorBottomToPreviewBottom()
+          : shouldPreferBottomPreviewAlignment()
           ? syncEditorBottomLineToPreview()
           : syncEditorTopLineToPreview()
         : pending.sourceEl === previewEl && pending.targetEl === editorEl
-          ? shouldPreferBottomEditorAlignment()
+          ? isElementScrolledToBottom(previewEl)
+            ? syncPreviewBottomToEditorBottom()
+            : shouldPreferBottomEditorAlignment()
             ? syncPreviewBottomLineToEditor()
             : syncPreviewTopLineToEditor()
           : false;
@@ -1378,8 +1478,12 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function clearOpenNoteState() {
+    closeNoteHistoryModal({ preserveState: false });
     updateGlobalCurrentPath(null);
     currentVirtualNote = null;
+    updateCurrentNoteFreshness(null);
+    setPendingExternalChange(null);
+    setSaveConflictState(null);
     updateGlobalDirty(false);
     editorEl.value = '';
     editorEl.disabled = true;
@@ -1387,10 +1491,11 @@ window.addEventListener('DOMContentLoaded', () => {
     buildPreviewLineAnchors(previewEl);
     noteTitleEl.textContent = '';
     saveBtn.disabled = true;
+    updateHistoryButtonState();
     renameBtn.disabled = true;
     deleteBtn.disabled = true;
     if (attachBtn) attachBtn.disabled = true;
-    autosaveStatus.textContent = 'Idle';
+    setAutosaveStatus('Idle', { allowConflictOverride: true });
     backlinksBody.textContent = 'None';
     updateScrollDiagnostics('clear');
   }
@@ -2002,6 +2107,21 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function openNote(relPath, options = {}){ // Load a note into editor
+    const protectsCurrentBuffer =
+      relPath === currentPath &&
+      (dirty || saveConflictState) &&
+      options.forceReload !== true;
+    if (protectsCurrentBuffer) {
+      if (options.focusEditor && !editorEl.disabled) {
+        requestAnimationFrame(() => {
+          if (currentPath === relPath && !editorEl.disabled) {
+            window.focus();
+            editorEl.focus({ preventScroll: true });
+          }
+        });
+      }
+      return;
+    }
     if (options.skipPendingSave !== true) {
       const persisted = await persistDirtyEditorStateBeforeNavigation(relPath);
       if (!persisted) return;
@@ -2037,16 +2157,21 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       updateGlobalCurrentPath(relPath);
       currentVirtualNote = note.virtual || null;
+      updateCurrentNoteFreshness(note.freshness || null);
+      updateHistoryButtonState();
+      setPendingExternalChange(null);
+      setSaveConflictState(null);
       editorEl.value = note.content;
       const isEditable = !(currentVirtualNote && currentVirtualNote.editable === false);
       editorEl.disabled = !isEditable;
       if (attachBtn) attachBtn.disabled = !isEditable;
+      if (historyBtn) historyBtn.disabled = !isEditable;
       renameBtn.disabled = !isEditable;
       deleteBtn.disabled = !isEditable;
       noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
       updateGlobalDirty(false);
       saveBtn.disabled = true;
-      autosaveStatus.textContent = isEditable ? 'Idle' : 'Derived view';
+      setAutosaveStatus(isEditable ? 'Idle' : 'Derived view', { allowConflictOverride: !isEditable });
       editorEl.scrollTop = 0;
       previewEl.scrollTop = 0;
       schedulePreviewRender({ revision, openRevision: myOpenRevision });
@@ -2095,21 +2220,85 @@ window.addEventListener('DOMContentLoaded', () => {
     if(autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(runAutosave, AUTOSAVE_MS);
   }
+
+  function isSaveConflictResult(result) {
+    return Boolean(result && result.conflict === true);
+  }
+
+  function applySuccessfulSaveResult(result, options = {}) {
+    applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath ?? currentPath });
+    updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
+    setPendingExternalChange(null);
+    setSaveConflictState(null);
+    updateGlobalDirty(false);
+    saveBtn.disabled = true;
+    setAutosaveStatus(options.statusText || 'Saved', { allowConflictOverride: true });
+  }
+
+  function handleSaveConflict(result, options = {}) {
+    setPendingExternalChange(pendingExternalChange || {
+      relPath: result.currentPath || currentPath,
+      reason: 'save-conflict',
+      detectedAt: new Date().toISOString()
+    });
+    setSaveConflictState(result);
+    setAutosaveStatus(options.statusText || 'Conflict detected', { allowConflictOverride: true });
+    saveBtn.disabled = false;
+    updateGlobalDirty(true);
+    log(`Save conflict for ${result.currentPath || currentPath}: ${result.message || 'Note changed on disk since it was loaded'}`);
+  }
+
+  async function performSave(options = {}) {
+    if (!currentPath) return { ok: false, skipped: true };
+
+    const requestedPath = currentPath;
+    const revision = beginStateRevision();
+    const result = await window.api.saveNote(currentPath, editorEl.value, {
+      expectedFreshness: currentNoteFreshness
+    });
+
+    if (result && result.ok) {
+      if (!isActiveStateRevision(revision)) {
+        if (currentPath === requestedPath) {
+          updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
+          setPendingExternalChange(null);
+          setSaveConflictState(null);
+          saveBtn.disabled = false;
+          setAutosaveStatus('Editing...', { allowConflictOverride: true });
+        }
+        return { ok: false, stale: true, result };
+      }
+      applySuccessfulSaveResult(result, options);
+      if (options.traceMessage) {
+        trace(options.traceMessage);
+      }
+      return { ok: true, result };
+    }
+
+    if (isSaveConflictResult(result)) {
+      if (!isActiveStateRevision(revision) && currentPath !== requestedPath) {
+        return { ok: false, stale: true, result };
+      }
+      handleSaveConflict(result, options);
+      return { ok: false, conflict: true, result };
+    }
+
+    if (!isActiveStateRevision(revision)) {
+      return { ok: false, stale: true, result };
+    }
+
+    throw new Error((result && result.error) || 'Save failed');
+  }
+
   async function runAutosave(){
     if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
-    autosaveStatus.textContent = 'Saving...';
-    const revision = beginStateRevision();
+    setAutosaveStatus('Saving...');
     
     try {
       trace(`runAutosave: saving ${currentPath}`);
-      const res = await window.api.saveNote(currentPath, editorEl.value);
-      if (!isActiveStateRevision(revision)) return;
-      applyAuthoritativeLinkState(res.linkStats, { currentPath: res.currentPath ?? currentPath });
-      updateGlobalDirty(false);
-      saveBtn.disabled = true;
-      autosaveStatus.textContent = 'Saved';
+      await performSave({ statusText: 'Saved' });
     } catch(e){ 
-      autosaveStatus.textContent='Autosave failed'; 
+      setAutosaveStatus('Autosave failed', { allowConflictOverride: true });
       log('autosave error: '+e.message); 
     }
   }
@@ -2123,7 +2312,7 @@ window.addEventListener('DOMContentLoaded', () => {
     beginStateRevision();
     updateGlobalDirty(true);
     saveBtn.disabled = false;
-    autosaveStatus.textContent = 'Editing...';
+    setAutosaveStatus('Editing...', { allowConflictOverride: true });
     trace('Input event: rendering preview and scheduling autosave');
     renderPreview(); // async but no need to await in input handler
     scheduleAutosave();
@@ -2140,6 +2329,12 @@ window.addEventListener('DOMContentLoaded', () => {
   if (openNewNoteBtn) {
     openNewNoteBtn.addEventListener('click', () => {
       showNewNoteModal();
+    });
+  }
+
+  if (historyBtn) {
+    historyBtn.addEventListener('click', () => {
+      openNoteHistoryModal();
     });
   }
 
@@ -2446,6 +2641,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   window.__openDiagnosticsModalForTest = openDiagnosticsModal;
+  window.__openNoteHistoryModalForTest = openNoteHistoryModal;
 
   if (diagnosticsRefreshBtn) {
     diagnosticsRefreshBtn.onclick = async () => {
@@ -2477,13 +2673,7 @@ window.addEventListener('DOMContentLoaded', () => {
   saveBtn.onclick = async () => { // Manual save
     if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     try {
-      const revision = beginStateRevision();
-      const res = await window.api.saveNote(currentPath, editorEl.value);
-      if (!isActiveStateRevision(revision)) return;
-      applyAuthoritativeLinkState(res.linkStats, { currentPath: res.currentPath ?? currentPath });
-      updateGlobalDirty(false);
-      saveBtn.disabled = true;
-      autosaveStatus.textContent='Saved';
+      await performSave({ statusText: 'Saved' });
     } catch(e){ log('save error: ' + e.message); }
   };
 
@@ -2571,10 +2761,10 @@ window.addEventListener('DOMContentLoaded', () => {
       
       // Save current editor content first if dirty
       if (dirty) {
-        const saveResult = await window.api.saveNote(currentPath, editorEl.value);
-        applyAuthoritativeLinkState(saveResult.linkStats, { currentPath: saveResult.currentPath ?? currentPath });
-        updateGlobalDirty(false);
-        saveBtn.disabled = true;
+        const saveOutcome = await performSave({ statusText: 'Saved' });
+        if (!saveOutcome.ok) {
+          return;
+        }
       }
       const revision = beginStateRevision();
       const result = await window.api.renameNote(currentPath, newTitle);
@@ -2719,15 +2909,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function saveCurrentEditorState(reason) {
     if (!currentPath) return null;
-    const revision = beginStateRevision();
-    const result = await window.api.saveNote(currentPath, editorEl.value);
-    if (!isActiveStateRevision(revision)) return null;
-    applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath ?? currentPath });
-    updateGlobalDirty(false);
-    saveBtn.disabled = true;
-    autosaveStatus.textContent = 'Saved';
-    trace(reason);
-    return result;
+    const outcome = await performSave({
+      statusText: 'Saved',
+      traceMessage: reason
+    });
+    return outcome.ok ? outcome.result : null;
   }
 
   async function persistDirtyEditorStateBeforeNavigation(targetPath) {
@@ -2737,7 +2923,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const saved = await saveCurrentEditorState('Saved before navigating to another note');
       return Boolean(saved);
     } catch (error) {
-      autosaveStatus.textContent = 'Save failed';
+      setAutosaveStatus('Save failed', { allowConflictOverride: true });
       log('Navigation save failed: ' + error.message);
       return false;
     }
@@ -2818,6 +3004,7 @@ window.addEventListener('DOMContentLoaded', () => {
   applySidebarCollapsedPreference(isSidebarCollapsed());
   editorEl.disabled = true;
   if (attachBtn) attachBtn.disabled = true;
+  if (historyBtn) historyBtn.disabled = true;
   renameBtn.disabled = true;
   deleteBtn.disabled = true;
   if (window.api) { 
@@ -2847,6 +3034,11 @@ window.addEventListener('DOMContentLoaded', () => {
       if (command === 'replace-in-note') {
         if (searchModal && searchModal.style.display === 'block') return;
         openFindBar('replace');
+        return;
+      }
+      if (command === 'open-note-history') {
+        if (searchModal && searchModal.style.display === 'block') return;
+        openNoteHistoryModal();
       }
     });
   }
@@ -2903,12 +3095,30 @@ window.addEventListener('DOMContentLoaded', () => {
     window.api.onNotesStateChanged(async (data) => {
       const reason = data && data.reason ? data.reason : 'unknown';
       const relPath = data && data.relPath ? data.relPath : null;
+      const isCurrentNoteExternalUpdate =
+        reason === 'note-updated' &&
+        relPath &&
+        currentPath &&
+        relPath === currentPath;
+
+      if (isCurrentNoteExternalUpdate && dirty) {
+        setPendingExternalChange({
+          relPath,
+          reason,
+          detectedAt: new Date().toISOString()
+        });
+      }
+
+      const canRefreshOpenNote = !dirty && !saveConflictState;
       const shouldRefreshOpenNote =
-        !relPath ||
-        relPath === currentPath ||
-        reason === 'index-rebuilt' ||
-        reason === 'index-repaired' ||
-        reason === 'logseq-import';
+        canRefreshOpenNote &&
+        (
+          !relPath ||
+          relPath === currentPath ||
+          reason === 'index-rebuilt' ||
+          reason === 'index-repaired' ||
+          reason === 'logseq-import'
+        );
       const refreshRevision = shouldRefreshOpenNote
         ? undefined
         : stateRevisionController.current;
@@ -3370,7 +3580,7 @@ window.addEventListener('DOMContentLoaded', () => {
   function updateEditorAfterReplace() {
     updateGlobalDirty(true);
     saveBtn.disabled = false;
-    autosaveStatus.textContent = 'Editing...';
+    setAutosaveStatus('Editing...', { allowConflictOverride: true });
     renderPreview();
     scheduleAutosave();
   }
@@ -3662,6 +3872,304 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function formatRevisionTimestamp(isoValue) {
+    const timestamp = Date.parse(isoValue || '');
+    if (!Number.isFinite(timestamp)) return 'Unknown time';
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit'
+    }).format(new Date(timestamp));
+  }
+
+  function formatRevisionByteSize(byteSize) {
+    const size = Number(byteSize || 0);
+    if (!Number.isFinite(size) || size <= 0) return '0 B';
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatRevisionReason(reason) {
+    if (reason === 'restore-backup') return 'Restore backup';
+    if (reason === 'update') return 'Saved version';
+    return String(reason || 'Revision');
+  }
+
+  function setHistoryFeedback(message, options = {}) {
+    const target = options.target === 'action' ? historyActionFeedbackEl : historyFeedbackEl;
+    if (!target) return;
+    target.textContent = String(message || '');
+    target.className = 'history-feedback';
+    if (options.kind === 'error') {
+      target.classList.add('error');
+    } else if (options.kind === 'success') {
+      target.classList.add('success');
+    }
+  }
+
+  function clearHistoryFeedback() {
+    setHistoryFeedback('');
+    setHistoryFeedback('', { target: 'action' });
+  }
+
+  function normalizeHistoryListResponse(response) {
+    if (Array.isArray(response)) {
+      return { ok: true, revisions: response };
+    }
+    if (response && response.ok === true && Array.isArray(response.revisions)) {
+      return response;
+    }
+    return {
+      ok: false,
+      error: (response && response.error) || 'Failed to load note history'
+    };
+  }
+
+  function normalizeHistoryRevisionResponse(response) {
+    if (response && response.ok === true && response.revision) {
+      return response;
+    }
+    if (response && response.revisionId && response.content != null) {
+      return { ok: true, revision: response };
+    }
+    return {
+      ok: false,
+      error: (response && response.error) || 'Failed to load note revision'
+    };
+  }
+
+  function renderHistoryPreview(revision) {
+    noteHistorySelectedRevision = revision || null;
+    if (!historyPreviewMetaEl || !historyPreviewContentEl) return;
+
+    if (!revision) {
+      historyPreviewMetaEl.innerHTML = '';
+      historyPreviewContentEl.textContent = 'Select a revision to preview it.';
+      return;
+    }
+
+    historyPreviewMetaEl.innerHTML = `
+      <div><strong>${escapeHtml(formatRevisionTimestamp(revision.createdAt))}</strong></div>
+      <div>${escapeHtml(formatRevisionReason(revision.reason))} • ${escapeHtml(formatRevisionByteSize(revision.byteSize))}</div>
+      <div>${escapeHtml(revision.title || noteTitleEl.textContent || currentPath || '')}</div>
+    `;
+    historyPreviewContentEl.textContent = String(revision.content || '');
+  }
+
+  function renderHistoryList() {
+    if (!historyListEl) return;
+
+    if (!noteHistoryItems.length) {
+      historyListEl.innerHTML = '<div class="history-empty">No saved revisions yet for this note.</div>';
+      if (historyRestoreBtn) historyRestoreBtn.disabled = true;
+      renderHistoryPreview(null);
+      return;
+    }
+
+    historyListEl.innerHTML = '';
+    noteHistoryItems.forEach((item) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `history-entry${item.revisionId === noteHistorySelectedRevisionId ? ' active' : ''}`;
+      const reasonClass = item.reason === 'update'
+        ? 'reason-update'
+        : item.reason === 'restore-backup'
+          ? 'reason-restore-backup'
+          : 'reason-other';
+      button.innerHTML = `
+        <div class="history-entry-time">${escapeHtml(formatRevisionTimestamp(item.createdAt))}</div>
+        <div class="history-entry-meta">
+          <span class="history-entry-badge ${reasonClass}">${escapeHtml(formatRevisionReason(item.reason))}</span>
+          <span class="history-entry-badge reason-other">${escapeHtml(formatRevisionByteSize(item.byteSize))}</span>
+        </div>
+        <div class="history-entry-preview">${escapeHtml(item.preview || 'No preview available')}</div>
+      `;
+      button.addEventListener('click', async () => {
+        await selectNoteHistoryRevision(item.revisionId);
+      });
+      historyListEl.appendChild(button);
+    });
+
+    if (historyRestoreBtn) {
+      historyRestoreBtn.disabled = !noteHistorySelectedRevisionId || noteHistoryBusy;
+    }
+  }
+
+  async function selectNoteHistoryRevision(revisionId) {
+    if (!revisionId || !currentPath) return;
+    noteHistorySelectedRevisionId = revisionId;
+    renderHistoryList();
+    renderHistoryPreview(null);
+    setHistoryFeedback('Loading revision preview...');
+
+    const requestId = ++noteHistoryRequestId;
+    const response = normalizeHistoryRevisionResponse(
+      await window.api.readNoteRevision(currentPath, revisionId)
+    );
+
+    if (requestId !== noteHistoryRequestId || !window.__noteHistoryModalOpen) return;
+
+    if (!response.ok) {
+      noteHistorySelectedRevision = null;
+      renderHistoryPreview(null);
+      setHistoryFeedback(response.error, { kind: 'error' });
+      return;
+    }
+
+    renderHistoryPreview(response.revision);
+    clearHistoryFeedback();
+  }
+
+  async function loadNoteHistory(options = {}) {
+    if (!currentPath || !historyModal) return;
+
+    noteHistoryBusy = true;
+    if (historyRefreshBtn) historyRefreshBtn.disabled = true;
+    if (historyRestoreBtn) historyRestoreBtn.disabled = true;
+    setHistoryFeedback('Loading note history...');
+    setHistoryFeedback('', { target: 'action' });
+
+    const requestId = ++noteHistoryRequestId;
+    const response = normalizeHistoryListResponse(await window.api.listNoteHistory(currentPath));
+
+    if (requestId !== noteHistoryRequestId || !window.__noteHistoryModalOpen) return;
+
+    noteHistoryBusy = false;
+    if (historyRefreshBtn) historyRefreshBtn.disabled = false;
+
+    if (!response.ok) {
+      noteHistoryItems = [];
+      noteHistorySelectedRevisionId = null;
+      noteHistorySelectedRevision = null;
+      renderHistoryList();
+      setHistoryFeedback(response.error, { kind: 'error' });
+      return;
+    }
+
+    noteHistoryItems = response.revisions || [];
+    const preserveSelected =
+      options.preserveSelection === true &&
+      noteHistorySelectedRevisionId &&
+      noteHistoryItems.some(item => item.revisionId === noteHistorySelectedRevisionId);
+    noteHistorySelectedRevisionId = preserveSelected
+      ? noteHistorySelectedRevisionId
+      : (noteHistoryItems[0] ? noteHistoryItems[0].revisionId : null);
+    renderHistoryList();
+
+    if (!noteHistorySelectedRevisionId) {
+      clearHistoryFeedback();
+      return;
+    }
+
+    await selectNoteHistoryRevision(noteHistorySelectedRevisionId);
+  }
+
+  function closeNoteHistoryModal(options = {}) {
+    if (!historyModal) return;
+    historyModal.style.display = 'none';
+    window.__noteHistoryModalOpen = false;
+    noteHistoryBusy = false;
+    if (options.preserveState === false) {
+      noteHistoryItems = [];
+      noteHistorySelectedRevisionId = null;
+      noteHistorySelectedRevision = null;
+      renderHistoryPreview(null);
+      renderHistoryList();
+    }
+    clearHistoryFeedback();
+  }
+
+  async function openNoteHistoryModal() {
+    if (!isHistoryAvailableForCurrentNote() || !historyModal) return;
+
+    historyModal.style.display = 'block';
+    window.__noteHistoryModalOpen = true;
+    if (historyModalSubtitle) {
+      historyModalSubtitle.textContent = `${noteTitleEl.textContent || 'Current note'} • ${currentPath}`;
+    }
+    noteHistoryItems = [];
+    noteHistorySelectedRevisionId = null;
+    noteHistorySelectedRevision = null;
+    renderHistoryList();
+    renderHistoryPreview(null);
+    clearHistoryFeedback();
+    await loadNoteHistory();
+  }
+
+  async function restoreSelectedNoteHistoryRevision() {
+    if (!currentPath || !noteHistorySelectedRevisionId) return;
+    if (dirty || saveConflictState) {
+      setHistoryFeedback('Save or resolve current edits before restoring a prior revision.', {
+        target: 'action',
+        kind: 'error'
+      });
+      return;
+    }
+
+    noteHistoryBusy = true;
+    if (historyRefreshBtn) historyRefreshBtn.disabled = true;
+    if (historyRestoreBtn) historyRestoreBtn.disabled = true;
+    setHistoryFeedback('Restoring selected revision...', { target: 'action' });
+
+    const response = await window.api.restoreNoteRevision(currentPath, noteHistorySelectedRevisionId);
+
+    noteHistoryBusy = false;
+    if (historyRefreshBtn) historyRefreshBtn.disabled = false;
+
+    if (!response || response.ok !== true) {
+      if (historyRestoreBtn) historyRestoreBtn.disabled = false;
+      setHistoryFeedback(
+        (response && response.error) || 'Failed to restore note revision',
+        { target: 'action', kind: 'error' }
+      );
+      return;
+    }
+
+    closeNoteHistoryModal({ preserveState: false });
+    const revision = beginStateRevision();
+    await loadNotes({
+      revision,
+      preferredPath: response.currentPath || currentPath,
+      focusEditor: true,
+      openNoteOptions: {
+        forceReload: true,
+        skipPendingSave: true
+      }
+    });
+    setAutosaveStatus('Restored revision', { allowConflictOverride: true });
+    log(`Restored revision ${response.revisionId} for ${response.currentPath || currentPath}`);
+  }
+
+  if (historyRefreshBtn) {
+    historyRefreshBtn.addEventListener('click', () => {
+      loadNoteHistory({ preserveSelection: true });
+    });
+  }
+
+  if (historyRestoreBtn) {
+    historyRestoreBtn.addEventListener('click', () => {
+      restoreSelectedNoteHistoryRevision();
+    });
+  }
+
+  if (historyCloseBtn) {
+    historyCloseBtn.addEventListener('click', () => {
+      closeNoteHistoryModal({ preserveState: false });
+    });
+  }
+
+  if (historyModal) {
+    historyModal.addEventListener('click', (event) => {
+      if (event.target === historyModal) {
+        closeNoteHistoryModal({ preserveState: false });
+      }
+    });
+  }
+
   async function toggleTaskListItem(taskIndex, checked, checkbox) {
     if (taskIndex < 0) return false;
 
@@ -3683,11 +4191,11 @@ window.addEventListener('DOMContentLoaded', () => {
           await openNote(currentPath);
         }
         await loadNotes({ refreshOpenNote: false });
-        autosaveStatus.textContent = 'Saved';
+        setAutosaveStatus('Saved');
         return true;
       } catch (e) {
         log('toggle task error: ' + e.message);
-        autosaveStatus.textContent = 'Task update failed';
+        setAutosaveStatus('Task update failed', { allowConflictOverride: true });
         return false;
       } finally {
         if (checkbox) checkbox.disabled = false;
@@ -3711,7 +4219,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.selectionStart = editorEl.selectionEnd = markerIndex + 1;
     updateGlobalDirty(true);
     saveBtn.disabled = false;
-    autosaveStatus.textContent = 'Editing...';
+    setAutosaveStatus('Editing...', { allowConflictOverride: true });
     renderPreview();
     scheduleAutosave();
     return true;
@@ -3804,7 +4312,8 @@ window.addEventListener('DOMContentLoaded', () => {
             try {
               // Save current note first if dirty
               if(dirty && currentPath) {
-                await saveCurrentEditorState('Saved before creating missing note');
+                const saved = await saveCurrentEditorState('Saved before creating missing note');
+                if (!saved) return;
               }
               
               // Create the new note
@@ -4067,6 +4576,14 @@ window.addEventListener('DOMContentLoaded', () => {
   editorEl.addEventListener('click', focusEditorFromPointerEvent);
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (historyModal && historyModal.style.display === 'block') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeNoteHistoryModal({ preserveState: false });
+        return;
+      }
+    }
     if (!(e.ctrlKey || e.metaKey)) return;
     const lowerKey = typeof e.key === 'string' ? e.key.toLowerCase() : '';
     const code = typeof e.code === 'string' ? e.code : '';
@@ -4093,6 +4610,10 @@ window.addEventListener('DOMContentLoaded', () => {
       if (searchModal && searchModal.style.display === 'block') return;
       e.preventDefault();
       e.stopPropagation();
+      if (e.shiftKey) {
+        openNoteHistoryModal();
+        return;
+      }
       openFindBar('replace');
     }
   }, true);

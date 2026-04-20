@@ -2,11 +2,11 @@ const { parentPort, workerData } = require('worker_threads');
 const NotesService = require('../notesService');
 
 async function run() {
-  const { settings, relPath, bodyContent, indexState } = workerData || {};
+  const { settings, relPath, bodyContent, indexState, saveOptions } = workerData || {};
   const service = new NotesService(settings || {});
   service.indexManager.hydrateState(indexState || {});
 
-  const result = await service.updateNote(relPath, bodyContent);
+  const result = await service.updateNote(relPath, bodyContent, saveOptions || {});
 
   parentPort.postMessage({
     result,

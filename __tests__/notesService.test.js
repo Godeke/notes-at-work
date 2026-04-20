@@ -168,6 +168,28 @@ describe('NotesService Integration Tests', () => {
       expect(history).toHaveLength(1);
     });
 
+    test('rejects stale saves with a structured conflict result instead of overwriting disk content', async () => {
+      const created = await service.createNote('Conflict Test', 'Version one');
+      const opened = await service.readNote(created.path);
+      const fullPath = path.join(service.collectionRoot, created.path);
+
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await service.fileManager.updateNote(fullPath, 'Disk version');
+
+      const result = await service.updateNote(created.path, 'Editor version', {
+        expectedFreshness: opened.freshness
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.conflict).toBe(true);
+      expect(result.code).toBe('save-conflict');
+      expect(result.currentPath).toBe(created.path);
+      expect(result.diskNote.content).toBe('Disk version');
+
+      const note = await service.readNote(created.path);
+      expect(note.content).toBe('Disk version');
+    });
+
     test('restores a prior revision and snapshots the pre-restore state', async () => {
       const created = await service.createNote('Restore Test', 'Version one');
       await service.updateNote(created.path, 'Version two');

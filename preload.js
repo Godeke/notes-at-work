@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   restoreNoteRevision: (p, revisionId) => ipcRenderer.invoke('restore-note-revision', p, revisionId),
   createNote: (title, content = '') => ipcRenderer.invoke('create-note', title, content),
   createNoteWithSlug: (title, slug, content = '') => ipcRenderer.invoke('create-note-with-slug', title, slug, content),
-  saveNote: (p, body) => ipcRenderer.invoke('save-note', p, body),
+  saveNote: (p, body, options = {}) => ipcRenderer.invoke('save-note', p, body, options),
   toggleTask: (notePath, taskLine, checked) => ipcRenderer.invoke('toggle-task', notePath, taskLine, checked),
   renameNote: (path, newTitle) => ipcRenderer.invoke('rename-note', path, newTitle),
   deleteNote: (relPath) => ipcRenderer.invoke('delete-note', relPath),

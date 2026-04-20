@@ -38,7 +38,17 @@ This order keeps risk under control:
 
 ## v1.1 Issue List
 
+Status key used below:
+
+- `implemented`: landed in code and covered by at least baseline tests
+- `in progress`: active implementation slice with some user-facing behavior already present
+- `planned`: not started or not yet exposed in the product
+
 ### Issue 1: Add jump-to-context metadata to search results
+
+**Status**
+
+`implemented` as of 2026-04-20
 
 **Goal**
 
@@ -80,6 +90,10 @@ The search engine is already strong. The main missing piece is that the result d
 
 ### Issue 2: Open search results at the exact matched context
 
+**Status**
+
+`implemented` as of 2026-04-20
+
 **Goal**
 
 The renderer should use structured jump metadata when opening a result, scroll to the exact location, and select the relevant range where practical.
@@ -112,6 +126,10 @@ Issue 1 only adds metadata. This issue converts that metadata into user-visible 
 ---
 
 ### Issue 3: Add note revision storage for local version history
+
+**Status**
+
+`implemented` as of 2026-04-20
 
 **Goal**
 
@@ -147,6 +165,10 @@ Version history is the foundation for safe recovery. Conflict recovery should no
 ---
 
 ### Issue 4: Expose revision history APIs to the renderer
+
+**Status**
+
+`implemented` as of 2026-04-20
 
 **Goal**
 
@@ -185,6 +207,10 @@ The storage layer is not useful until the UI can reach it through clean IPC boun
 
 ### Issue 5: Add conflict-aware save preconditions
 
+**Status**
+
+`implemented` as of 2026-04-20
+
 **Goal**
 
 Saving should fail safely if the file changed on disk after the note was loaded.
@@ -221,6 +247,10 @@ This is the key safety gap in a Dropbox or multi-writer environment. Without it,
 
 ### Issue 6: Change watcher behavior for dirty notes with external updates
 
+**Status**
+
+`implemented` as of 2026-04-20
+
 **Goal**
 
 External file changes should not automatically reload over a dirty in-memory note.
@@ -255,6 +285,10 @@ Conflict-safe save alone is not enough. The watcher path must also stop replacin
 
 ### Issue 7: Build a version history UI for the current note
 
+**Status**
+
+`implemented` as of 2026-04-20
+
 **Goal**
 
 Users should be able to inspect and restore note revisions from the app.
@@ -288,6 +322,10 @@ The persistence and IPC work needs a user-facing surface before the recovery flo
 ---
 
 ### Issue 8: Build conflict recovery UI and recovery actions
+
+**Status**
+
+`planned`
 
 **Goal**
 
@@ -326,6 +364,10 @@ When a save conflict or external-change conflict occurs, the user should get a c
 
 ### Issue 9: Generalize the current search modal into a command palette
 
+**Status**
+
+`planned`
+
 **Goal**
 
 Replace the current search-only overlay with a more capable command palette that supports note opening and app actions from one keyboard surface.
@@ -363,6 +405,10 @@ The app already has a global search modal and a main-process menu-command channe
 ---
 
 ### Issue 10: Move selected toolbar/sidebar actions behind the command palette
+
+**Status**
+
+`planned`
 
 **Goal**
 

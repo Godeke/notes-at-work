@@ -6,6 +6,7 @@ function runAutosaveWorkerTask({
   indexState,
   relPath,
   bodyContent,
+  saveOptions = {},
   workerPath = path.join(__dirname, 'workers', 'autosaveWorker.js')
 }) {
   return new Promise((resolve, reject) => {
@@ -15,7 +16,8 @@ function runAutosaveWorkerTask({
         settings,
         indexState,
         relPath,
-        bodyContent
+        bodyContent,
+        saveOptions
       }
     });
 

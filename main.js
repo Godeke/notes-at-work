@@ -305,7 +305,7 @@ async function runDeferredIndexHealthCheck(reason = 'startup') {
   return indexHealthPromise;
 }
 
-async function runAutosaveWorker(relPath, bodyContent) {
+async function runAutosaveWorker(relPath, bodyContent, saveOptions = {}) {
   const workerSettings = {
     ...notesService.settings,
     collection_root: notesService.collectionRoot,
@@ -317,14 +317,15 @@ async function runAutosaveWorker(relPath, bodyContent) {
     settings: workerSettings,
     indexState: notesService.indexManager.serializeState(),
     relPath,
-    bodyContent
+    bodyContent,
+    saveOptions
   });
 
   if (indexState) {
     notesService.indexManager.hydrateState(indexState);
   }
 
-  if (notesService.settings.enable_search_enrichment !== false) {
+  if (result && result.ok === true && notesService.settings.enable_search_enrichment !== false) {
     notesService.enqueueSearchEnrichmentByRelPath(relPath, 'update').catch((error) => {
       console.warn(`MAIN: Autosave enrichment enqueue failed for ${relPath}:`, error);
     });
@@ -518,6 +519,15 @@ function createMenu() {
           click: () => {
             if (win && !win.isDestroyed()) {
               win.webContents.send('menu-command', 'replace-in-note');
+            }
+          }
+        },
+        {
+          label: 'Note History',
+          accelerator: 'CmdOrCtrl+Shift+H',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'open-note-history');
             }
           }
         },
@@ -759,15 +769,52 @@ ipcMain.handle('read-note', async (e, relPath) => {
 });
 
 ipcMain.handle('list-note-history', async (e, relPath) => {
-  return await notesService.listNoteHistory(relPath);
+  try {
+    const revisions = await notesService.listNoteHistory(relPath);
+    return {
+      ok: true,
+      currentPath: relPath,
+      revisions
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      currentPath: relPath,
+      error: error.message || 'Failed to load note history'
+    };
+  }
 });
 
 ipcMain.handle('read-note-revision', async (e, relPath, revisionId) => {
-  return await notesService.readNoteRevision(relPath, revisionId);
+  try {
+    const revision = await notesService.readNoteRevision(relPath, revisionId);
+    return {
+      ok: true,
+      currentPath: relPath,
+      revisionId,
+      revision
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      currentPath: relPath,
+      revisionId,
+      error: error.message || 'Failed to load note revision'
+    };
+  }
 });
 
 ipcMain.handle('restore-note-revision', async (e, relPath, revisionId) => {
-  return await notesService.restoreNoteRevision(relPath, revisionId);
+  try {
+    return await notesService.restoreNoteRevision(relPath, revisionId);
+  } catch (error) {
+    return {
+      ok: false,
+      currentPath: relPath,
+      revisionId,
+      error: error.message || 'Failed to restore note revision'
+    };
+  }
 });
 
 ipcMain.handle('create-note', async (e, title, content = '') => {
@@ -778,7 +825,7 @@ ipcMain.handle('create-note-with-slug', async (e, title, slug, content = '') => 
   return await notesService.createNoteWithSlug(title, slug, content);
 });
 
-ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
+ipcMain.handle('save-note', async (e, relPath, bodyContent, options = {}) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal save for:', fullPath);
@@ -789,13 +836,20 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent) => {
     let result;
 
     try {
-      result = await runAutosaveWorker(relPath, bodyContent);
+      result = await runAutosaveWorker(relPath, bodyContent, options || {});
     } catch (error) {
       console.error(`MAIN: Autosave worker failed for ${relPath}, falling back to main-thread save:`, error);
-      result = await notesService.updateNote(relPath, bodyContent);
+      result = await notesService.updateNote(relPath, bodyContent, options || {});
     }
 
-    recentInternalSaves.set(fullPath, Date.now());
+    if (!result || result.ok !== true) {
+      recentInternalSaves.delete(fullPath);
+      if (result && result.conflict) {
+        console.warn(`MAIN: Save conflict returned for ${fullPath}`);
+      }
+    } else {
+      recentInternalSaves.set(fullPath, Date.now());
+    }
     const totalDurationMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
     console.log(
       `MAIN: Internal save completed for: ${fullPath} (queue=${queueDelayMs.toFixed(2)}ms total=${totalDurationMs.toFixed(2)}ms)`
@@ -1038,6 +1092,12 @@ ipcMain.handle('ui-get-state', async () => {
           editorContent: window.editorBridge ? window.editorBridge.value : document.getElementById('editor').value,
           editorDisabled: window.editorBridge ? window.editorBridge.disabled : document.getElementById('editor').disabled,
           noteTitle: document.getElementById('noteTitle').textContent,
+          autosaveStatus: document.getElementById('autosaveStatus').textContent,
+          pendingExternalChange: window.pendingExternalChange || null,
+          saveConflict: window.saveConflict || null,
+          noteHistoryModalOpen: Boolean(window.__noteHistoryModalOpen),
+          noteHistoryRevisionCount: document.querySelectorAll('#historyList .history-entry').length,
+          noteHistoryPreview: document.getElementById('historyPreviewContent') ? document.getElementById('historyPreviewContent').textContent : '',
           backlinksContent: document.getElementById('backlinks-body').textContent,
           backlinksHTML: document.getElementById('backlinks-body').innerHTML,
           linkStatsKeys: Object.keys(window.linkStats || {}),
