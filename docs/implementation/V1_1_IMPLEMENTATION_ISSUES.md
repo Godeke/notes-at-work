@@ -325,7 +325,7 @@ The persistence and IPC work needs a user-facing surface before the recovery flo
 
 **Status**
 
-`planned`
+`implemented` as of 2026-04-20
 
 **Goal**
 
@@ -366,25 +366,22 @@ When a save conflict or external-change conflict occurs, the user should get a c
 
 **Status**
 
-`planned`
+`implemented` as of 2026-04-20
 
 **Goal**
 
-Replace the current search-only overlay with a more capable command palette that supports note opening and app actions from one keyboard surface.
+Add a command palette for app actions without overloading the existing note-search surface.
 
 **Why now**
 
-The app already has a global search modal and a main-process menu-command channel. This should be built by reusing those patterns rather than creating a second overlay framework.
+The app already has a strong note-search dialog and a main-process menu-command channel. Keeping them separate preserves clarity: search should search notes, while the palette should run commands.
 
 **Implementation**
 
-- evolve the current global search overlay into a palette model
-- support grouped results such as:
-  - notes
-  - commands
-  - recent actions
-- keep note open as the default high-priority mode
+- keep `Ctrl+K` focused on note search
+- add a separate `Ctrl+P` command palette for app actions
 - define palette actions in data rather than scattering them through event handlers
+- keep the two overlays visually consistent even though they serve different jobs
 
 **Likely code areas**
 
@@ -395,7 +392,8 @@ The app already has a global search modal and a main-process menu-command channe
 **Acceptance criteria**
 
 - `Ctrl+P` opens the palette
-- notes and commands are keyboard navigable in one flow
+- `Ctrl+K` continues to open note search
+- notes and commands no longer compete inside the same overlay
 - the palette can trigger core actions without mouse interaction
 
 **Dependencies**
@@ -408,7 +406,7 @@ The app already has a global search modal and a main-process menu-command channe
 
 **Status**
 
-`planned`
+`implemented` as of 2026-04-20
 
 **Goal**
 

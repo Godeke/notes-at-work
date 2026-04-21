@@ -126,6 +126,8 @@ test('dirty notes surface external-change state and reject stale saves without l
     'utf8'
   );
 
+  await expect(page.locator('#conflictModal')).toBeVisible();
+  await page.locator('#conflictContinueBtn').click();
   await page.locator('#saveBtn').click();
 
   await expect.poll(async () => {
@@ -141,6 +143,7 @@ test('dirty notes surface external-change state and reject stale saves without l
     editorContent: '# Conflict Playground\n\nEditor keeps this unsaved change.\n'
   });
 
+  await page.locator('#conflictContinueBtn').click();
   await page.getByRole('button', { name: 'Conflict Playground' }).click();
 
   await expect.poll(async () => {
@@ -159,53 +162,241 @@ test('dirty notes surface external-change state and reject stale saves without l
   expect(saved).not.toContain('Editor keeps this unsaved change.');
 });
 
-test('typing again while a successful save result is still in flight does not self-conflict on the next autosave', async ({ page, createNote, readCollectionNote }) => {
-  const created = await createNote('Autosave Race', '# Autosave Race\n\nOriginal content.\n');
+test('external changes on dirty notes open the recovery modal and allow continuing manual review', async ({ page, createNote }) => {
+  const created = await createNote('Conflict Review', '# Conflict Review\n\nOriginal content.\n');
 
-  await page.evaluate(() => {
-    if (window.__saveDelayInstalled) return;
-    const originalSaveNote = window.api.saveNote;
-    window.api.saveNote = (...args) =>
-      new Promise((resolve, reject) => {
-        originalSaveNote(...args).then(
-          (result) => setTimeout(() => resolve(result), 1200),
-          reject
-        );
-      });
-    window.__saveDelayInstalled = true;
-  });
-
-  const openResult = await page.evaluate(() => window.api.uiOpenNote('autosave-race'));
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('conflict-review'));
   expect(openResult.success).toBe(true);
 
-  const firstEdit = await page.evaluate(() =>
-    window.api.uiTypeInEditor('# Autosave Race\n\nFirst autosave payload.\n', false)
-  );
-  expect(firstEdit.success).toBe(true);
+  await page.waitForTimeout(5200);
 
-  await page.waitForTimeout(1700);
-
-  const secondEdit = await page.evaluate(() =>
-    window.api.uiTypeInEditor('\nSecond wave of typing.\n', true)
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Conflict Review\n\nLocal unsaved edits stay visible.\n', false)
   );
-  expect(secondEdit.success).toBe(true);
+  expect(editResult.success).toBe(true);
+
+  await fs.writeFile(
+    created.absolutePath,
+    [
+      '---',
+      'title: Conflict Review',
+      `created_at: ${new Date().toISOString()}`,
+      `updated_at: ${new Date().toISOString()}`,
+      '---',
+      '# Conflict Review',
+      '',
+      'Disk copy changed underneath the editor.'
+    ].join('\n'),
+    'utf8'
+  );
 
   await expect.poll(async () => {
     const state = await page.evaluate(() => window.api.uiGetState());
     return {
-      hasSaveConflict: Boolean(state.saveConflict),
-      editorContent: state.editorContent,
-      autosaveStatus: state.autosaveStatus
+      pendingExternalChange: Boolean(state.pendingExternalChange),
+      conflictModalOpen: Boolean(state.conflictModalOpen),
+      editorVisible: state.conflictEditorContent.includes('Local unsaved edits stay visible.'),
+      diskVisible: state.conflictDiskContent.includes('Disk copy changed underneath the editor.'),
+      baseVisible: state.conflictBaseContent.includes('Original content.')
     };
-  }, { timeout: 8000 }).toEqual({
+  }).toEqual({
+    pendingExternalChange: true,
+    conflictModalOpen: true,
+    editorVisible: true,
+    diskVisible: true,
+    baseVisible: true
+  });
+
+  await page.locator('#conflictContinueBtn').click();
+
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => window.api.uiGetState());
+    return {
+      conflictModalOpen: Boolean(state.conflictModalOpen),
+      pendingExternalChange: Boolean(state.pendingExternalChange),
+      editorContent: state.editorContent
+    };
+  }).toEqual({
+    conflictModalOpen: false,
+    pendingExternalChange: true,
+    editorContent: '# Conflict Review\n\nLocal unsaved edits stay visible.\n'
+  });
+
+  await page.locator('#noteStateIndicator').click();
+  await expect(page.locator('#conflictModal')).toBeVisible();
+});
+
+test('conflict recovery can reload the disk version without losing the newer file state', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Reload Conflict', '# Reload Conflict\n\nOriginal content.\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('reload-conflict'));
+  expect(openResult.success).toBe(true);
+
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Reload Conflict\n\nEditor copy should be discarded on reload.\n', false)
+  );
+  expect(editResult.success).toBe(true);
+
+  await fs.writeFile(
+    created.absolutePath,
+    [
+      '---',
+      'title: Reload Conflict',
+      `created_at: ${new Date().toISOString()}`,
+      `updated_at: ${new Date().toISOString()}`,
+      '---',
+      '# Reload Conflict',
+      '',
+      'Disk copy should become the editor version.'
+    ].join('\n'),
+    'utf8'
+  );
+
+  await page.evaluate(() => {
+    if (window.__conflictModalOpen) {
+      document.getElementById('conflictContinueBtn').click();
+    }
+    document.getElementById('saveBtn').click();
+  });
+  await expect(page.locator('#conflictModal')).toBeVisible();
+
+  await page.locator('#conflictReloadDiskBtn').click();
+
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => window.api.uiGetState());
+    return {
+      conflictModalOpen: Boolean(state.conflictModalOpen),
+      pendingExternalChange: Boolean(state.pendingExternalChange),
+      hasSaveConflict: Boolean(state.saveConflict),
+      autosaveStatus: state.autosaveStatus,
+      editorContent: state.editorContent
+    };
+  }).toEqual({
+    conflictModalOpen: false,
+    pendingExternalChange: false,
     hasSaveConflict: false,
-    editorContent: '# Autosave Race\n\nFirst autosave payload.\n\nSecond wave of typing.\n',
-    autosaveStatus: 'Saved'
+    autosaveStatus: 'Reloaded disk version',
+    editorContent: '# Reload Conflict\n\nDisk copy should become the editor version.'
   });
 
   const saved = await readCollectionNote(created.path);
-  expect(saved).toContain('First autosave payload.');
-  expect(saved).toContain('Second wave of typing.');
+  expect(saved).toContain('Disk copy should become the editor version.');
+  expect(saved).not.toContain('Editor copy should be discarded on reload.');
+});
+
+test('conflict recovery can keep local edits as a new note', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Recovered Conflict', '# Recovered Conflict\n\nOriginal content.\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('recovered-conflict'));
+  expect(openResult.success).toBe(true);
+
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Recovered Conflict\n\nLocal edits become the recovered note.\n', false)
+  );
+  expect(editResult.success).toBe(true);
+
+  await fs.writeFile(
+    created.absolutePath,
+    [
+      '---',
+      'title: Recovered Conflict',
+      `created_at: ${new Date().toISOString()}`,
+      `updated_at: ${new Date().toISOString()}`,
+      '---',
+      '# Recovered Conflict',
+      '',
+      'Disk version remains on the original note.'
+    ].join('\n'),
+    'utf8'
+  );
+
+  await page.evaluate(() => {
+    if (window.__conflictModalOpen) {
+      document.getElementById('conflictContinueBtn').click();
+    }
+    document.getElementById('saveBtn').click();
+  });
+  await expect(page.locator('#conflictModal')).toBeVisible();
+
+  await page.locator('#conflictKeepMineBtn').click();
+
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => window.api.uiGetState());
+    return {
+      conflictModalOpen: Boolean(state.conflictModalOpen),
+      currentSlug: state.currentSlug,
+      noteTitle: state.noteTitle,
+      hasRecoveredContent: state.editorContent.includes('Local edits become the recovered note.'),
+      autosaveStatus: state.autosaveStatus
+    };
+  }).toEqual({
+    conflictModalOpen: false,
+    currentSlug: 'recovered-conflict-recovered',
+    noteTitle: 'Recovered Conflict (Recovered)',
+    hasRecoveredContent: true,
+    autosaveStatus: 'Recovered to new note'
+  });
+
+  const original = await readCollectionNote(created.path);
+  expect(original).toContain('Disk version remains on the original note.');
+  expect(original).not.toContain('Local edits become the recovered note.');
+});
+
+test('typing again while a successful save result is still in flight does not self-conflict on the next autosave', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Autosave Race', '# Autosave Race\n\nOriginal content.\n');
+
+  await page.evaluate(() => {
+    if (window.__originalSaveNoteForTest) return;
+    window.__originalSaveNoteForTest = window.api.saveNote;
+    window.api.saveNote = (...args) =>
+      new Promise((resolve, reject) => {
+        window.__originalSaveNoteForTest(...args).then(
+          (result) => setTimeout(() => resolve(result), 1200),
+          reject
+        );
+      });
+  });
+
+  try {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('autosave-race'));
+    expect(openResult.success).toBe(true);
+
+    const firstEdit = await page.evaluate(() =>
+      window.api.uiTypeInEditor('# Autosave Race\n\nFirst autosave payload.\n', false)
+    );
+    expect(firstEdit.success).toBe(true);
+
+    await page.waitForTimeout(1700);
+
+    const secondEdit = await page.evaluate(() =>
+      window.api.uiTypeInEditor('\nSecond wave of typing.\n', true)
+    );
+    expect(secondEdit.success).toBe(true);
+
+    await expect.poll(async () => {
+      const state = await page.evaluate(() => window.api.uiGetState());
+      return {
+        hasSaveConflict: Boolean(state.saveConflict),
+        editorContent: state.editorContent,
+        autosaveStatus: state.autosaveStatus
+      };
+    }, { timeout: 8000 }).toEqual({
+      hasSaveConflict: false,
+      editorContent: '# Autosave Race\n\nFirst autosave payload.\n\nSecond wave of typing.\n',
+      autosaveStatus: 'Saved'
+    });
+
+    const saved = await readCollectionNote(created.path);
+    expect(saved).toContain('First autosave payload.');
+    expect(saved).toContain('Second wave of typing.');
+  } finally {
+    await page.evaluate(() => {
+      if (window.__originalSaveNoteForTest) {
+        window.api.saveNote = window.__originalSaveNoteForTest;
+        delete window.__originalSaveNoteForTest;
+      }
+    });
+  }
 });
 
 test('note history modal lists revisions and restores a selected revision', async ({ page, createNote, readCollectionNote }) => {
@@ -232,7 +423,7 @@ test('note history modal lists revisions and restores a selected revision', asyn
   const openResult = await page.evaluate(() => window.api.uiOpenNote('history-recovery'));
   expect(openResult.success).toBe(true);
 
-  await page.locator('#historyBtn').click();
+  await page.keyboard.press('Control+Shift+H');
   await expect(page.locator('#historyModal')).toBeVisible();
   await expect(page.locator('#historyList .history-entry')).toHaveCount(2);
 
@@ -378,20 +569,53 @@ test('toggle-task updates the backing note through the virtual incomplete tasks 
   expect(virtualState.currentSlug).toBe('incomplete-tasks');
 });
 
-test('global search can open a matching note from the modal', async ({ page, createNote }) => {
+test('global search can open a matching note from the keyboard', async ({ page, createNote }) => {
   const created = await createNote('Kubernetes Networking', '# Kubernetes Networking\n\nCNI debugging and pod routing.\n');
 
-  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.keyboard.press('Control+K');
+  await expect(page.locator('#searchModal')).toBeVisible();
   await page.locator('#globalSearchInput').fill('pod routing');
-  const resultButton = page.locator('.search-result-item').first();
+  const resultButton = page.locator('#globalSearchResults .search-result-item').first();
   await expect(resultButton).toBeVisible();
-  await resultButton.click();
+  await page.keyboard.press('Enter');
 
   await expect(page.locator('#noteTitle')).toHaveText('Kubernetes Networking');
 
   const uiState = await page.evaluate(() => window.api.uiGetState());
   expect(uiState.currentPath).toBe(created.path);
   expect(uiState.editorContent).toContain('pod routing');
+});
+
+test('command palette can run diagnostics without mouse interaction', async ({ page }) => {
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+
+  await page.locator('#commandPaletteInput').fill('diagnostics');
+
+  const resultButton = page.locator('#commandPaletteResults .search-result-item').first();
+  await expect(resultButton).toBeVisible();
+  await expect(resultButton.locator('.search-result-badge.command-type')).toHaveText('Command');
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#diagnosticsModal')).toBeVisible();
+});
+
+test('command palette does not surface note search results', async ({ page, createNote }) => {
+  await createNote('Pod Routing Notes', '# Pod Routing Notes\n\nNetwork debugging content.\n');
+
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('pod routing');
+
+  await expect(page.locator('#commandPaletteResults .search-result-item')).toHaveCount(0);
+  await expect(page.locator('#commandPaletteResults .search-result-empty')).toHaveText('No commands match.');
+});
+
+test('redundant palette-managed chrome buttons are removed', async ({ page }) => {
+  await expect(page.locator('#openSearchBtn')).toHaveCount(0);
+  await expect(page.locator('#historyBtn')).toHaveCount(0);
+  await expect(page.locator('#toggleWrapBtn')).toHaveCount(0);
+  await expect(page.locator('#toggleLineNumbersBtn')).toHaveCount(0);
 });
 
 test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, createNote }) => {
@@ -424,10 +648,11 @@ test('deleting the open note selects home and keeps real keyboard focus in the e
 test('global search renders note-type badges for results', async ({ page, createNote }) => {
   await createNote('SQL Scratchpad', '```sql\nselect id, name from accounts;\n```');
 
-  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.keyboard.press('Control+K');
+  await expect(page.locator('#searchModal')).toBeVisible();
   await page.locator('#globalSearchInput').fill('accounts');
 
-  const resultButton = page.locator('.search-result-item').first();
+  const resultButton = page.locator('#globalSearchResults .search-result-item').first();
   await expect(resultButton).toBeVisible();
   await expect(resultButton.locator('.search-result-badge.note-type')).toHaveText('code');
 });
@@ -435,10 +660,11 @@ test('global search renders note-type badges for results', async ({ page, create
 test('global search highlights matched terms in the title and snippet', async ({ page, createNote }) => {
   await createNote('Kubernetes Routing Guide', '# Kubernetes Routing Guide\n\nTroubleshoot pod routing across clusters.\n');
 
-  await page.getByRole('button', { name: 'Search Notes... Ctrl+K' }).click();
+  await page.keyboard.press('Control+K');
+  await expect(page.locator('#searchModal')).toBeVisible();
   await page.locator('#globalSearchInput').fill('routing');
 
-  const resultButton = page.locator('.search-result-item').first();
+  const resultButton = page.locator('#globalSearchResults .search-result-item').first();
   await expect(resultButton).toBeVisible();
   await expect(resultButton.locator('.search-result-title .search-result-highlight')).toHaveText('Routing');
   await expect(resultButton.locator('.search-result-snippet .search-result-highlight').first()).toHaveText(/routing/i);

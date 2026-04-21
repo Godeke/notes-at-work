@@ -151,6 +151,9 @@ window.addEventListener('DOMContentLoaded', () => {
   const searchModal = document.getElementById('searchModal');
   const globalSearchInput = document.getElementById('globalSearchInput');
   const globalSearchResults = document.getElementById('globalSearchResults');
+  const commandPaletteModal = document.getElementById('commandPaletteModal');
+  const commandPaletteInput = document.getElementById('commandPaletteInput');
+  const commandPaletteResults = document.getElementById('commandPaletteResults');
   const newNoteModal = document.getElementById('newNoteModal');
   const newNoteInput = document.getElementById('newNoteInput');
   const newNoteConfirmBtn = document.getElementById('newNoteConfirmBtn');
@@ -172,6 +175,22 @@ window.addEventListener('DOMContentLoaded', () => {
   const historyRefreshBtn = document.getElementById('historyRefreshBtn');
   const historyRestoreBtn = document.getElementById('historyRestoreBtn');
   const historyCloseBtn = document.getElementById('historyCloseBtn');
+  const conflictModal = document.getElementById('conflictModal');
+  const conflictModalTitleEl = document.getElementById('conflictModalTitle');
+  const conflictModalSubtitleEl = document.getElementById('conflictModalSubtitle');
+  const conflictSummaryEl = document.getElementById('conflictSummary');
+  const conflictFeedbackEl = document.getElementById('conflictFeedback');
+  const conflictActionFeedbackEl = document.getElementById('conflictActionFeedback');
+  const conflictEditorMetaEl = document.getElementById('conflictEditorMeta');
+  const conflictEditorContentEl = document.getElementById('conflictEditorContent');
+  const conflictDiskMetaEl = document.getElementById('conflictDiskMeta');
+  const conflictDiskContentEl = document.getElementById('conflictDiskContent');
+  const conflictBaseMetaEl = document.getElementById('conflictBaseMeta');
+  const conflictBaseContentEl = document.getElementById('conflictBaseContent');
+  const conflictContinueBtn = document.getElementById('conflictContinueBtn');
+  const conflictOpenHistoryBtn = document.getElementById('conflictOpenHistoryBtn');
+  const conflictKeepMineBtn = document.getElementById('conflictKeepMineBtn');
+  const conflictReloadDiskBtn = document.getElementById('conflictReloadDiskBtn');
   // Formatting buttons
   // Formatting buttons removed from toolbar; context menu still uses same logic via simulated clicks.
   const fmtBold = null;
@@ -190,12 +209,15 @@ window.addEventListener('DOMContentLoaded', () => {
   let previewRenderSequence = 0;
   let currentVirtualNote = null;
   let currentNoteFreshness = null;
+  let currentNoteBaseSnapshot = null;
   let pendingExternalChange = null;
   let saveConflictState = null;
   let notesCache = [];
   let globalSearchItems = [];
   let globalSearchActiveIndex = 0;
   let globalSearchRequestId = 0;
+  let commandPaletteItems = [];
+  let commandPaletteActiveIndex = 0;
   let pendingMissingLinkCreations = new Set();
   let diagnosticsBusy = false;
   let noteHistoryItems = [];
@@ -203,6 +225,9 @@ window.addEventListener('DOMContentLoaded', () => {
   let noteHistorySelectedRevision = null;
   let noteHistoryRequestId = 0;
   let noteHistoryBusy = false;
+  let conflictRecoveryContext = null;
+  let conflictRecoveryRequestId = 0;
+  let conflictRecoveryBusy = false;
   let findMatches = [];
   let activeFindIndex = -1;
   let replaceMode = false;
@@ -237,6 +262,7 @@ window.addEventListener('DOMContentLoaded', () => {
   window.pendingExternalChange = null;
   window.saveConflict = null;
   window.editorBridge = null;
+  window.__conflictModalOpen = false;
   window.__noteHistoryModalOpen = false;
 
   const editorWrapCompartment = new Compartment();
@@ -1082,6 +1108,23 @@ window.addEventListener('DOMContentLoaded', () => {
     currentNoteFreshness = freshness && typeof freshness === 'object' ? { ...freshness } : null;
   }
 
+  function updateCurrentNoteBaseSnapshot(snapshot) {
+    if (!snapshot) {
+      currentNoteBaseSnapshot = null;
+      return;
+    }
+
+    currentNoteBaseSnapshot = {
+      path: snapshot.path || currentPath || null,
+      title: snapshot.title || noteTitleEl.textContent || '',
+      content: String(snapshot.content || ''),
+      freshness: snapshot.freshness && typeof snapshot.freshness === 'object'
+        ? { ...snapshot.freshness }
+        : null,
+      capturedAt: snapshot.capturedAt || new Date().toISOString()
+    };
+  }
+
   function isHistoryAvailableForCurrentNote() {
     return Boolean(currentPath && !(currentVirtualNote && currentVirtualNote.editable === false));
   }
@@ -1120,6 +1163,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     noteStateIndicator.className = className;
+    noteStateIndicator.classList.toggle('actionable', Boolean(saveConflictState || pendingExternalChange));
     noteStateIndicator.textContent = text;
     noteStateIndicator.title = title;
   }
@@ -1127,12 +1171,18 @@ window.addEventListener('DOMContentLoaded', () => {
   function setPendingExternalChange(state) {
     pendingExternalChange = state ? { ...state } : null;
     window.pendingExternalChange = pendingExternalChange;
+    if (!pendingExternalChange && !saveConflictState) {
+      closeConflictRecoveryModal({ preserveState: false });
+    }
     renderNoteStateIndicator();
   }
 
   function setSaveConflictState(state) {
     saveConflictState = state ? { ...state } : null;
     window.saveConflict = saveConflictState;
+    if (!saveConflictState && !pendingExternalChange) {
+      closeConflictRecoveryModal({ preserveState: false });
+    }
     renderNoteStateIndicator();
   }
 
@@ -1479,9 +1529,11 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function clearOpenNoteState() {
     closeNoteHistoryModal({ preserveState: false });
+    closeConflictRecoveryModal({ preserveState: false });
     updateGlobalCurrentPath(null);
     currentVirtualNote = null;
     updateCurrentNoteFreshness(null);
+    updateCurrentNoteBaseSnapshot(null);
     setPendingExternalChange(null);
     setSaveConflictState(null);
     updateGlobalDirty(false);
@@ -2168,7 +2220,14 @@ window.addEventListener('DOMContentLoaded', () => {
       if (historyBtn) historyBtn.disabled = !isEditable;
       renameBtn.disabled = !isEditable;
       deleteBtn.disabled = !isEditable;
-      noteTitleEl.textContent = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
+      const openedTitle = (note.metadata && note.metadata.title) || relPath.split('/').pop().replace(/\.md$/,'');
+      noteTitleEl.textContent = openedTitle;
+      updateCurrentNoteBaseSnapshot({
+        path: relPath,
+        title: openedTitle,
+        content: note.content || '',
+        freshness: note.freshness || null
+      });
       updateGlobalDirty(false);
       saveBtn.disabled = true;
       setAutosaveStatus(isEditable ? 'Idle' : 'Derived view', { allowConflictOverride: !isEditable });
@@ -2216,7 +2275,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function scheduleAutosave(){ // Debounced autosave timer
-    if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
+    if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false) || saveConflictState) return;
     if(autosaveTimer) clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(runAutosave, AUTOSAVE_MS);
   }
@@ -2228,6 +2287,12 @@ window.addEventListener('DOMContentLoaded', () => {
   function applySuccessfulSaveResult(result, options = {}) {
     applyAuthoritativeLinkState(result.linkStats, { currentPath: result.currentPath ?? currentPath });
     updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
+    updateCurrentNoteBaseSnapshot({
+      path: result.currentPath ?? currentPath,
+      title: noteTitleEl.textContent || '',
+      content: options.savedContent != null ? options.savedContent : editorEl.value,
+      freshness: result.freshness || currentNoteFreshness
+    });
     setPendingExternalChange(null);
     setSaveConflictState(null);
     updateGlobalDirty(false);
@@ -2246,14 +2311,19 @@ window.addEventListener('DOMContentLoaded', () => {
     saveBtn.disabled = false;
     updateGlobalDirty(true);
     log(`Save conflict for ${result.currentPath || currentPath}: ${result.message || 'Note changed on disk since it was loaded'}`);
+    void openConflictRecoveryModal({
+      source: 'save-conflict',
+      conflictResult: result
+    });
   }
 
   async function performSave(options = {}) {
     if (!currentPath) return { ok: false, skipped: true };
 
     const requestedPath = currentPath;
+    const requestedBody = editorEl.value;
     const revision = beginStateRevision();
-    const result = await window.api.saveNote(currentPath, editorEl.value, {
+    const result = await window.api.saveNote(currentPath, requestedBody, {
       expectedFreshness: currentNoteFreshness
     });
 
@@ -2261,6 +2331,12 @@ window.addEventListener('DOMContentLoaded', () => {
       if (!isActiveStateRevision(revision)) {
         if (currentPath === requestedPath) {
           updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
+          updateCurrentNoteBaseSnapshot({
+            path: requestedPath,
+            title: noteTitleEl.textContent || '',
+            content: requestedBody,
+            freshness: result.freshness || currentNoteFreshness
+          });
           setPendingExternalChange(null);
           setSaveConflictState(null);
           saveBtn.disabled = false;
@@ -2268,7 +2344,10 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         return { ok: false, stale: true, result };
       }
-      applySuccessfulSaveResult(result, options);
+      applySuccessfulSaveResult(result, {
+        ...options,
+        savedContent: requestedBody
+      });
       if (options.traceMessage) {
         trace(options.traceMessage);
       }
@@ -2291,7 +2370,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function runAutosave(){
-    if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
+    if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false) || saveConflictState) return;
     setAutosaveStatus('Saving...');
     
     try {
@@ -2335,6 +2414,15 @@ window.addEventListener('DOMContentLoaded', () => {
   if (historyBtn) {
     historyBtn.addEventListener('click', () => {
       openNoteHistoryModal();
+    });
+  }
+
+  if (noteStateIndicator) {
+    noteStateIndicator.addEventListener('click', () => {
+      if (!saveConflictState && !pendingExternalChange) return;
+      void openConflictRecoveryModal({
+        source: saveConflictState ? 'save-conflict' : 'external-change'
+      });
     });
   }
 
@@ -3027,17 +3115,17 @@ window.addEventListener('DOMContentLoaded', () => {
         return;
       }
       if (command === 'find-in-note') {
-        if (searchModal && searchModal.style.display === 'block') return;
+        if (isCommandSurfaceOpen()) return;
         openFindBar('find');
         return;
       }
       if (command === 'replace-in-note') {
-        if (searchModal && searchModal.style.display === 'block') return;
+        if (isCommandSurfaceOpen()) return;
         openFindBar('replace');
         return;
       }
       if (command === 'open-note-history') {
-        if (searchModal && searchModal.style.display === 'block') return;
+        if (isCommandSurfaceOpen()) return;
         openNoteHistoryModal();
       }
     });
@@ -3106,6 +3194,9 @@ window.addEventListener('DOMContentLoaded', () => {
           relPath,
           reason,
           detectedAt: new Date().toISOString()
+        });
+        void openConflictRecoveryModal({
+          source: 'external-change'
         });
       }
 
@@ -3674,9 +3765,338 @@ window.addEventListener('DOMContentLoaded', () => {
     return -1;
   }
 
+  function isGlobalSearchModalOpen() {
+    return Boolean(searchModal && searchModal.style.display === 'block');
+  }
+
+  function isCommandPaletteModalOpen() {
+    return Boolean(commandPaletteModal && commandPaletteModal.style.display === 'block');
+  }
+
+  function isCommandSurfaceOpen() {
+    return isGlobalSearchModalOpen() || isCommandPaletteModalOpen();
+  }
+
+  function createPaletteNoteItem(note, options = {}) {
+    if (!note || !note.path) return null;
+    return {
+      kind: 'note',
+      path: note.path,
+      title: note.title || (note.metadata && note.metadata.title) || getCurrentSlug(note.path) || note.path,
+      explanation: options.explanation || note.explanation || note.path || 'Note',
+      snippet: options.snippet || note.snippet || note.path || '',
+      matchedTerms: normalizeHighlightTerms(options.matchedTerms != null ? options.matchedTerms : note.matchedTerms),
+      noteType: note.noteType || (note.metadata && note.metadata.noteType) || '',
+      usedEnrichment: Boolean(note.usedEnrichment),
+      enrichmentSource: note.enrichmentSource || null,
+      jumpTarget: options.jumpTarget != null ? options.jumpTarget : note.jumpTarget || null,
+      recent: Boolean(options.recent)
+    };
+  }
+
+  function getCommandPaletteDefinitions() {
+    const editorAvailable = Boolean(currentPath && !editorEl.disabled);
+    const historyAvailable = isHistoryAvailableForCurrentNote();
+    const sidebarCollapsed = isSidebarCollapsed();
+    const wrapEnabled = isEditorWrapEnabled();
+    const lineNumbersEnabled = isEditorLineNumbersEnabled();
+
+    return [
+      {
+        id: 'new-note',
+        title: 'New Note',
+        explanation: 'Command',
+        snippet: 'Create a new note in the current collection.',
+        keywords: ['new', 'create', 'note'],
+        shortcut: 'Ctrl+N',
+        run: () => showNewNoteModal()
+      },
+      {
+        id: 'open-diagnostics',
+        title: 'Open Diagnostics',
+        explanation: 'Command',
+        snippet: 'Inspect index health and rebuild indexes if needed.',
+        keywords: ['diagnostics', 'index', 'health', 'rebuild'],
+        run: () => openDiagnosticsModal()
+      },
+      {
+        id: 'find-in-note',
+        title: 'Find In Note',
+        explanation: 'Command',
+        snippet: 'Search within the current note.',
+        keywords: ['find', 'search', 'note'],
+        shortcut: 'Ctrl+F',
+        when: () => editorAvailable,
+        run: () => openFindBar('find')
+      },
+      {
+        id: 'replace-in-note',
+        title: 'Replace In Note',
+        explanation: 'Command',
+        snippet: 'Find and replace within the current note.',
+        keywords: ['replace', 'find', 'note'],
+        shortcut: 'Ctrl+H',
+        when: () => editorAvailable,
+        run: () => openFindBar('replace')
+      },
+      {
+        id: 'open-note-history',
+        title: 'Open Note History',
+        explanation: 'Command',
+        snippet: 'Browse and restore local revisions for the current note.',
+        keywords: ['history', 'revisions', 'restore', 'versions'],
+        shortcut: 'Ctrl+Shift+H',
+        when: () => historyAvailable,
+        run: () => openNoteHistoryModal()
+      },
+      {
+        id: 'toggle-wrap',
+        title: wrapEnabled ? 'Turn Word Wrap Off' : 'Turn Word Wrap On',
+        explanation: 'Command',
+        snippet: wrapEnabled ? 'Show long lines without wrapping.' : 'Wrap long lines in the editor.',
+        keywords: ['wrap', 'word wrap', 'editor'],
+        when: () => editorAvailable,
+        run: () => {
+          toggleEditorWrap();
+          editorEl.focus({ preventScroll: true });
+        }
+      },
+      {
+        id: 'toggle-line-numbers',
+        title: lineNumbersEnabled ? 'Hide Line Numbers' : 'Show Line Numbers',
+        explanation: 'Command',
+        snippet: lineNumbersEnabled ? 'Hide editor line numbers.' : 'Show editor line numbers.',
+        keywords: ['line', 'numbers', 'gutter', 'editor'],
+        when: () => editorAvailable,
+        run: () => {
+          toggleEditorLineNumbers();
+          editorEl.focus({ preventScroll: true });
+        }
+      },
+      {
+        id: 'toggle-sidebar',
+        title: sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar',
+        explanation: 'Command',
+        snippet: sidebarCollapsed ? 'Expand the note list sidebar.' : 'Collapse the note list sidebar.',
+        keywords: ['sidebar', 'collapse', 'expand', 'notes list'],
+        run: () => {
+          toggleSidebarCollapsed();
+          if (!editorEl.disabled) {
+            editorEl.focus({ preventScroll: true });
+          }
+        }
+      }
+    ].filter(command => !command.when || command.when());
+  }
+
+  function scoreCommandPaletteMatch(command, normalizedQuery, terms) {
+    const title = String(command.title || '').toLowerCase();
+    const explanation = String(command.explanation || '').toLowerCase();
+    const snippet = String(command.snippet || '').toLowerCase();
+    const keywords = Array.isArray(command.keywords) ? command.keywords.join(' ').toLowerCase() : '';
+    const haystack = `${title}\n${explanation}\n${snippet}\n${keywords}`;
+
+    if (!terms.every(term => haystack.includes(term))) return -1;
+
+    let score = 0;
+    if (title === normalizedQuery) score += 120;
+    else if (title.startsWith(normalizedQuery)) score += 80;
+    else if (title.includes(normalizedQuery)) score += 50;
+
+    for (const term of terms) {
+      if (title.startsWith(term)) score += 18;
+      else if (title.includes(term)) score += 12;
+      else if (keywords.includes(term)) score += 7;
+      else if (snippet.includes(term) || explanation.includes(term)) score += 4;
+    }
+
+    return score;
+  }
+
+  function buildCommandPaletteCommandItems(query = '') {
+    const normalizedQuery = String(query || '').trim().toLowerCase();
+    const terms = normalizedQuery.split(/\s+/).filter(Boolean);
+
+    return getCommandPaletteDefinitions()
+      .map((command, index) => ({
+        command,
+        index,
+        score: terms.length ? scoreCommandPaletteMatch(command, normalizedQuery, terms) : 0
+      }))
+      .filter(entry => !terms.length || entry.score >= 0)
+      .sort((a, b) => {
+        if (terms.length && b.score !== a.score) return b.score - a.score;
+        return a.index - b.index;
+      })
+      .map(({ command }) => ({
+        kind: 'command',
+        title: command.title,
+        explanation: command.explanation,
+        snippet: command.snippet,
+        matchedTerms: terms,
+        shortcut: command.shortcut || '',
+        actionId: command.id,
+        execute: command.run
+      }));
+  }
+
+  function buildRecentNotePaletteItems(limit = 6) {
+    const recentViews = getCurrentCollectionRecentViews();
+    const rankedNotes = (Array.isArray(notesCache) ? notesCache : [])
+      .filter(note => note && note.path)
+      .map((note, index) => ({
+        note,
+        index,
+        viewedAt: Number(recentViews[note.path] || 0)
+      }))
+      .sort((a, b) => {
+        if (b.viewedAt !== a.viewedAt) return b.viewedAt - a.viewedAt;
+        return a.index - b.index;
+      });
+
+    const hasActualRecentViews = rankedNotes.some(entry => entry.viewedAt > 0);
+    const selectedNotes = (hasActualRecentViews
+      ? rankedNotes.filter(entry => entry.viewedAt > 0)
+      : rankedNotes
+    ).slice(0, limit);
+
+    return selectedNotes
+      .map(({ note, viewedAt }) => createPaletteNoteItem(note, {
+        explanation: viewedAt > 0 ? 'Recent note' : 'Note',
+        snippet: note.path || '',
+        recent: viewedAt > 0
+      }))
+      .filter(Boolean);
+  }
+
+  function buildSearchPaletteNoteItems(results) {
+    return sortSearchResultsBySidebarOrder(results || [])
+      .map(result => createPaletteNoteItem(result, {
+        explanation: result.explanation || 'Note',
+        snippet: result.snippet || result.path || '',
+        matchedTerms: result.matchedTerms,
+        jumpTarget: result.jumpTarget || null
+      }))
+      .filter(Boolean);
+  }
+
+  function buildDefaultSearchSections() {
+    const recentNoteItems = buildRecentNotePaletteItems();
+    return recentNoteItems.length
+      ? [{ label: 'Recent Notes', items: recentNoteItems }]
+      : [];
+  }
+
+  function buildSearchResultSections(noteResults) {
+    const noteItems = buildSearchPaletteNoteItems(noteResults);
+    return noteItems.length
+      ? [{ label: 'Notes', items: noteItems }]
+      : [];
+  }
+
+  function buildCommandPaletteSections(query = '') {
+    const commandItems = buildCommandPaletteCommandItems(query);
+    return commandItems.length
+      ? [{ label: query ? 'Commands' : 'Available Commands', items: commandItems }]
+      : [];
+  }
+
+  function renderSearchLikeResults(resultsEl, sections, state = {}, options = {}) {
+    const setItems = typeof options.setItems === 'function' ? options.setItems : () => {};
+    const getActiveIndex = typeof options.getActiveIndex === 'function' ? options.getActiveIndex : () => 0;
+    const setActiveIndex = typeof options.setActiveIndex === 'function' ? options.setActiveIndex : () => {};
+    const onActivate = typeof options.onActivate === 'function' ? options.onActivate : (async () => {});
+
+    const normalizedSections = (Array.isArray(sections) ? sections : [])
+      .filter(section => section && Array.isArray(section.items) && section.items.length);
+
+    const items = normalizedSections.flatMap(section => section.items);
+    setItems(items);
+    const activeIndex = Math.min(getActiveIndex(), Math.max(items.length - 1, 0));
+    setActiveIndex(activeIndex);
+
+    if (state.loading) {
+      resultsEl.innerHTML = `<div class="search-result-empty">${escapeHtml(state.loadingMessage || 'Searching...')}</div>`;
+      return;
+    }
+
+    if (!normalizedSections.length) {
+      resultsEl.innerHTML = `<div class="search-result-empty">${escapeHtml(state.emptyMessage || 'No matches found.')}</div>`;
+      return;
+    }
+
+    resultsEl.innerHTML = '';
+    let itemIndex = 0;
+    normalizedSections.forEach(section => {
+      const sectionLabel = document.createElement('div');
+      sectionLabel.className = 'search-results-section-label';
+      sectionLabel.textContent = section.label || 'Results';
+      resultsEl.appendChild(sectionLabel);
+
+      section.items.forEach(item => {
+        const currentIndex = itemIndex++;
+        const badges = [];
+        const highlightTerms = normalizeHighlightTerms(item.matchedTerms);
+
+        if (item.kind === 'command') {
+          badges.push('<span class="search-result-badge command-type">Command</span>');
+          if (item.shortcut) {
+            badges.push(`<span class="search-result-badge shortcut">${escapeHtml(item.shortcut)}</span>`);
+          }
+        } else {
+          if (item.recent) {
+            badges.push('<span class="search-result-badge recent">Recent</span>');
+          }
+          if (item.noteType) {
+            badges.push(`<span class="search-result-badge note-type">${escapeHtml(item.noteType)}</span>`);
+          }
+          if (item.usedEnrichment) {
+            const enrichmentLabel = {
+              alias: 'Alias',
+              keyword: 'Keyword',
+              summary: 'Summary',
+              support: 'Enriched'
+            }[item.enrichmentSource || 'support'] || 'Enriched';
+            badges.push(`<span class="search-result-badge enrichment">${escapeHtml(enrichmentLabel)}</span>`);
+          }
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `search-result-item${currentIndex === globalSearchActiveIndex ? ' active' : ''}`;
+        btn.dataset.searchIndex = String(currentIndex);
+        btn.innerHTML = `
+          <div class="search-result-heading">
+            <div class="search-result-title">${highlightSearchText(item.title || item.path || '', highlightTerms)}</div>
+            <div class="search-result-badges">${badges.join('')}</div>
+          </div>
+          <div class="search-result-reason">${escapeHtml(item.explanation || '')}</div>
+          <div class="search-result-snippet">${highlightSearchText(item.snippet || '', highlightTerms)}</div>
+        `;
+        btn.addEventListener('mouseenter', () => {
+          setActiveIndex(currentIndex);
+          if (typeof options.updateActiveState === 'function') {
+            options.updateActiveState();
+          }
+        });
+        btn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+        });
+        btn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          await onActivate(item);
+        });
+        resultsEl.appendChild(btn);
+      });
+    });
+  }
+
   function openGlobalSearchModal() {
+    closeCommandPaletteModal();
     if (!searchModal) return;
     searchModal.style.display = 'block';
+    void runGlobalSearch();
     requestAnimationFrame(() => {
       globalSearchInput.focus();
       globalSearchInput.select();
@@ -3689,69 +4109,19 @@ window.addEventListener('DOMContentLoaded', () => {
     globalSearchInput.value = '';
     globalSearchItems = [];
     globalSearchActiveIndex = 0;
-    renderGlobalSearchResults([]);
+    globalSearchRequestId += 1;
+    renderGlobalSearchResults([], {
+      emptyMessage: 'Type to search notes, or browse recent notes.'
+    });
   }
 
-  function renderGlobalSearchResults(results, state = {}) {
-    globalSearchItems = Array.isArray(results) ? results : [];
-    globalSearchActiveIndex = Math.min(globalSearchActiveIndex, Math.max(globalSearchItems.length - 1, 0));
-
-    if (state.loading) {
-      globalSearchResults.innerHTML = '<div class="search-result-empty">Searching...</div>';
-      return;
-    }
-
-    if (!globalSearchInput.value.trim()) {
-      globalSearchResults.innerHTML = '<div class="search-result-empty">Type to search across notes.</div>';
-      return;
-    }
-
-    if (!globalSearchItems.length) {
-      globalSearchResults.innerHTML = '<div class="search-result-empty">No matches found.</div>';
-      return;
-    }
-
-    globalSearchResults.innerHTML = '';
-    globalSearchItems.forEach((item, index) => {
-      const badges = [];
-      const highlightTerms = normalizeHighlightTerms(item.matchedTerms);
-      if (item.noteType) {
-        badges.push(`<span class="search-result-badge note-type">${escapeHtml(item.noteType)}</span>`);
-      }
-      if (item.usedEnrichment) {
-        const enrichmentLabel = {
-          alias: 'Alias',
-          keyword: 'Keyword',
-          summary: 'Summary',
-          support: 'Enriched'
-        }[item.enrichmentSource || 'support'] || 'Enriched';
-        badges.push(`<span class="search-result-badge enrichment">${escapeHtml(enrichmentLabel)}</span>`);
-      }
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `search-result-item${index === globalSearchActiveIndex ? ' active' : ''}`;
-      btn.dataset.searchIndex = String(index);
-      btn.innerHTML = `
-        <div class="search-result-heading">
-          <div class="search-result-title">${highlightSearchText(item.title || item.path || '', highlightTerms)}</div>
-          <div class="search-result-badges">${badges.join('')}</div>
-        </div>
-        <div class="search-result-reason">${escapeHtml(item.explanation || '')}</div>
-        <div class="search-result-snippet">${highlightSearchText(item.snippet || '', highlightTerms)}</div>
-      `;
-      btn.addEventListener('mouseenter', () => {
-        globalSearchActiveIndex = index;
-        updateGlobalSearchActiveState();
-      });
-      btn.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-      });
-      btn.addEventListener('click', async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        await activateGlobalSearchResult(item);
-      });
-      globalSearchResults.appendChild(btn);
+  function renderGlobalSearchResults(sections, state = {}) {
+    renderSearchLikeResults(globalSearchResults, sections, state, {
+      setItems: (items) => { globalSearchItems = items; },
+      getActiveIndex: () => globalSearchActiveIndex,
+      setActiveIndex: (index) => { globalSearchActiveIndex = index; },
+      updateActiveState: () => updateGlobalSearchActiveState(),
+      onActivate: activateGlobalSearchResult
     });
   }
 
@@ -3761,6 +4131,10 @@ window.addEventListener('DOMContentLoaded', () => {
     buttons.forEach((btn, index) => {
       btn.classList.toggle('active', index === globalSearchActiveIndex);
     });
+    const activeButton = buttons[globalSearchActiveIndex];
+    if (activeButton) {
+      activeButton.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   async function runGlobalSearch() {
@@ -3768,19 +4142,25 @@ window.addEventListener('DOMContentLoaded', () => {
     const requestId = ++globalSearchRequestId;
 
     if (!query) {
-      renderGlobalSearchResults([]);
+      renderGlobalSearchResults(buildDefaultSearchSections(), {
+        emptyMessage: 'Type to search notes.'
+      });
       return;
     }
 
-    renderGlobalSearchResults([], { loading: true });
+    renderGlobalSearchResults([], { loading: true, loadingMessage: 'Searching notes...' });
     try {
       const response = await window.api.search(query);
       if (requestId !== globalSearchRequestId) return;
-      renderGlobalSearchResults(sortSearchResultsBySidebarOrder(response.results || []));
+      renderGlobalSearchResults(buildSearchResultSections(response.results || []), {
+        emptyMessage: 'No notes match.'
+      });
     } catch (error) {
       if (requestId !== globalSearchRequestId) return;
       log('global search error: ' + error.message);
-      globalSearchResults.innerHTML = '<div class="search-result-empty">Search failed.</div>';
+      renderGlobalSearchResults(buildSearchResultSections([]), {
+        emptyMessage: 'Search failed.'
+      });
     }
   }
 
@@ -3803,6 +4183,72 @@ window.addEventListener('DOMContentLoaded', () => {
   async function openGlobalSearchSelection(index = globalSearchActiveIndex) {
     const item = globalSearchItems[index] || globalSearchItems[0];
     await activateGlobalSearchResult(item);
+  }
+
+  function openCommandPaletteModal() {
+    closeGlobalSearchModal();
+    if (!commandPaletteModal) return;
+    commandPaletteModal.style.display = 'block';
+    renderCommandPaletteResults(buildCommandPaletteSections(''), {
+      emptyMessage: 'No commands available.'
+    });
+    requestAnimationFrame(() => {
+      commandPaletteInput.focus();
+      commandPaletteInput.select();
+    });
+  }
+
+  function closeCommandPaletteModal() {
+    if (!commandPaletteModal) return;
+    commandPaletteModal.style.display = 'none';
+    commandPaletteInput.value = '';
+    commandPaletteItems = [];
+    commandPaletteActiveIndex = 0;
+    renderCommandPaletteResults([], {
+      emptyMessage: 'Type to filter commands.'
+    });
+  }
+
+  function renderCommandPaletteResults(sections, state = {}) {
+    renderSearchLikeResults(commandPaletteResults, sections, state, {
+      setItems: (items) => { commandPaletteItems = items; },
+      getActiveIndex: () => commandPaletteActiveIndex,
+      setActiveIndex: (index) => { commandPaletteActiveIndex = index; },
+      updateActiveState: () => updateCommandPaletteActiveState(),
+      onActivate: activateCommandPaletteItem
+    });
+  }
+
+  function updateCommandPaletteActiveState() {
+    if (!commandPaletteResults) return;
+    const buttons = commandPaletteResults.querySelectorAll('.search-result-item');
+    buttons.forEach((btn, index) => {
+      btn.classList.toggle('active', index === commandPaletteActiveIndex);
+    });
+    const activeButton = buttons[commandPaletteActiveIndex];
+    if (activeButton) {
+      activeButton.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function runCommandPalette() {
+    const query = String(commandPaletteInput && commandPaletteInput.value || '').trim();
+    renderCommandPaletteResults(buildCommandPaletteSections(query), {
+      emptyMessage: query ? 'No commands match.' : 'No commands available.'
+    });
+  }
+
+  async function activateCommandPaletteItem(item) {
+    if (!item) return;
+    closeCommandPaletteModal();
+    if (typeof item.execute === 'function') {
+      await item.execute();
+    }
+  }
+
+  async function openCommandPaletteSelection(index = commandPaletteActiveIndex) {
+    const item = commandPaletteItems[index] || commandPaletteItems[0];
+    await activateCommandPaletteItem(item);
   }
 
   if (findInput) {
@@ -3851,11 +4297,11 @@ window.addEventListener('DOMContentLoaded', () => {
       if (e.key === 'ArrowDown' && globalSearchItems.length) {
         e.preventDefault();
         globalSearchActiveIndex = (globalSearchActiveIndex + 1) % globalSearchItems.length;
-        renderGlobalSearchResults(globalSearchItems);
+        updateGlobalSearchActiveState();
       } else if (e.key === 'ArrowUp' && globalSearchItems.length) {
         e.preventDefault();
         globalSearchActiveIndex = (globalSearchActiveIndex - 1 + globalSearchItems.length) % globalSearchItems.length;
-        renderGlobalSearchResults(globalSearchItems);
+        updateGlobalSearchActiveState();
       } else if (e.key === 'Enter') {
         e.preventDefault();
         await openGlobalSearchSelection();
@@ -3866,9 +4312,38 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  if (commandPaletteInput) {
+    commandPaletteInput.addEventListener('input', () => {
+      runCommandPalette();
+    });
+    commandPaletteInput.addEventListener('keydown', async (e) => {
+      if (e.key === 'ArrowDown' && commandPaletteItems.length) {
+        e.preventDefault();
+        commandPaletteActiveIndex = (commandPaletteActiveIndex + 1) % commandPaletteItems.length;
+        updateCommandPaletteActiveState();
+      } else if (e.key === 'ArrowUp' && commandPaletteItems.length) {
+        e.preventDefault();
+        commandPaletteActiveIndex = (commandPaletteActiveIndex - 1 + commandPaletteItems.length) % commandPaletteItems.length;
+        updateCommandPaletteActiveState();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        await openCommandPaletteSelection();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCommandPaletteModal();
+      }
+    });
+  }
+
   if (searchModal) {
     searchModal.addEventListener('click', (e) => {
       if (e.target === searchModal) closeGlobalSearchModal();
+    });
+  }
+
+  if (commandPaletteModal) {
+    commandPaletteModal.addEventListener('click', (e) => {
+      if (e.target === commandPaletteModal) closeCommandPaletteModal();
     });
   }
 
@@ -4102,7 +4577,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function restoreSelectedNoteHistoryRevision() {
     if (!currentPath || !noteHistorySelectedRevisionId) return;
-    if (dirty || saveConflictState) {
+    const restoringDuringRecovery = Boolean(saveConflictState || pendingExternalChange);
+    if (dirty && !restoringDuringRecovery) {
       setHistoryFeedback('Save or resolve current edits before restoring a prior revision.', {
         target: 'action',
         kind: 'error'
@@ -4166,6 +4642,272 @@ window.addEventListener('DOMContentLoaded', () => {
     historyModal.addEventListener('click', (event) => {
       if (event.target === historyModal) {
         closeNoteHistoryModal({ preserveState: false });
+      }
+    });
+  }
+
+  function formatFreshnessSummary(freshness) {
+    if (!freshness || typeof freshness !== 'object') return 'No freshness data';
+
+    const parts = [];
+    const modifiedAt = Number(freshness.mtimeMs);
+    const byteSize = Number(freshness.size);
+    if (Number.isFinite(modifiedAt) && modifiedAt > 0) {
+      parts.push(`Modified ${formatRevisionTimestamp(new Date(modifiedAt).toISOString())}`);
+    }
+    if (Number.isFinite(byteSize) && byteSize >= 0) {
+      parts.push(formatRevisionByteSize(byteSize));
+    }
+    return parts.join(' • ') || 'No freshness data';
+  }
+
+  function setConflictFeedback(message, options = {}) {
+    const target = options.target === 'action' ? conflictActionFeedbackEl : conflictFeedbackEl;
+    if (!target) return;
+    target.textContent = String(message || '');
+    target.className = 'conflict-feedback';
+    if (options.kind === 'error') {
+      target.classList.add('error');
+    } else if (options.kind === 'success') {
+      target.classList.add('success');
+    }
+  }
+
+  function clearConflictFeedback() {
+    setConflictFeedback('');
+    setConflictFeedback('', { target: 'action' });
+  }
+
+  function setConflictRecoveryBusy(isBusy, message = '') {
+    conflictRecoveryBusy = isBusy;
+    if (conflictContinueBtn) conflictContinueBtn.disabled = isBusy;
+    if (conflictOpenHistoryBtn) conflictOpenHistoryBtn.disabled = isBusy;
+    if (conflictKeepMineBtn) conflictKeepMineBtn.disabled = isBusy;
+    if (conflictReloadDiskBtn) conflictReloadDiskBtn.disabled = isBusy;
+    if (message) {
+      setConflictFeedback(message, { target: 'action' });
+    } else if (!isBusy) {
+      setConflictFeedback('', { target: 'action' });
+    }
+  }
+
+  function renderConflictPanel(metaEl, contentEl, snapshot, emptyMessage) {
+    if (!metaEl || !contentEl) return;
+
+    if (!snapshot) {
+      metaEl.textContent = emptyMessage || 'Unavailable';
+      contentEl.textContent = emptyMessage || 'Unavailable';
+      contentEl.classList.add('empty');
+      return;
+    }
+
+    const title = snapshot.title ? String(snapshot.title) : 'Untitled';
+    metaEl.textContent = `${title} • ${formatFreshnessSummary(snapshot.freshness)}`;
+    contentEl.textContent = String(snapshot.content || '');
+    contentEl.classList.toggle('empty', String(snapshot.content || '').length === 0);
+    if (!String(snapshot.content || '').length) {
+      contentEl.textContent = '(Empty)';
+    }
+  }
+
+  function renderConflictRecoveryContext(context) {
+    conflictRecoveryContext = context || null;
+    if (!context) return;
+
+    if (conflictModalTitleEl) {
+      conflictModalTitleEl.textContent = context.source === 'save-conflict' ? 'Save Conflict' : 'Changed On Disk';
+    }
+    if (conflictModalSubtitleEl) {
+      conflictModalSubtitleEl.textContent = `${context.title || noteTitleEl.textContent || 'Current note'} • ${context.path || currentPath || ''}`;
+    }
+    if (conflictSummaryEl) {
+      conflictSummaryEl.textContent = context.summary || '';
+    }
+
+    renderConflictPanel(conflictEditorMetaEl, conflictEditorContentEl, context.editorNote, 'No editor content available');
+    renderConflictPanel(conflictDiskMetaEl, conflictDiskContentEl, context.diskNote, 'No disk version available');
+    renderConflictPanel(conflictBaseMetaEl, conflictBaseContentEl, context.baseNote, 'Base version not available');
+    clearConflictFeedback();
+  }
+
+  async function buildConflictRecoveryContext(options = {}) {
+    const source = options.source || (saveConflictState ? 'save-conflict' : 'external-change');
+    const pathForContext = currentPath || (options.conflictResult && options.conflictResult.currentPath) || null;
+    const titleForContext = noteTitleEl.textContent || pathForContext || 'Current note';
+    const editorNote = {
+      title: `${titleForContext} (editor)`,
+      content: editorEl.value,
+      freshness: currentNoteFreshness
+    };
+    const baseNote = currentNoteBaseSnapshot
+      ? {
+          title: `${currentNoteBaseSnapshot.title || titleForContext} (base)`,
+          content: currentNoteBaseSnapshot.content,
+          freshness: currentNoteBaseSnapshot.freshness
+        }
+      : null;
+
+    let diskNote = null;
+    const conflictResult = options.conflictResult || saveConflictState;
+    if (conflictResult && conflictResult.diskNote) {
+      diskNote = {
+        title: (conflictResult.diskNote.metadata && conflictResult.diskNote.metadata.title) || titleForContext,
+        content: conflictResult.diskNote.content || '',
+        freshness: conflictResult.diskNote.freshness || conflictResult.actualFreshness || null
+      };
+    } else if (pathForContext) {
+      const latestNote = await window.api.readNote(pathForContext);
+      diskNote = {
+        title: (latestNote.metadata && latestNote.metadata.title) || titleForContext,
+        content: latestNote.content || '',
+        freshness: latestNote.freshness || null
+      };
+    }
+
+    return {
+      source,
+      path: pathForContext,
+      title: titleForContext,
+      summary: source === 'save-conflict'
+        ? 'Your save was blocked because a newer disk version exists. Nothing was overwritten. Use one of the recovery actions below to preserve your edits or reload the file.'
+        : 'This note changed on disk while you still had unsaved edits. Review the versions before deciding whether to keep your local work, reload disk, or inspect history.',
+      editorNote,
+      diskNote,
+      baseNote
+    };
+  }
+
+  function closeConflictRecoveryModal(options = {}) {
+    if (!conflictModal) return;
+    conflictModal.style.display = 'none';
+    window.__conflictModalOpen = false;
+    conflictRecoveryBusy = false;
+    if (options.preserveState === false) {
+      conflictRecoveryContext = null;
+      if (conflictModalTitleEl) conflictModalTitleEl.textContent = 'Recovery Needed';
+      if (conflictModalSubtitleEl) conflictModalSubtitleEl.textContent = '';
+      if (conflictSummaryEl) conflictSummaryEl.textContent = '';
+      renderConflictPanel(conflictEditorMetaEl, conflictEditorContentEl, null, 'No editor content available');
+      renderConflictPanel(conflictDiskMetaEl, conflictDiskContentEl, null, 'No disk version available');
+      renderConflictPanel(conflictBaseMetaEl, conflictBaseContentEl, null, 'Base version not available');
+    }
+    clearConflictFeedback();
+  }
+
+  async function openConflictRecoveryModal(options = {}) {
+    if (!currentPath || !conflictModal) return;
+
+    conflictModal.style.display = 'block';
+    window.__conflictModalOpen = true;
+    setConflictRecoveryBusy(true, 'Loading recovery details...');
+    if (conflictModalTitleEl) {
+      conflictModalTitleEl.textContent = options.source === 'save-conflict' ? 'Save Conflict' : 'Changed On Disk';
+    }
+    if (conflictModalSubtitleEl) {
+      conflictModalSubtitleEl.textContent = `${noteTitleEl.textContent || 'Current note'} • ${currentPath}`;
+    }
+    if (conflictSummaryEl) {
+      conflictSummaryEl.textContent = 'Loading the latest disk version...';
+    }
+
+    const requestId = ++conflictRecoveryRequestId;
+    try {
+      const context = await buildConflictRecoveryContext(options);
+      if (requestId !== conflictRecoveryRequestId || !window.__conflictModalOpen) return;
+      renderConflictRecoveryContext(context);
+      setConflictRecoveryBusy(false);
+    } catch (error) {
+      if (requestId !== conflictRecoveryRequestId || !window.__conflictModalOpen) return;
+      setConflictRecoveryBusy(false);
+      setConflictFeedback(error.message || 'Failed to load recovery details', { kind: 'error' });
+    }
+  }
+
+  function continueConflictRecoveryEditing() {
+    closeConflictRecoveryModal({ preserveState: false });
+    if (!editorEl.disabled) {
+      requestAnimationFrame(() => {
+        editorEl.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  async function reloadDiskVersionFromConflict() {
+    if (!currentPath) return;
+    setConflictRecoveryBusy(true, 'Reloading latest disk version...');
+    const targetPath = currentPath;
+    closeConflictRecoveryModal({ preserveState: false });
+    await openNote(targetPath, {
+      forceReload: true,
+      skipPendingSave: true,
+      focusEditor: true
+    });
+    setAutosaveStatus('Reloaded disk version', { allowConflictOverride: true });
+  }
+
+  async function keepMineAsRecoveredNote() {
+    if (!currentPath) return;
+    setConflictRecoveryBusy(true, 'Creating recovery note...');
+    try {
+      const baseTitle = noteTitleEl.textContent || 'Recovered note';
+      const created = await window.api.createNote(`${baseTitle} (Recovered)`, editorEl.value);
+      const createdPath = created.currentPath || created.path;
+      if (created.linkStats) {
+        applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
+      }
+      closeConflictRecoveryModal({ preserveState: false });
+      const revision = beginStateRevision();
+      await loadNotes({
+        revision,
+        preferredPath: createdPath,
+        focusEditor: true,
+        openNoteOptions: {
+          skipPendingSave: true
+        }
+      });
+      setAutosaveStatus('Recovered to new note', { allowConflictOverride: true });
+    } catch (error) {
+      setConflictRecoveryBusy(false);
+      setConflictFeedback(error.message || 'Failed to create recovery note', {
+        target: 'action',
+        kind: 'error'
+      });
+    }
+  }
+
+  async function openHistoryFromConflict() {
+    closeConflictRecoveryModal({ preserveState: false });
+    await openNoteHistoryModal();
+  }
+
+  if (conflictContinueBtn) {
+    conflictContinueBtn.addEventListener('click', () => {
+      continueConflictRecoveryEditing();
+    });
+  }
+
+  if (conflictReloadDiskBtn) {
+    conflictReloadDiskBtn.addEventListener('click', () => {
+      reloadDiskVersionFromConflict();
+    });
+  }
+
+  if (conflictKeepMineBtn) {
+    conflictKeepMineBtn.addEventListener('click', () => {
+      keepMineAsRecoveredNote();
+    });
+  }
+
+  if (conflictOpenHistoryBtn) {
+    conflictOpenHistoryBtn.addEventListener('click', () => {
+      openHistoryFromConflict();
+    });
+  }
+
+  if (conflictModal) {
+    conflictModal.addEventListener('click', (event) => {
+      if (event.target === conflictModal) {
+        continueConflictRecoveryEditing();
       }
     });
   }
@@ -4577,6 +5319,18 @@ window.addEventListener('DOMContentLoaded', () => {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (commandPaletteModal && commandPaletteModal.style.display === 'block') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeCommandPaletteModal();
+        return;
+      }
+      if (conflictModal && conflictModal.style.display === 'block') {
+        e.preventDefault();
+        e.stopPropagation();
+        continueConflictRecoveryEditing();
+        return;
+      }
       if (historyModal && historyModal.style.display === 'block') {
         e.preventDefault();
         e.stopPropagation();
@@ -4587,10 +5341,16 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!(e.ctrlKey || e.metaKey)) return;
     const lowerKey = typeof e.key === 'string' ? e.key.toLowerCase() : '';
     const code = typeof e.code === 'string' ? e.code : '';
-    if (e.key.toLowerCase() === 'k') {
+    if (lowerKey === 'k') {
       e.preventDefault();
       e.stopPropagation();
       openGlobalSearchModal();
+      return;
+    }
+    if (lowerKey === 'p') {
+      e.preventDefault();
+      e.stopPropagation();
+      openCommandPaletteModal();
       return;
     }
     if (lowerKey === 'n' || code === 'KeyN') {
@@ -4600,14 +5360,14 @@ window.addEventListener('DOMContentLoaded', () => {
       return;
     }
     if (lowerKey === 'f' || code === 'KeyF') {
-      if (searchModal && searchModal.style.display === 'block') return;
+      if (isCommandSurfaceOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       openFindBar('find');
       return;
     }
     if (lowerKey === 'h' || code === 'KeyH') {
-      if (searchModal && searchModal.style.display === 'block') return;
+      if (isCommandSurfaceOpen()) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.shiftKey) {
