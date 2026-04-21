@@ -2,6 +2,7 @@ const {
   buildPreviewLineAnchors,
   getBottomVisiblePreviewSourceLine,
   findPreviewAnchorForLine,
+  findPreviewHighlightAnchorsForLine,
   getTopVisiblePreviewSourceLine
 } = require('../renderer/previewScrollSync.js');
 
@@ -61,6 +62,20 @@ describe('previewScrollSync', () => {
     ]);
     expect(matched.el).toBe(exactAnchor);
     expect(matched.span).toBe(1);
+  });
+
+  test('returns all tightest containing anchors for preview highlighting', () => {
+    const broadAnchor = createAnchorElement({ startLine: 10, endLine: 14, top: 20, bottom: 180 });
+    const exactAnchorA = createAnchorElement({ startLine: 12, endLine: 12, top: 90, bottom: 110 });
+    const exactAnchorB = createAnchorElement({ startLine: 12, endLine: 12, top: 112, bottom: 132 });
+    const laterAnchor = createAnchorElement({ startLine: 13, endLine: 13, top: 134, bottom: 154 });
+    const root = createRootElement({ top: 0, bottom: 220, anchors: [broadAnchor, exactAnchorA, laterAnchor, exactAnchorB] });
+
+    const anchors = buildPreviewLineAnchors(root);
+    const matched = findPreviewHighlightAnchorsForLine(anchors, 12);
+
+    expect(matched.map((anchor) => anchor.el)).toEqual([exactAnchorA, exactAnchorB]);
+    expect(matched.every((anchor) => anchor.span === 1)).toBe(true);
   });
 
   test('maps the visible position inside a multi-line preview block back to the corresponding source line', () => {

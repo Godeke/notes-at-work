@@ -17,6 +17,7 @@ window.addEventListener('DOMContentLoaded', () => {
     buildPreviewLineAnchors: collectPreviewLineAnchors,
     getBottomVisiblePreviewSourceLine: getBottomVisiblePreviewSourceLineForRoot,
     findPreviewAnchorForLine: matchPreviewAnchorForLine,
+    findPreviewHighlightAnchorsForLine: matchPreviewHighlightAnchorsForLine,
     getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine
   } = window.previewScrollSync || {};
   const { createTrackedRevision } = window.trackedRevision || {};
@@ -27,7 +28,7 @@ window.addEventListener('DOMContentLoaded', () => {
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
 
-  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
+  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -282,6 +283,10 @@ window.addEventListener('DOMContentLoaded', () => {
   let pendingEditorAlignmentLogReason = '';
   let pendingEditorAlignmentLogHandle = 0;
   let currentEditorEditedAt = null;
+  let activePreviewHighlightLine = null;
+  let pendingPreviewHighlightLine = null;
+  let pendingPreviewHighlightHandle = 0;
+  let activePreviewHighlightElements = [];
 
   function updateCurrentEditorEditedAt(isoValue) {
     currentEditorEditedAt = isoValue || null;
@@ -486,6 +491,7 @@ window.addEventListener('DOMContentLoaded', () => {
               if (linkSuggestActive) {
                 handleLinkSuggestion();
               }
+              schedulePreviewActiveLineHighlight(update.state.doc.lineAt(update.state.selection.main.head).number);
             }
           }),
           EditorView.domEventHandlers({
@@ -1335,6 +1341,52 @@ window.addEventListener('DOMContentLoaded', () => {
     return matchPreviewAnchorForLine(scrollSyncState.previewLineAnchors || [], sourceLine);
   }
 
+  function getActiveEditorSourceLine() {
+    if (codeMirrorView) {
+      return codeMirrorView.state.doc.lineAt(codeMirrorView.state.selection.main.head).number;
+    }
+
+    const value = editorEl?.value || '';
+    const position = Math.max(0, Math.min(editorEl?.selectionStart || 0, value.length));
+    return value.slice(0, position).split('\n').length;
+  }
+
+  function clearPreviewActiveLineHighlight() {
+    activePreviewHighlightElements.forEach((el) => {
+      el.classList.remove('preview-active-source-line');
+    });
+    activePreviewHighlightElements = [];
+  }
+
+  function updatePreviewActiveLineHighlight(sourceLine = getActiveEditorSourceLine()) {
+    if (!previewEl) return;
+
+    const nextSourceLine = Number.isFinite(sourceLine) ? sourceLine : null;
+    if (nextSourceLine === activePreviewHighlightLine && activePreviewHighlightElements.length) {
+      return;
+    }
+
+    clearPreviewActiveLineHighlight();
+    activePreviewHighlightLine = nextSourceLine;
+    if (!Number.isFinite(nextSourceLine)) return;
+
+    const matchingAnchors = matchPreviewHighlightAnchorsForLine(scrollSyncState.previewLineAnchors || [], nextSourceLine);
+    activePreviewHighlightElements = matchingAnchors.map((anchor) => anchor.el).filter(Boolean);
+    activePreviewHighlightElements.forEach((el) => {
+      el.classList.add('preview-active-source-line');
+    });
+  }
+
+  function schedulePreviewActiveLineHighlight(sourceLine = null) {
+    pendingPreviewHighlightLine = Number.isFinite(sourceLine) ? sourceLine : getActiveEditorSourceLine();
+    if (pendingPreviewHighlightHandle) return;
+
+    pendingPreviewHighlightHandle = requestAnimationFrame(() => {
+      pendingPreviewHighlightHandle = 0;
+      updatePreviewActiveLineHighlight(pendingPreviewHighlightLine);
+    });
+  }
+
   function syncEditorLineToPreview(sourceLine, alignToBottom = false) {
     if (!Number.isFinite(sourceLine)) return false;
     const anchor = findPreviewAnchorForLine(sourceLine);
@@ -1581,6 +1633,13 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.disabled = true;
     previewEl.innerHTML = '';
     buildPreviewLineAnchors(previewEl);
+    if (pendingPreviewHighlightHandle) {
+      cancelAnimationFrame(pendingPreviewHighlightHandle);
+      pendingPreviewHighlightHandle = 0;
+    }
+    pendingPreviewHighlightLine = null;
+    clearPreviewActiveLineHighlight();
+    activePreviewHighlightLine = null;
     noteTitleEl.textContent = '';
     saveBtn.disabled = true;
     updateHistoryButtonState();
@@ -1909,6 +1968,9 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     previewEl.replaceChildren(...Array.from(stagedPreviewEl.childNodes));
     buildPreviewLineAnchors(previewEl);
+    activePreviewHighlightLine = null;
+    activePreviewHighlightElements = [];
+    updatePreviewActiveLineHighlight();
     bindPreviewScrollSyncObservers(previewEl);
     syncPreviewToEditor();
     updateScrollDiagnostics('render');

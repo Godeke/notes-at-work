@@ -129,11 +129,30 @@
     return containingAnchor || precedingAnchor || anchors[0];
   }
 
+  function findPreviewHighlightAnchorsForLine(anchors = [], sourceLine) {
+    if (!anchors.length || !Number.isFinite(sourceLine)) return [];
+
+    const containingAnchors = anchors.filter((anchor) =>
+      anchor.startLine <= sourceLine && anchor.endLine >= sourceLine
+    );
+    if (!containingAnchors.length) return [];
+
+    let tightestSpan = Infinity;
+    for (const anchor of containingAnchors) {
+      if (anchor.span < tightestSpan) {
+        tightestSpan = anchor.span;
+      }
+    }
+
+    return containingAnchors.filter((anchor) => anchor.span === tightestSpan);
+  }
+
   const api = {
     buildPreviewLineAnchors,
     getBottomVisiblePreviewSourceLine,
     getTopVisiblePreviewSourceLine,
-    findPreviewAnchorForLine
+    findPreviewAnchorForLine,
+    findPreviewHighlightAnchorsForLine
   };
 
   if (typeof module !== 'undefined' && module.exports) {
