@@ -226,6 +226,38 @@ test('external changes on dirty notes open the recovery modal and allow continui
   await expect(page.locator('#conflictModal')).toBeVisible();
 });
 
+test('conflict recovery panels use distinct edited, modified, and captured timestamps', async ({ page, createNote }) => {
+  const created = await createNote('Conflict Timing', '# Conflict Timing\n\nOriginal content.\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('conflict-timing'));
+  expect(openResult.success).toBe(true);
+
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Conflict Timing\n\nLocal edits should show an editor timestamp.\n', false)
+  );
+  expect(editResult.success).toBe(true);
+
+  await fs.writeFile(
+    created.absolutePath,
+    [
+      '---',
+      'title: Conflict Timing',
+      `created_at: ${new Date().toISOString()}`,
+      `updated_at: ${new Date().toISOString()}`,
+      '---',
+      '# Conflict Timing',
+      '',
+      'Disk copy changed after the editor content.'
+    ].join('\n'),
+    'utf8'
+  );
+
+  await expect(page.locator('#conflictModal')).toBeVisible();
+  await expect(page.locator('#conflictEditorMeta')).toContainText('Edited');
+  await expect(page.locator('#conflictDiskMeta')).toContainText('Modified');
+  await expect(page.locator('#conflictBaseMeta')).toContainText('Captured');
+});
+
 test('conflict recovery can reload the disk version without losing the newer file state', async ({ page, createNote, readCollectionNote }) => {
   const created = await createNote('Reload Conflict', '# Reload Conflict\n\nOriginal content.\n');
 
@@ -548,6 +580,37 @@ test('switching notes persists pending edits before the autosave timer fires', a
   const rereadFirst = await page.evaluate((relPath) => window.api.readNote(relPath), first.path);
   expect(rereadFirst.content).toContain('Pending switch save.');
   expect(rereadFirst.content).not.toContain(second.path);
+});
+
+test('undo history is cleared when opening a different note', async ({ page, createNote }) => {
+  await createNote('Undo Source', '# Undo Source\n\nSource note body.\n');
+  const second = await createNote('Undo Target', '# Undo Target\n\nTarget note body.\n');
+
+  const openFirst = await page.evaluate(() => window.api.uiOpenNote('undo-source'));
+  expect(openFirst.success).toBe(true);
+
+  const editResult = await page.evaluate(() => window.api.uiTypeInEditor('\nSource note edit.\n', true));
+  expect(editResult.success).toBe(true);
+
+  const openSecond = await page.evaluate(() => window.api.uiOpenNote('undo-target'));
+  expect(openSecond.success).toBe(true);
+  await expect(page.locator('#noteTitle')).toHaveText('Undo Target');
+
+  const stateBeforeUndo = await page.evaluate(() => window.api.uiGetState());
+
+  await page.locator('#editor').click();
+  await page.keyboard.press('Control+Z');
+
+  await expect.poll(async () => {
+    const state = await page.evaluate(() => window.api.uiGetState());
+    return {
+      currentPath: state.currentPath,
+      editorContent: state.editorContent
+    };
+  }).toEqual({
+    currentPath: second.path,
+    editorContent: stateBeforeUndo.editorContent
+  });
 });
 
 test('toggle-task updates the backing note through the virtual incomplete tasks view', async ({ page, createNote, readCollectionNote }) => {

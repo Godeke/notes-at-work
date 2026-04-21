@@ -281,6 +281,12 @@ window.addEventListener('DOMContentLoaded', () => {
   let suppressEditorInputEvents = 0;
   let pendingEditorAlignmentLogReason = '';
   let pendingEditorAlignmentLogHandle = 0;
+  let currentEditorEditedAt = null;
+
+  function updateCurrentEditorEditedAt(isoValue) {
+    currentEditorEditedAt = isoValue || null;
+    window.currentEditorEditedAt = currentEditorEditedAt;
+  }
 
   function isEditorFocused() {
     return !!(codeMirrorView && codeMirrorView.hasFocus);
@@ -442,29 +448,15 @@ window.addEventListener('DOMContentLoaded', () => {
   ];
 
   function createEditorBridge(hostEl) {
-    function emitEditorScroll() {
-      hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    }
+    function buildEditorState(doc = '', options = {}) {
+      const editable = options.editable ?? (!codeMirrorView || codeMirrorView.state.facet(EditorView.editable) !== false);
+      const wrapEnabled = options.wrapEnabled ?? isEditorWrapEnabled();
+      const lineNumbersEnabled = options.lineNumbersEnabled ?? isEditorLineNumbersEnabled();
+      const selection = options.selection || { anchor: 0, head: 0 };
 
-    function getSelectionRange() {
-      const main = codeMirrorView ? codeMirrorView.state.selection.main : { from: 0, to: 0 };
-      return { start: main.from, end: main.to };
-    }
-
-    function setSelectionRange(start, end = start) {
-      if (!codeMirrorView) return;
-      const docLength = codeMirrorView.state.doc.length;
-      const from = Math.max(0, Math.min(start, docLength));
-      const to = Math.max(0, Math.min(end, docLength));
-      codeMirrorView.dispatch({
-        selection: { anchor: from, head: to },
-        scrollIntoView: true
-      });
-    }
-
-    codeMirrorView = new EditorView({
-      state: EditorState.create({
-        doc: '',
+      return EditorState.create({
+        doc,
+        selection,
         extensions: [
           Prec.high(keymap.of(linkSuggestionKeymap)),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -477,9 +469,9 @@ window.addEventListener('DOMContentLoaded', () => {
             codeLanguages: (info) => markdownCodeLanguages[info.toLowerCase()]?.language ?? null
           }),
           syntaxHighlighting(classHighlighter),
-          editorWrapCompartment.of([]),
-          editorLineNumbersCompartment.of([]),
-          editorEditableCompartment.of(EditorView.editable.of(false)),
+          editorWrapCompartment.of(wrapEnabled ? EditorView.lineWrapping : []),
+          editorLineNumbersCompartment.of(lineNumbersEnabled ? [lineNumbers()] : []),
+          editorEditableCompartment.of(EditorView.editable.of(editable)),
           EditorView.theme({
             '&': { height: '100%' },
             '.cm-scroller': { overflow: 'auto' }
@@ -520,7 +512,54 @@ window.addEventListener('DOMContentLoaded', () => {
             }
           })
         ]
-      }),
+      });
+    }
+
+    function replaceDocument(nextValue, options = {}) {
+      if (!codeMirrorView) return;
+      const content = String(nextValue || '');
+      const selection = options.selection || { anchor: 0, head: 0 };
+
+      suppressEditorInputEvents += 1;
+      try {
+        if (options.resetHistory) {
+          const editable = codeMirrorView.state.facet(EditorView.editable) !== false;
+          codeMirrorView.setState(buildEditorState(content, { editable, selection }));
+          hostEl.setAttribute('aria-disabled', editable ? 'false' : 'true');
+          return;
+        }
+
+        codeMirrorView.dispatch({
+          changes: { from: 0, to: codeMirrorView.state.doc.length, insert: content },
+          selection
+        });
+      } finally {
+        suppressEditorInputEvents -= 1;
+      }
+    }
+
+    function emitEditorScroll() {
+      hostEl.dispatchEvent(new Event('scroll', { bubbles: true }));
+    }
+
+    function getSelectionRange() {
+      const main = codeMirrorView ? codeMirrorView.state.selection.main : { from: 0, to: 0 };
+      return { start: main.from, end: main.to };
+    }
+
+    function setSelectionRange(start, end = start) {
+      if (!codeMirrorView) return;
+      const docLength = codeMirrorView.state.doc.length;
+      const from = Math.max(0, Math.min(start, docLength));
+      const to = Math.max(0, Math.min(end, docLength));
+      codeMirrorView.dispatch({
+        selection: { anchor: from, head: to },
+        scrollIntoView: true
+      });
+    }
+
+    codeMirrorView = new EditorView({
+      state: buildEditorState('', { editable: false }),
       parent: hostEl
     });
 
@@ -544,14 +583,7 @@ window.addEventListener('DOMContentLoaded', () => {
           return codeMirrorView ? codeMirrorView.state.doc.toString() : '';
         },
         set(nextValue) {
-          if (!codeMirrorView) return;
-          const content = String(nextValue || '');
-          suppressEditorInputEvents += 1;
-          codeMirrorView.dispatch({
-            changes: { from: 0, to: codeMirrorView.state.doc.length, insert: content },
-            selection: { anchor: 0, head: 0 }
-          });
-          suppressEditorInputEvents -= 1;
+          replaceDocument(nextValue, { selection: { anchor: 0, head: 0 } });
         }
       },
       selectionStart: {
@@ -613,6 +645,7 @@ window.addEventListener('DOMContentLoaded', () => {
       }
     };
     hostEl.setSelectionRange = setSelectionRange;
+    hostEl.replaceDocument = replaceDocument;
     hostEl.getBoundingClientRect = function getEditorRect() {
       return codeMirrorView ? codeMirrorView.scrollDOM.getBoundingClientRect() : HTMLElement.prototype.getBoundingClientRect.call(hostEl);
     };
@@ -1094,9 +1127,16 @@ window.addEventListener('DOMContentLoaded', () => {
     window.slugToPath = slugToPath;
   }
   
-  function updateGlobalDirty(isDirty) {
+  function updateGlobalDirty(isDirty, options = {}) {
     dirty = isDirty;
     window.dirty = dirty;
+    if (!isDirty) {
+      updateCurrentEditorEditedAt(null);
+      return;
+    }
+    if (options.touchEditedAt !== false) {
+      updateCurrentEditorEditedAt(options.editedAt || new Date().toISOString());
+    }
   }
   
   function updateGlobalLinkStats(stats) {
@@ -1537,7 +1577,7 @@ window.addEventListener('DOMContentLoaded', () => {
     setPendingExternalChange(null);
     setSaveConflictState(null);
     updateGlobalDirty(false);
-    editorEl.value = '';
+    editorEl.replaceDocument('', { resetHistory: true });
     editorEl.disabled = true;
     previewEl.innerHTML = '';
     buildPreviewLineAnchors(previewEl);
@@ -2213,7 +2253,7 @@ window.addEventListener('DOMContentLoaded', () => {
       updateHistoryButtonState();
       setPendingExternalChange(null);
       setSaveConflictState(null);
-      editorEl.value = note.content;
+      editorEl.replaceDocument(note.content, { resetHistory: true });
       const isEditable = !(currentVirtualNote && currentVirtualNote.editable === false);
       editorEl.disabled = !isEditable;
       if (attachBtn) attachBtn.disabled = !isEditable;
@@ -2309,7 +2349,7 @@ window.addEventListener('DOMContentLoaded', () => {
     setSaveConflictState(result);
     setAutosaveStatus(options.statusText || 'Conflict detected', { allowConflictOverride: true });
     saveBtn.disabled = false;
-    updateGlobalDirty(true);
+    updateGlobalDirty(true, { touchEditedAt: false });
     log(`Save conflict for ${result.currentPath || currentPath}: ${result.message || 'Note changed on disk since it was loaded'}`);
     void openConflictRecoveryModal({
       source: 'save-conflict',
@@ -4368,6 +4408,16 @@ window.addEventListener('DOMContentLoaded', () => {
     return `${(size / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  function getByteSizeForText(value) {
+    return new TextEncoder().encode(String(value || '')).length;
+  }
+
+  function nextPaint() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+
   function formatRevisionReason(reason) {
     if (reason === 'restore-backup') return 'Restore backup';
     if (reason === 'update') return 'Saved version';
@@ -4650,9 +4700,16 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!freshness || typeof freshness !== 'object') return 'No freshness data';
 
     const parts = [];
+    const editedAt = freshness.editedAt || freshness.editedAtIso || null;
+    const capturedAt = freshness.capturedAt || null;
+    const captureLabel = freshness.captureLabel || 'Captured';
     const modifiedAt = Number(freshness.mtimeMs);
     const byteSize = Number(freshness.size);
-    if (Number.isFinite(modifiedAt) && modifiedAt > 0) {
+    if (editedAt) {
+      parts.push(`Edited ${formatRevisionTimestamp(editedAt)}`);
+    } else if (capturedAt) {
+      parts.push(`${captureLabel} ${formatRevisionTimestamp(capturedAt)}`);
+    } else if (Number.isFinite(modifiedAt) && modifiedAt > 0) {
       parts.push(`Modified ${formatRevisionTimestamp(new Date(modifiedAt).toISOString())}`);
     }
     if (Number.isFinite(byteSize) && byteSize >= 0) {
@@ -4734,16 +4791,34 @@ window.addEventListener('DOMContentLoaded', () => {
     const source = options.source || (saveConflictState ? 'save-conflict' : 'external-change');
     const pathForContext = currentPath || (options.conflictResult && options.conflictResult.currentPath) || null;
     const titleForContext = noteTitleEl.textContent || pathForContext || 'Current note';
+    const editorContent = editorEl.value;
     const editorNote = {
       title: `${titleForContext} (editor)`,
-      content: editorEl.value,
-      freshness: currentNoteFreshness
+      content: editorContent,
+      freshness: dirty
+        ? {
+            editedAt: currentEditorEditedAt || new Date().toISOString(),
+            size: getByteSizeForText(editorContent)
+          }
+        : (currentNoteFreshness
+          ? {
+              ...currentNoteFreshness,
+              size: getByteSizeForText(editorContent)
+            }
+          : {
+              size: getByteSizeForText(editorContent)
+            })
     };
     const baseNote = currentNoteBaseSnapshot
       ? {
           title: `${currentNoteBaseSnapshot.title || titleForContext} (base)`,
           content: currentNoteBaseSnapshot.content,
-          freshness: currentNoteBaseSnapshot.freshness
+          freshness: {
+            ...(currentNoteBaseSnapshot.freshness || {}),
+            capturedAt: currentNoteBaseSnapshot.capturedAt || null,
+            captureLabel: 'Captured',
+            size: getByteSizeForText(currentNoteBaseSnapshot.content)
+          }
         }
       : null;
 
@@ -4850,22 +4925,26 @@ window.addEventListener('DOMContentLoaded', () => {
     setConflictRecoveryBusy(true, 'Creating recovery note...');
     try {
       const baseTitle = noteTitleEl.textContent || 'Recovered note';
-      const created = await window.api.createNote(`${baseTitle} (Recovered)`, editorEl.value);
+      const recoveryContent = editorEl.value;
+      const created = await window.api.createNote(`${baseTitle} (Recovered)`, recoveryContent);
       const createdPath = created.currentPath || created.path;
       if (created.linkStats) {
-        applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
+        applyAuthoritativeLinkState(created.linkStats, { currentPath: createdPath, clearBacklinks: !currentPath });
       }
       closeConflictRecoveryModal({ preserveState: false });
       const revision = beginStateRevision();
-      await loadNotes({
+      await nextPaint();
+      await openNote(createdPath, {
         revision,
-        preferredPath: createdPath,
-        focusEditor: true,
-        openNoteOptions: {
-          skipPendingSave: true
-        }
+        forceReload: true,
+        skipPendingSave: true,
+        focusEditor: true
       });
       setAutosaveStatus('Recovered to new note', { allowConflictOverride: true });
+      void loadNotes({
+        revision,
+        resetSidebarScroll: false
+      });
     } catch (error) {
       setConflictRecoveryBusy(false);
       setConflictFeedback(error.message || 'Failed to create recovery note', {
