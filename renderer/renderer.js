@@ -1622,10 +1622,6 @@ window.addEventListener('DOMContentLoaded', () => {
       const progress = getScrollProgress(pending.sourceEl);
       setScrollProgress(pending.targetEl, progress, pending.suppressKey);
     }
-
-    if (pending.targetEl === previewEl) {
-      schedulePreviewActiveLineHighlight();
-    }
   }
 
   function queueScrollSync(sourceEl, targetEl, suppressKey) {
