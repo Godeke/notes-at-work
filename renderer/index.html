@@ -116,10 +116,19 @@
   #preview :not(pre) > code { background:#f6f8fa; border-radius:4px; padding:0.15em 0.35em; }
   #preview .hljs { color:#e5e7eb; background:#0f172a; }
   #preview .preview-active-source-line {
+    position:relative;
     background:rgba(219, 234, 254, 0.55);
     border-radius:6px;
-    box-shadow:inset 3px 0 0 rgba(59, 130, 246, 0.9);
     transition:background-color 120ms ease, box-shadow 120ms ease;
+  }
+  #preview .preview-active-source-line::before {
+    content:'';
+    position:absolute;
+    top:0;
+    bottom:0;
+    left:0;
+    width:3px;
+    background:rgba(59, 130, 246, 0.9);
   }
   #preview .code-line.preview-active-source-line,
   #preview pre.preview-active-source-line {

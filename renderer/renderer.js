@@ -283,6 +283,9 @@ window.addEventListener('DOMContentLoaded', () => {
   let pendingEditorAlignmentLogReason = '';
   let pendingEditorAlignmentLogHandle = 0;
   let currentEditorEditedAt = null;
+  let pendingEditorSelectionSyncMode = null;
+  let pendingEditorSelectionSyncClearHandle = 0;
+  let suppressNextEditorScrollSyncCount = 0;
   let activePreviewHighlightLine = null;
   let pendingPreviewHighlightLine = null;
   let pendingPreviewHighlightHandle = 0;
@@ -365,7 +368,10 @@ window.addEventListener('DOMContentLoaded', () => {
       adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
       return true;
     }
-    if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') return false;
+    if (!linkSuggestActive || !linkSuggestEl || linkSuggestEl.style.display === 'none') {
+      setPendingEditorSelectionSyncMode(resolveEditorSelectionSyncModeFromKeydown(e));
+      return false;
+    }
     const max = linkSuggestEl.children.length;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -393,7 +399,50 @@ window.addEventListener('DOMContentLoaded', () => {
       closeLinkSuggest();
       return true;
     }
+
+    setPendingEditorSelectionSyncMode(resolveEditorSelectionSyncModeFromKeydown(e));
     return false;
+  }
+
+  function resolveEditorSelectionSyncModeFromKeydown(event) {
+    if (!event || event.defaultPrevented) return null;
+
+    const key = typeof event.key === 'string' ? event.key : '';
+    const hasPrimaryModifier = event.ctrlKey || event.metaKey;
+
+    if (key === 'PageUp' || key === 'PageDown') {
+      return 'scroll';
+    }
+
+    if ((key === 'Home' || key === 'End') && hasPrimaryModifier) {
+      return 'scroll';
+    }
+
+    if (
+      key === 'ArrowUp' ||
+      key === 'ArrowDown' ||
+      key === 'ArrowLeft' ||
+      key === 'ArrowRight' ||
+      ((key === 'Home' || key === 'End') && !hasPrimaryModifier)
+    ) {
+      return 'caret';
+    }
+
+    return null;
+  }
+
+  function setPendingEditorSelectionSyncMode(mode) {
+    pendingEditorSelectionSyncMode = mode;
+    if (pendingEditorSelectionSyncClearHandle) {
+      cancelAnimationFrame(pendingEditorSelectionSyncClearHandle);
+      pendingEditorSelectionSyncClearHandle = 0;
+    }
+    if (!mode) return;
+
+    pendingEditorSelectionSyncClearHandle = requestAnimationFrame(() => {
+      pendingEditorSelectionSyncClearHandle = 0;
+      pendingEditorSelectionSyncMode = null;
+    });
   }
 
   function runActiveLinkSuggestion() {
@@ -488,10 +537,22 @@ window.addEventListener('DOMContentLoaded', () => {
               hostEl.dispatchEvent(inputEvent);
             }
             if (update.docChanged || update.selectionSet) {
+              const sourceLine = update.state.doc.lineAt(update.state.selection.main.head).number;
               if (linkSuggestActive) {
                 handleLinkSuggestion();
               }
-              schedulePreviewActiveLineHighlight(update.state.doc.lineAt(update.state.selection.main.head).number);
+              if (update.selectionSet && pendingEditorSelectionSyncMode === 'caret') {
+                schedulePreviewSelectedLineSync(sourceLine);
+              } else {
+                schedulePreviewActiveLineHighlight(sourceLine);
+              }
+              if (update.selectionSet) {
+                if (pendingEditorSelectionSyncClearHandle) {
+                  cancelAnimationFrame(pendingEditorSelectionSyncClearHandle);
+                  pendingEditorSelectionSyncClearHandle = 0;
+                }
+                pendingEditorSelectionSyncMode = null;
+              }
             }
           }),
           EditorView.domEventHandlers({
@@ -1351,6 +1412,23 @@ window.addEventListener('DOMContentLoaded', () => {
     return value.slice(0, position).split('\n').length;
   }
 
+  function getEditorSelectionViewportOffset() {
+    if (!codeMirrorView) return null;
+
+    const editorRect = codeMirrorView.scrollDOM.getBoundingClientRect();
+    const position = codeMirrorView.state.selection.main.head;
+    const coords = codeMirrorView.coordsAtPos(position);
+    if (coords) {
+      const midpoint = ((coords.top ?? editorRect.top) + (coords.bottom ?? coords.top ?? editorRect.top)) / 2;
+      return Math.min(Math.max(midpoint - editorRect.top, 0), editorRect.height);
+    }
+
+    const block = codeMirrorView.lineBlockAt(position);
+    if (!block) return null;
+    const midpoint = (block.top + codeMirrorView.documentTop) + (block.height / 2);
+    return Math.min(Math.max(midpoint - editorRect.top, 0), editorRect.height);
+  }
+
   function clearPreviewActiveLineHighlight() {
     activePreviewHighlightElements.forEach((el) => {
       el.classList.remove('preview-active-source-line');
@@ -1358,11 +1436,41 @@ window.addEventListener('DOMContentLoaded', () => {
     activePreviewHighlightElements = [];
   }
 
+  function ensurePreviewHighlightVisible() {
+    if (!previewEl || !activePreviewHighlightElements.length) return;
+
+    const rootRect = previewEl.getBoundingClientRect();
+    const margin = 12;
+    let top = Infinity;
+    let bottom = -Infinity;
+
+    activePreviewHighlightElements.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      top = Math.min(top, rect.top);
+      bottom = Math.max(bottom, rect.bottom);
+    });
+
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) return;
+
+    const minVisibleTop = rootRect.top + margin;
+    const maxVisibleBottom = rootRect.bottom - margin;
+
+    if (top < minVisibleTop) {
+      setElementScrollTop(previewEl, previewEl.scrollTop + (top - minVisibleTop), 'suppressPreview');
+      return;
+    }
+
+    if (bottom > maxVisibleBottom) {
+      setElementScrollTop(previewEl, previewEl.scrollTop + (bottom - maxVisibleBottom), 'suppressPreview');
+    }
+  }
+
   function updatePreviewActiveLineHighlight(sourceLine = getActiveEditorSourceLine()) {
     if (!previewEl) return;
 
     const nextSourceLine = Number.isFinite(sourceLine) ? sourceLine : null;
     if (nextSourceLine === activePreviewHighlightLine && activePreviewHighlightElements.length) {
+      ensurePreviewHighlightVisible();
       return;
     }
 
@@ -1375,6 +1483,7 @@ window.addEventListener('DOMContentLoaded', () => {
     activePreviewHighlightElements.forEach((el) => {
       el.classList.add('preview-active-source-line');
     });
+    ensurePreviewHighlightVisible();
   }
 
   function schedulePreviewActiveLineHighlight(sourceLine = null) {
@@ -1387,7 +1496,17 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  function syncEditorLineToPreview(sourceLine, alignToBottom = false) {
+  function schedulePreviewSelectedLineSync(sourceLine = null) {
+    const nextSourceLine = Number.isFinite(sourceLine) ? sourceLine : getActiveEditorSourceLine();
+    const targetViewportOffset = getEditorSelectionViewportOffset();
+    suppressNextEditorScrollSyncCount = Math.max(suppressNextEditorScrollSyncCount, 1);
+    requestAnimationFrame(() => {
+      syncEditorLineToPreview(nextSourceLine, false, targetViewportOffset);
+      updatePreviewActiveLineHighlight(nextSourceLine);
+    });
+  }
+
+  function syncEditorLineToPreview(sourceLine, alignToBottom = false, targetViewportOffset = null) {
     if (!Number.isFinite(sourceLine)) return false;
     const anchor = findPreviewAnchorForLine(sourceLine);
     if (!anchor?.el) return false;
@@ -1399,8 +1518,13 @@ window.addEventListener('DOMContentLoaded', () => {
       const progress = (sourceLine - anchor.startLine) / (anchor.span - 1);
       targetOffset = anchorRect.height * Math.min(Math.max(progress, 0), 1);
     }
-    const viewportEdge = alignToBottom ? rootRect.bottom : rootRect.top;
-    const nextScrollTop = previewEl.scrollTop + (anchorRect.top - viewportEdge) + targetOffset;
+    const desiredViewportOffset = Number.isFinite(targetViewportOffset)
+      ? Math.min(Math.max(targetViewportOffset, 0), rootRect.height)
+      : alignToBottom
+        ? rootRect.height
+        : 0;
+    const currentViewportOffset = (anchorRect.top - rootRect.top) + targetOffset;
+    const nextScrollTop = previewEl.scrollTop + currentViewportOffset - desiredViewportOffset;
     setElementScrollTop(previewEl, nextScrollTop, 'suppressPreview');
     return true;
   }
@@ -1494,10 +1618,14 @@ window.addEventListener('DOMContentLoaded', () => {
             : syncPreviewTopLineToEditor()
           : false;
 
-    if (synced) return;
+    if (!synced) {
+      const progress = getScrollProgress(pending.sourceEl);
+      setScrollProgress(pending.targetEl, progress, pending.suppressKey);
+    }
 
-    const progress = getScrollProgress(pending.sourceEl);
-    setScrollProgress(pending.targetEl, progress, pending.suppressKey);
+    if (pending.targetEl === previewEl) {
+      schedulePreviewActiveLineHighlight();
+    }
   }
 
   function queueScrollSync(sourceEl, targetEl, suppressKey) {
@@ -5521,6 +5649,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
   editorEl.addEventListener('scroll', () => {
     if (scrollSyncState.suppressEditor) return;
+    if (suppressNextEditorScrollSyncCount > 0) {
+      suppressNextEditorScrollSyncCount -= 1;
+      updateScrollDiagnostics('editor-scroll-caret-sync');
+      logScrollState('editor-scroll-caret-sync');
+      return;
+    }
     queueScrollSync(editorEl, previewEl, 'suppressPreview');
     updateScrollDiagnostics('editor-scroll');
     logScrollState('editor-scroll');
