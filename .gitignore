@@ -77,3 +77,5 @@ jest-html-reporters-*/
 # Misc
 .tmp/
 .sfdx/
+/benchmark-node-*.md
+/tmp-bench-search-*/

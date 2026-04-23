@@ -121,14 +121,13 @@
     border-radius:6px;
     transition:background-color 120ms ease, box-shadow 120ms ease;
   }
-  #preview .preview-active-source-line::before {
-    content:'';
+  #preview .preview-active-source-line-bar {
     position:absolute;
-    top:0;
-    bottom:0;
     left:0;
     width:3px;
     background:rgba(59, 130, 246, 0.9);
+    pointer-events:none;
+    z-index:3;
   }
   #preview .code-line.preview-active-source-line,
   #preview pre.preview-active-source-line {
