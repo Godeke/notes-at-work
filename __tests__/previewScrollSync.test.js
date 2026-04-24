@@ -3,7 +3,8 @@ const {
   getBottomVisiblePreviewSourceLine,
   findPreviewAnchorForLine,
   findPreviewHighlightAnchorsForLine,
-  getTopVisiblePreviewSourceLine
+  getTopVisiblePreviewSourceLine,
+  isPreviewSourceLineVisible
 } = require('../renderer/previewScrollSync.js');
 
 function createAnchorElement({ startLine, endLine, top, bottom }) {
@@ -118,5 +119,23 @@ describe('previewScrollSync', () => {
     const sourceLine = getBottomVisiblePreviewSourceLine(root, buildPreviewLineAnchors(root));
 
     expect(sourceLine).toBe(90);
+  });
+
+  test('treats a partially visible highlighted source line as visible so caret sync can preserve the viewport', () => {
+    const anchor = createAnchorElement({ startLine: 42, endLine: 42, top: 95, bottom: 125 });
+    const root = createRootElement({ top: 100, bottom: 220, anchors: [anchor] });
+
+    const visible = isPreviewSourceLineVisible(root, buildPreviewLineAnchors(root), 42);
+
+    expect(visible).toBe(true);
+  });
+
+  test('reports false when the highlighted source line is fully outside the viewport', () => {
+    const anchor = createAnchorElement({ startLine: 42, endLine: 42, top: 225, bottom: 255 });
+    const root = createRootElement({ top: 100, bottom: 220, anchors: [anchor] });
+
+    const visible = isPreviewSourceLineVisible(root, buildPreviewLineAnchors(root), 42);
+
+    expect(visible).toBe(false);
   });
 });

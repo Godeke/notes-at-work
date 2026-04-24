@@ -147,12 +147,31 @@
     return containingAnchors.filter((anchor) => anchor.span === tightestSpan);
   }
 
+  function isPreviewSourceLineVisible(rootEl, anchors = [], sourceLine, options = {}) {
+    if (!rootEl || !anchors.length || !Number.isFinite(sourceLine)) return false;
+
+    const matchingAnchors = findPreviewHighlightAnchorsForLine(anchors, sourceLine);
+    if (!matchingAnchors.length) return false;
+
+    const rootRect = rootEl.getBoundingClientRect();
+    const requestedMargin = Number(options.margin);
+    const margin = Number.isFinite(requestedMargin) ? Math.max(requestedMargin, 0) : 0;
+    const minVisibleTop = rootRect.top + margin;
+    const maxVisibleBottom = rootRect.bottom - margin;
+
+    return matchingAnchors.some((anchor) => {
+      const rect = anchor.el.getBoundingClientRect();
+      return rect.bottom >= minVisibleTop && rect.top <= maxVisibleBottom;
+    });
+  }
+
   const api = {
     buildPreviewLineAnchors,
     getBottomVisiblePreviewSourceLine,
     getTopVisiblePreviewSourceLine,
     findPreviewAnchorForLine,
-    findPreviewHighlightAnchorsForLine
+    findPreviewHighlightAnchorsForLine,
+    isPreviewSourceLineVisible
   };
 
   if (typeof module !== 'undefined' && module.exports) {

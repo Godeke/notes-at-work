@@ -18,7 +18,8 @@ window.addEventListener('DOMContentLoaded', () => {
     getBottomVisiblePreviewSourceLine: getBottomVisiblePreviewSourceLineForRoot,
     findPreviewAnchorForLine: matchPreviewAnchorForLine,
     findPreviewHighlightAnchorsForLine: matchPreviewHighlightAnchorsForLine,
-    getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine
+    getTopVisiblePreviewSourceLine: getVisiblePreviewSourceLine,
+    isPreviewSourceLineVisible
   } = window.previewScrollSync || {};
   const { createTrackedRevision } = window.trackedRevision || {};
   const {
@@ -28,7 +29,7 @@ window.addEventListener('DOMContentLoaded', () => {
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
 
-  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
+  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !isPreviewSourceLineVisible || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -1627,6 +1628,15 @@ window.addEventListener('DOMContentLoaded', () => {
         sourceLine: nextSourceLine,
         scrollTop: getScrollableRange(previewEl),
         strategy: 'caret-bottom-lock',
+        targetViewportOffset: null
+      };
+    }
+
+    if (isPreviewSourceLineVisible(previewEl, scrollSyncState.previewLineAnchors || [], nextSourceLine)) {
+      return {
+        sourceLine: nextSourceLine,
+        scrollTop: previewEl.scrollTop,
+        strategy: 'caret-visible-preserve',
         targetViewportOffset: null
       };
     }
