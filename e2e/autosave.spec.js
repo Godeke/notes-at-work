@@ -431,6 +431,119 @@ test('typing again while a successful save result is still in flight does not se
   }
 });
 
+test('clicking a missing note link while autosave is already saving does not raise a self-conflict', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Link Race Source', '# Link Race Source\n\nOriginal content.\n');
+
+  await page.evaluate(() => {
+    if (window.__originalSaveNoteForMissingLinkRace) return;
+    window.__originalSaveNoteForMissingLinkRace = window.api.saveNote;
+    window.api.saveNote = (...args) =>
+      new Promise((resolve, reject) => {
+        window.__originalSaveNoteForMissingLinkRace(...args).then(
+          (result) => setTimeout(() => resolve(result), 2500),
+          reject
+        );
+      });
+  });
+
+  try {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('link-race-source'));
+    expect(openResult.success).toBe(true);
+
+    const editResult = await page.evaluate(() =>
+      window.api.uiTypeInEditor('\n[[linked-race-target]]\n', true)
+    );
+    expect(editResult.success).toBe(true);
+
+    await page.waitForTimeout(1800);
+
+    await page.locator('#preview a.missing-link[data-internal-slug="linked-race-target"]').click();
+
+    await expect.poll(async () => {
+      const state = await page.evaluate(() => window.api.uiGetState());
+      return {
+        currentSlug: state.currentSlug,
+        noteTitle: state.noteTitle,
+        hasSaveConflict: Boolean(state.saveConflict),
+        conflictModalOpen: Boolean(state.conflictModalOpen)
+      };
+    }, { timeout: 10000 }).toEqual({
+      currentSlug: 'linked-race-target',
+      noteTitle: 'linked-race-target',
+      hasSaveConflict: false,
+      conflictModalOpen: false
+    });
+
+    const saved = await readCollectionNote(created.path);
+    expect(saved).toContain('[[linked-race-target]]');
+  } finally {
+    await page.evaluate(() => {
+      if (window.__originalSaveNoteForMissingLinkRace) {
+        window.api.saveNote = window.__originalSaveNoteForMissingLinkRace;
+        delete window.__originalSaveNoteForMissingLinkRace;
+      }
+    });
+  }
+});
+
+test('toggling a task while an earlier save is in flight still persists the checkbox state', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Task Race Source', '# Task Race Source\n\n- [ ] Follow up\n');
+
+  await page.evaluate(() => {
+    if (window.__originalSaveNoteForTaskRace) return;
+    window.__originalSaveNoteForTaskRace = window.api.saveNote;
+    window.api.saveNote = (...args) =>
+      new Promise((resolve, reject) => {
+        window.__originalSaveNoteForTaskRace(...args).then(
+          (result) => setTimeout(() => resolve(result), 2500),
+          reject
+        );
+      });
+  });
+
+  try {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('task-race-source'));
+    expect(openResult.success).toBe(true);
+
+    const editResult = await page.evaluate(() =>
+      window.api.uiTypeInEditor('\nPriming save.\n', true)
+    );
+    expect(editResult.success).toBe(true);
+
+    await page.waitForTimeout(1800);
+    await page.locator('#preview input[type="checkbox"]').first().check();
+
+    await expect.poll(async () => {
+      const saved = await readCollectionNote(created.path);
+      return {
+        savedChecked: saved.includes('- [x] Follow up'),
+        hasPrimingLine: saved.includes('Priming save.')
+      };
+    }, { timeout: 10000 }).toEqual({
+      savedChecked: true,
+      hasPrimingLine: true
+    });
+
+    await expect.poll(async () => {
+      const state = await page.evaluate(() => window.api.uiGetState());
+      return {
+        hasSaveConflict: Boolean(state.saveConflict),
+        conflictModalOpen: Boolean(state.conflictModalOpen)
+      };
+    }, { timeout: 10000 }).toEqual({
+      hasSaveConflict: false,
+      conflictModalOpen: false
+    });
+  } finally {
+    await page.evaluate(() => {
+      if (window.__originalSaveNoteForTaskRace) {
+        window.api.saveNote = window.__originalSaveNoteForTaskRace;
+        delete window.__originalSaveNoteForTaskRace;
+      }
+    });
+  }
+});
+
 test('note history modal lists revisions and restores a selected revision', async ({ page, createNote, readCollectionNote }) => {
   const created = await createNote('History Recovery', '# History Recovery\n\nVersion one.\n');
 

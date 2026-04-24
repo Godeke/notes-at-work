@@ -212,6 +212,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let currentVirtualNote = null;
   let currentNoteFreshness = null;
   let currentNoteBaseSnapshot = null;
+  let inFlightSaveRequest = null;
   let pendingExternalChange = null;
   let saveConflictState = null;
   let notesCache = [];
@@ -2061,6 +2062,13 @@ window.addEventListener('DOMContentLoaded', () => {
   let autosaveTimer = null;
   const AUTOSAVE_MS = 1500;
 
+  function clearPendingAutosaveTimer() {
+    if (!autosaveTimer) return false;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    return true;
+  }
+
   // Helper: safe base64 encoding for arbitrary file size without spreading huge arrays
   function fileToBase64(file){
     return new Promise((resolve, reject) => {
@@ -2768,7 +2776,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function scheduleAutosave(){ // Debounced autosave timer
     if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false) || saveConflictState) return;
-    if(autosaveTimer) clearTimeout(autosaveTimer);
+    clearPendingAutosaveTimer();
     autosaveTimer = setTimeout(runAutosave, AUTOSAVE_MS);
   }
 
@@ -2814,60 +2822,96 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const requestedPath = currentPath;
     const requestedBody = editorEl.value;
-    const revision = beginStateRevision();
-    const result = await window.api.saveNote(currentPath, requestedBody, {
-      expectedFreshness: currentNoteFreshness
-    });
+    const shouldReuseInFlightSave = options.reuseInFlightSave !== false;
 
-    if (result && result.ok) {
-      if (!isActiveStateRevision(revision)) {
-        if (currentPath === requestedPath) {
-          updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
-          updateCurrentNoteBaseSnapshot({
-            path: requestedPath,
-            title: noteTitleEl.textContent || '',
-            content: requestedBody,
-            freshness: result.freshness || currentNoteFreshness
-          });
-          setPendingExternalChange(null);
-          setSaveConflictState(null);
-          saveBtn.disabled = false;
-          setAutosaveStatus('Editing...', { allowConflictOverride: true });
-        }
-        return { ok: false, stale: true, result };
-      }
-      applySuccessfulSaveResult(result, {
-        ...options,
-        savedContent: requestedBody
-      });
-      if (options.traceMessage) {
+    if (options.cancelPendingAutosave !== false) {
+      clearPendingAutosaveTimer();
+    }
+
+    if (
+      shouldReuseInFlightSave &&
+      inFlightSaveRequest &&
+      inFlightSaveRequest.path === requestedPath &&
+      inFlightSaveRequest.body === requestedBody
+    ) {
+      const reusedOutcome = await inFlightSaveRequest.promise;
+      if (reusedOutcome && reusedOutcome.ok && options.traceMessage) {
         trace(options.traceMessage);
       }
-      return { ok: true, result };
+      return reusedOutcome;
     }
 
-    if (isSaveConflictResult(result)) {
-      if (!isActiveStateRevision(revision) && currentPath !== requestedPath) {
+    const revision = beginStateRevision();
+    const savePromise = (async () => {
+      const result = await window.api.saveNote(currentPath, requestedBody, {
+        expectedFreshness: currentNoteFreshness
+      });
+
+      if (result && result.ok) {
+        if (!isActiveStateRevision(revision)) {
+          if (currentPath === requestedPath) {
+            updateCurrentNoteFreshness(result.freshness || currentNoteFreshness);
+            updateCurrentNoteBaseSnapshot({
+              path: requestedPath,
+              title: noteTitleEl.textContent || '',
+              content: requestedBody,
+              freshness: result.freshness || currentNoteFreshness
+            });
+            setPendingExternalChange(null);
+            setSaveConflictState(null);
+            saveBtn.disabled = false;
+            setAutosaveStatus('Editing...', { allowConflictOverride: true });
+          }
+          return { ok: false, stale: true, result };
+        }
+        applySuccessfulSaveResult(result, {
+          ...options,
+          savedContent: requestedBody
+        });
+        if (options.traceMessage) {
+          trace(options.traceMessage);
+        }
+        return { ok: true, result };
+      }
+
+      if (isSaveConflictResult(result)) {
+        if (!isActiveStateRevision(revision) && currentPath !== requestedPath) {
+          return { ok: false, stale: true, result };
+        }
+        handleSaveConflict(result, options);
+        return { ok: false, conflict: true, result };
+      }
+
+      if (!isActiveStateRevision(revision)) {
         return { ok: false, stale: true, result };
       }
-      handleSaveConflict(result, options);
-      return { ok: false, conflict: true, result };
-    }
 
-    if (!isActiveStateRevision(revision)) {
-      return { ok: false, stale: true, result };
-    }
+      throw new Error((result && result.error) || 'Save failed');
+    })();
 
-    throw new Error((result && result.error) || 'Save failed');
+    inFlightSaveRequest = {
+      path: requestedPath,
+      body: requestedBody,
+      promise: savePromise
+    };
+
+    try {
+      return await savePromise;
+    } finally {
+      if (inFlightSaveRequest && inFlightSaveRequest.promise === savePromise) {
+        inFlightSaveRequest = null;
+      }
+    }
   }
 
   async function runAutosave(){
     if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false) || saveConflictState) return;
+    autosaveTimer = null;
     setAutosaveStatus('Saving...');
     
     try {
       trace(`runAutosave: saving ${currentPath}`);
-      await performSave({ statusText: 'Saved' });
+      await performSave({ statusText: 'Saved', cancelPendingAutosave: false });
     } catch(e){ 
       setAutosaveStatus('Autosave failed', { allowConflictOverride: true });
       log('autosave error: '+e.message); 
@@ -3755,6 +3799,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
+    beginStateRevision();
     updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
@@ -3772,6 +3817,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.value = val.slice(0,lineStart) + prefix + val.slice(lineStart);
       editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
     }
+    beginStateRevision();
     updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
@@ -3841,6 +3887,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.selectionEnd = Math.max(editorEl.selectionStart, selectionEnd - removedTotal);
     }
 
+    beginStateRevision();
     updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
     return true;
   }
@@ -3861,6 +3908,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.value = val.slice(0,start) + insert + val.slice(end);
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
+    beginStateRevision();
     updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
   function doImage(){
@@ -4161,6 +4209,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function updateEditorAfterReplace() {
+    beginStateRevision();
     updateGlobalDirty(true);
     saveBtn.disabled = false;
     setAutosaveStatus('Editing...', { allowConflictOverride: true });
@@ -5490,6 +5539,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.value.slice(markerIndex + 1);
 
     editorEl.selectionStart = editorEl.selectionEnd = markerIndex + 1;
+    beginStateRevision();
     updateGlobalDirty(true);
     saveBtn.disabled = false;
     setAutosaveStatus('Editing...', { allowConflictOverride: true });
@@ -5820,6 +5870,7 @@ window.addEventListener('DOMContentLoaded', () => {
     editorEl.selectionStart = editorEl.selectionEnd = newPos;
     closeLinkSuggest();
     renderPreview(); // async but no await needed for immediate UI
+    beginStateRevision();
     updateGlobalDirty(true); saveBtn.disabled=false; scheduleAutosave();
   }
 
