@@ -517,11 +517,7 @@ class NotesService {
       });
     }
 
-    await this.fileManager.updateNoteMetadata(
-      fullPath,
-      { ...(revision.metadata || {}) },
-      revision.content || ''
-    );
+    await this.fileManager.writeRawNote(fullPath, revision.raw || '');
 
     const { metadata, content } = await this.fileManager.readNote(fullPath);
     const stat = await this.getFileStat(fullPath);

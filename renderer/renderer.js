@@ -5551,10 +5551,28 @@ window.addEventListener('DOMContentLoaded', () => {
   function enhanceTaskLists(rootEl = previewEl){
     let taskIndex = 0;
     rootEl.querySelectorAll('li').forEach(li => {
-      if (li.querySelector('input[type="checkbox"]')) return;
       if (li.closest('pre, code')) return;
 
-      const firstTextNode = Array.from(li.childNodes).find(node =>
+      const existingCheckbox = li.querySelector(':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]');
+      if (existingCheckbox) {
+        existingCheckbox.disabled = false;
+        existingCheckbox.dataset.taskIndex = String(taskIndex);
+        existingCheckbox.style.cursor = 'pointer';
+        existingCheckbox.addEventListener('change', async () => {
+          const currentIndex = Number(existingCheckbox.dataset.taskIndex);
+          const updated = await toggleTaskListItem(currentIndex, existingCheckbox.checked, existingCheckbox);
+          if (!updated) {
+            existingCheckbox.checked = !existingCheckbox.checked;
+          }
+        });
+        taskIndex += 1;
+        return;
+      }
+
+      const markerHost = li.firstElementChild && li.firstElementChild.tagName === 'P'
+        ? li.firstElementChild
+        : li;
+      const firstTextNode = Array.from(markerHost.childNodes).find(node =>
         node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim().length > 0
       );
 
@@ -5579,7 +5597,7 @@ window.addEventListener('DOMContentLoaded', () => {
       });
 
       firstTextNode.nodeValue = firstTextNode.nodeValue.slice(match[0].length);
-      li.insertBefore(checkbox, firstTextNode);
+      markerHost.insertBefore(checkbox, firstTextNode);
       li.style.listStyle = 'none';
       li.style.marginLeft = '-1.2em';
       taskIndex += 1;

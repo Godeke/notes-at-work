@@ -113,6 +113,66 @@ class IndexManager {
     await fs.mkdir(this.settings.notes_directory, { recursive: true });
   }
 
+  isRetryableWriteError(error) {
+    return ['EPERM', 'EBUSY', 'EACCES'].includes(error?.code);
+  }
+
+  async delay(ms) {
+    await new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async writeFileIfChanged(filePath, content) {
+    const nextContent = String(content || '');
+    try {
+      const currentContent = await fs.readFile(filePath, 'utf8');
+      if (currentContent === nextContent) {
+        return false;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+
+    const dir = path.dirname(filePath);
+    await fs.mkdir(dir, { recursive: true });
+    const tempPath = path.join(
+      dir,
+      `.tmp-${path.basename(filePath)}-${process.pid || 'pid'}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    );
+
+    await fs.writeFile(tempPath, nextContent, 'utf8');
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          await fs.rename(tempPath, filePath);
+          return true;
+        } catch (error) {
+          if (!this.isRetryableWriteError(error) || attempt === 4) {
+            throw error;
+          }
+          await this.delay(75 * (attempt + 1));
+        }
+      }
+      return true;
+    } finally {
+      try {
+        await fs.unlink(tempPath);
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async writeJsonIfChanged(filename, value) {
+    return this.writeFileIfChanged(
+      path.join(this.settings.indexes_directory, filename),
+      JSON.stringify(value, null, 2)
+    );
+  }
+
   async listMarkdownFiles(rootDir = this.settings.notes_directory) {
     const entries = await fs.readdir(rootDir, { withFileTypes: true });
     const files = [];
@@ -188,22 +248,19 @@ class IndexManager {
     };
   }
 
-  saveIndexes() {
+  async saveIndexes() {
     if (this.enableVerbosePersistenceLogging) {
       console.log(`INDEX-MANAGER: saveIndexes start`);
     }
     
-    return Promise.all([
-      fs.writeFile(path.join(this.settings.indexes_directory, 'title_index.json'), JSON.stringify(this.titleIndex, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'content_index.json'), JSON.stringify(this.contentIndex, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), JSON.stringify(this.noteTokens, null, 2), 'utf8'),
-      this.searchIndexStore.save(this.getSearchState()),
-      // Save the fast backlinks structures
-      fs.writeFile(path.join(this.settings.indexes_directory, 'forward_links.json'), JSON.stringify(this.forwardLinks, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'back_links.json'), JSON.stringify(this.backLinks, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'task_index.json'), JSON.stringify(this.taskIndex, null, 2), 'utf8'),
-      fs.writeFile(path.join(this.settings.indexes_directory, 'note_freshness.json'), JSON.stringify(this.noteFreshness, null, 2), 'utf8')
-    ]);
+    await this.writeJsonIfChanged('title_index.json', this.titleIndex);
+    await this.writeJsonIfChanged('content_index.json', this.contentIndex);
+    await this.writeJsonIfChanged('note_tokens.json', this.noteTokens);
+    await this.searchIndexStore.save(this.getSearchState());
+    await this.writeJsonIfChanged('forward_links.json', this.forwardLinks);
+    await this.writeJsonIfChanged('back_links.json', this.backLinks);
+    await this.writeJsonIfChanged('task_index.json', this.taskIndex);
+    await this.writeJsonIfChanged('note_freshness.json', this.noteFreshness);
   }
 
   tokenize(text) {

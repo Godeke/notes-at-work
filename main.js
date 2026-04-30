@@ -865,9 +865,24 @@ ipcMain.handle('toggle-task', async (e, relPath, taskLine, checked) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
   recentInternalSaves.set(fullPath, Date.now());
   console.log('MAIN: Pre-marked internal task toggle for:', fullPath, 'line:', taskLine, 'checked:', checked);
-  const result = await notesService.toggleTask(relPath, taskLine, checked);
-  console.log('MAIN: Task toggle completed for:', fullPath);
-  return result;
+  const requestStartedAt = process.hrtime.bigint();
+
+  const togglePromise = autosaveQueue.then(async () => {
+    const queueDelayMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
+    const result = await notesService.toggleTask(relPath, taskLine, checked);
+    recentInternalSaves.set(fullPath, Date.now());
+    const totalDurationMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
+    console.log(
+      `MAIN: Task toggle completed for: ${fullPath} (queue=${queueDelayMs.toFixed(2)}ms total=${totalDurationMs.toFixed(2)}ms)`
+    );
+    return result;
+  }).catch((error) => {
+    recentInternalSaves.delete(fullPath);
+    throw error;
+  });
+
+  autosaveQueue = togglePromise.catch(() => {});
+  return togglePromise;
 });
 
 ipcMain.handle('rename-note', async (e, relPath, newTitle) => {

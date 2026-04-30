@@ -28,11 +28,40 @@ class SearchIndexStoreJson extends SearchIndexStore {
   }
 
   async writeJson(filename, value) {
-    await fs.writeFile(
-      path.join(this.indexesDirectory, filename),
-      JSON.stringify(value, null, 2),
-      'utf8'
+    const filePath = path.join(this.indexesDirectory, filename);
+    const nextContent = JSON.stringify(value, null, 2);
+    try {
+      const currentContent = await fs.readFile(filePath, 'utf8');
+      if (currentContent === nextContent) return false;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+
+    const tempPath = path.join(
+      this.indexesDirectory,
+      `.tmp-${filename}-${process.pid || 'pid'}-${Date.now()}-${Math.random().toString(16).slice(2)}`
     );
+    await fs.writeFile(tempPath, nextContent, 'utf8');
+    try {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          await fs.rename(tempPath, filePath);
+          return true;
+        } catch (error) {
+          if (!['EPERM', 'EBUSY', 'EACCES'].includes(error?.code) || attempt === 4) {
+            throw error;
+          }
+          await new Promise(resolve => setTimeout(resolve, 75 * (attempt + 1)));
+        }
+      }
+      return true;
+    } finally {
+      try {
+        await fs.unlink(tempPath);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
   }
 
   async load() {
@@ -47,12 +76,10 @@ class SearchIndexStoreJson extends SearchIndexStore {
 
   async save(state = {}) {
     await this.ensureDirectory();
-    await Promise.all([
-      this.writeJson('search_documents.json', state.searchDocuments || {}),
-      this.writeJson('search_postings.json', state.searchPostings || {}),
-      this.writeJson('search_enrichment.json', state.searchEnrichment || {}),
-      this.writeJson('search_chunks.json', state.searchChunks || {})
-    ]);
+    await this.writeJson('search_documents.json', state.searchDocuments || {});
+    await this.writeJson('search_postings.json', state.searchPostings || {});
+    await this.writeJson('search_enrichment.json', state.searchEnrichment || {});
+    await this.writeJson('search_chunks.json', state.searchChunks || {});
   }
 }
 

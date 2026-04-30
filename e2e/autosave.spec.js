@@ -745,6 +745,25 @@ test('toggle-task updates the backing note through the virtual incomplete tasks 
   expect(virtualState.currentSlug).toBe('incomplete-tasks');
 });
 
+test('rendered loose task list checkboxes remain clickable', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote(
+    'Loose Task List',
+    '# Loose Task List\n\n- [ ] Follow up\n\n  Capture notes from the discussion.\n'
+  );
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('loose-task-list'));
+  expect(openResult.success).toBe(true);
+
+  const taskCheckbox = page.locator('#preview input[type="checkbox"]').first();
+  await expect(taskCheckbox).toBeVisible();
+  await taskCheckbox.check();
+
+  await expect.poll(async () => {
+    const content = await readCollectionNote(created.path);
+    return content.includes('- [x] Follow up');
+  }).toBe(true);
+});
+
 test('global search can open a matching note from the keyboard', async ({ page, createNote }) => {
   const created = await createNote('Kubernetes Networking', '# Kubernetes Networking\n\nCNI debugging and pod routing.\n');
 
