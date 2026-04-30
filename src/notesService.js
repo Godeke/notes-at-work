@@ -18,6 +18,7 @@ const {
 const INCOMPLETE_TASKS_SLUG = '__incomplete-tasks__';
 const INCOMPLETE_TASKS_PATH = '__virtual__/incomplete-tasks.md';
 const INCOMPLETE_TASKS_TITLE = 'Incomplete Tasks';
+const AUTOSAVE_REVISION_COALESCE_MS = 5 * 60 * 1000;
 
 /**
  * NotesService - Core business logic layer that orchestrates file operations,
@@ -501,6 +502,25 @@ class NotesService {
     return this.revisionStore.readRevision(normalizedRelPath, revisionId);
   }
 
+  async shouldCreateRevisionForSave(relPath, reason = 'update') {
+    if (reason !== 'autosave') {
+      return true;
+    }
+
+    const revisions = await this.listNoteHistory(relPath);
+    const latest = Array.isArray(revisions) && revisions.length > 0 ? revisions[0] : null;
+    if (!latest || latest.reason !== 'autosave') {
+      return true;
+    }
+
+    const latestTime = Date.parse(latest.createdAt || 0);
+    if (!Number.isFinite(latestTime)) {
+      return true;
+    }
+
+    return Date.now() - latestTime >= AUTOSAVE_REVISION_COALESCE_MS;
+  }
+
   async restoreNoteRevision(relPath, revisionId) {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks is a derived page and cannot be restored');
@@ -697,9 +717,10 @@ class NotesService {
       };
     }
     const contentChanged = String(existingSnapshot.content || '') !== String(bodyContent || '');
-    if (contentChanged) {
+    const saveReason = options && options.saveReason ? options.saveReason : 'update';
+    if (contentChanged && await this.shouldCreateRevisionForSave(normalizedRelPath, saveReason)) {
       await this.revisionStore.createRevision(normalizedRelPath, existingSnapshot, {
-        reason: 'update'
+        reason: saveReason
       });
     }
     

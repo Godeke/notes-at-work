@@ -2060,7 +2060,11 @@ window.addEventListener('DOMContentLoaded', () => {
   let currentPath = null;
   let dirty = false;
   let autosaveTimer = null;
-  const AUTOSAVE_MS = 1500;
+  const DEFAULT_AUTOSAVE_MS = 15000;
+  const configuredAutosaveMs = Number(window.api && window.api.autosaveDelayMs);
+  const AUTOSAVE_MS = Number.isFinite(configuredAutosaveMs) && configuredAutosaveMs > 0
+    ? configuredAutosaveMs
+    : DEFAULT_AUTOSAVE_MS;
 
   function clearPendingAutosaveTimer() {
     if (!autosaveTimer) return false;
@@ -2844,7 +2848,8 @@ window.addEventListener('DOMContentLoaded', () => {
     const revision = beginStateRevision();
     const savePromise = (async () => {
       const result = await window.api.saveNote(currentPath, requestedBody, {
-        expectedFreshness: currentNoteFreshness
+        expectedFreshness: currentNoteFreshness,
+        saveReason: options.saveReason || 'manual'
       });
 
       if (result && result.ok) {
@@ -2911,7 +2916,7 @@ window.addEventListener('DOMContentLoaded', () => {
     
     try {
       trace(`runAutosave: saving ${currentPath}`);
-      await performSave({ statusText: 'Saved', cancelPendingAutosave: false });
+      await performSave({ statusText: 'Saved', cancelPendingAutosave: false, saveReason: 'autosave' });
     } catch(e){ 
       setAutosaveStatus('Autosave failed', { allowConflictOverride: true });
       log('autosave error: '+e.message); 
@@ -3535,10 +3540,30 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!currentPath) return null;
     const outcome = await performSave({
       statusText: 'Saved',
-      traceMessage: reason
+      traceMessage: reason,
+      saveReason: 'navigation'
     });
     return outcome.ok ? outcome.result : null;
   }
+
+  window.__flushDirtyEditorBeforeClose = async () => {
+    if (!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) {
+      clearPendingAutosaveTimer();
+      return { ok: true, skipped: true };
+    }
+
+    try {
+      const outcome = await performSave({
+        statusText: 'Saved',
+        traceMessage: 'Saved before window close',
+        saveReason: 'shutdown'
+      });
+      return outcome && outcome.ok ? { ok: true } : { ok: false, outcome };
+    } catch (error) {
+      log('Close save failed: ' + error.message);
+      return { ok: false, error: error.message };
+    }
+  };
 
   async function persistDirtyEditorStateBeforeNavigation(targetPath) {
     if (!dirty || !currentPath || targetPath === currentPath) return true;

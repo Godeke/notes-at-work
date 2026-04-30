@@ -103,6 +103,23 @@ describe('NotesService Integration Tests', () => {
       expect(state.contentIndex['original']).toBeUndefined(); // Key should not exist since no files contain 'original' anymore
     });
 
+    test('coalesces frequent autosave revisions but preserves explicit saves', async () => {
+      const created = await service.createNote('Autosave Revision Noise', 'Original content');
+
+      await service.updateNote(created.path, 'First autosave content', { saveReason: 'autosave' });
+      await service.updateNote(created.path, 'Second autosave content', { saveReason: 'autosave' });
+
+      let history = await service.listNoteHistory(created.path);
+      expect(history).toHaveLength(1);
+      expect(history[0].reason).toBe('autosave');
+
+      await service.updateNote(created.path, 'Manual save content', { saveReason: 'manual' });
+
+      history = await service.listNoteHistory(created.path);
+      expect(history).toHaveLength(2);
+      expect(history[0].reason).toBe('manual');
+    });
+
     test('tracks per-note tokens and removes only stale tokens on update', async () => {
       const created = await service.createNote('Incremental Update Test', 'alpha beta');
 

@@ -133,6 +133,7 @@ const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH ||
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
+let windowCloseSaveInProgress = false;
 let indexHealthPromise = null;
 let indexHealthState = {
   phase: 'idle',
@@ -395,6 +396,25 @@ async function createWindow() {
   createMenu();
   
   win.loadFile('renderer/index.html');
+  win.on('close', async (event) => {
+    if (windowCloseSaveInProgress || win.isDestroyed()) return;
+
+    event.preventDefault();
+    windowCloseSaveInProgress = true;
+    try {
+      const result = await win.webContents.executeJavaScript(
+        'window.__flushDirtyEditorBeforeClose ? window.__flushDirtyEditorBeforeClose() : Promise.resolve({ ok: true, skipped: true })',
+        true
+      );
+      if (!result || result.ok !== true) {
+        console.warn('MAIN: Window close save did not complete cleanly:', JSON.stringify(result || {}));
+      }
+      win.close();
+    } catch (error) {
+      console.error('MAIN: Failed to flush dirty editor before close:', error);
+      win.close();
+    }
+  });
   win.webContents.once('did-finish-load', () => {
     emitIndexHealthChanged();
     runDeferredIndexHealthCheck('startup').catch((error) => {

@@ -91,7 +91,8 @@ const test = base.extend({
       env: {
         ...process.env,
         APPDATA: appContext.appDataRoot,
-        NOTES_AT_WORK_CONFIG_PATH: appContext.configPath
+        NOTES_AT_WORK_CONFIG_PATH: appContext.configPath,
+        NOTES_AT_WORK_AUTOSAVE_MS: '1500'
       }
     });
 

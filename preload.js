@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('api', {
   clipboardAction: (action) => ipcRenderer.invoke('clipboard-action', action),
   highlightCode: (code, language) => ipcRenderer.invoke('highlight-code', code, language),
   highlightAuto: (code) => ipcRenderer.invoke('highlight-auto', code),
+  autosaveDelayMs: Number(process.env.NOTES_AT_WORK_AUTOSAVE_MS || 0) || null,
   // Logging API: send log messages to main process
   logMessage: (level, message) => ipcRenderer.send('renderer-log-message', { level, message })
 });
