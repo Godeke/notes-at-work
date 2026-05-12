@@ -46,6 +46,22 @@ Behavior in this app:
 - If no language label is provided, the preview falls back to automatic language detection.
 - If a language is not bundled in the installed highlighter, the code block still renders correctly as escaped plain code.
 
+### Mermaid diagrams
+
+````markdown
+```mermaid
+flowchart TD
+  A[Write Markdown] --> B[Preview]
+  B --> C[Rendered Diagram]
+```
+````
+
+Behavior in this app:
+
+- Mermaid fenced code blocks render as diagrams in preview.
+- Mermaid is handled by preview post-processing after `markdown-it` renders the fenced block.
+- Invalid Mermaid syntax renders an inline error block instead of changing the stored note content.
+
 ### Links and images
 
 ```markdown
@@ -135,7 +151,6 @@ There is no code enabling plugins for:
 - footnotes
 - definition lists
 - math / LaTeX
-- Mermaid
 - callouts/admonitions
 
 Some of these may appear as plain text or partial plain Markdown, but they are not intentionally supported by this codebase.

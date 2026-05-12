@@ -8,6 +8,7 @@ import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
 import { syntaxHighlighting } from '@codemirror/language';
 import { classHighlighter } from '@lezer/highlight';
+import mermaid from '../node_modules/mermaid/dist/mermaid.esm.min.mjs';
 
 // Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
@@ -37,6 +38,11 @@ window.addEventListener('DOMContentLoaded', () => {
   // TEST: Immediate logging to verify logging system works
   console.log('RENDERER: DOMContentLoaded event fired');
   console.log('RENDERER: window.api available:', !!window.api);
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    theme: 'default'
+  });
   
   const debugArea = document.getElementById('debugArea');
   const debugLines = document.getElementById('debugLines');
@@ -177,6 +183,10 @@ window.addEventListener('DOMContentLoaded', () => {
   const historyRefreshBtn = document.getElementById('historyRefreshBtn');
   const historyRestoreBtn = document.getElementById('historyRestoreBtn');
   const historyCloseBtn = document.getElementById('historyCloseBtn');
+  const markdownReferenceBtn = document.getElementById('markdownReferenceBtn');
+  const markdownReferenceModal = document.getElementById('markdownReferenceModal');
+  const markdownReferenceContent = document.getElementById('markdownReferenceContent');
+  const markdownReferenceCloseBtn = document.getElementById('markdownReferenceCloseBtn');
   const conflictModal = document.getElementById('conflictModal');
   const conflictModalTitleEl = document.getElementById('conflictModalTitle');
   const conflictModalSubtitleEl = document.getElementById('conflictModalSubtitle');
@@ -250,6 +260,48 @@ window.addEventListener('DOMContentLoaded', () => {
   const EDITOR_LINE_NUMBERS_STORAGE_KEY = 'notesAtWorkEditorLineNumbersByCollection';
   const SIDEBAR_COLLAPSED_STORAGE_KEY = 'notesAtWorkSidebarCollapsedByCollection';
   const TRACE_MODE = false;
+  const MARKDOWN_REFERENCE_SECTIONS = [
+    {
+      title: 'Basic Formatting',
+      description: 'Common Markdown formatting supported in the editor and preview.',
+      example: '# Heading 1\n## Heading 2\n\n**bold**\n*italic*\n~~strikethrough~~\n`inline code`'
+    },
+    {
+      title: 'Blocks',
+      description: 'Lists, blockquotes, rules, and fenced code blocks render in preview.',
+      example: '> blockquote\n\n- bullet\n1. numbered\n\n---\n\n```js\nconsole.log(\"hello\");\n```'
+    },
+    {
+      title: 'Wiki Links',
+      description: 'App-specific links connect notes, power backlinks, and can create missing notes.',
+      example: '[[note-slug]]\n[[Some Note Title]]'
+    },
+    {
+      title: 'Links And Attachments',
+      description: 'URLs autolink. Attached images display inline when inserted with relative attachment paths.',
+      example: '[label](https://example.com)\n![alt text](data/attachments/note-slug/image.png)'
+    },
+    {
+      title: 'Task Lists',
+      description: 'Preview checkboxes are clickable and update the underlying Markdown.',
+      example: '- [ ] open item\n- [x] done item'
+    },
+    {
+      title: 'Tables',
+      description: 'Pipe tables render in preview.',
+      example: '| Name | Value |\n| --- | --- |\n| A | 1 |'
+    },
+    {
+      title: 'Mermaid Diagrams',
+      description: 'Mermaid fenced blocks render as diagrams in preview.',
+      example: '```mermaid\nflowchart TD\n  A[Write Markdown] --> B[Preview]\n```'
+    },
+    {
+      title: 'Limitations',
+      description: 'Raw HTML, footnotes, definition lists, math, and callouts are not intentionally supported.',
+      example: '<span>renders as text, not HTML</span>\n\nUse a blank line for a new paragraph.'
+    }
+  ];
   const scrollSyncState = {
     pending: null,
     frameRequested: false,
@@ -2364,6 +2416,8 @@ window.addEventListener('DOMContentLoaded', () => {
 
     await applySyntaxHighlighting(stagedPreviewEl);
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
+    await renderMermaidDiagrams(stagedPreviewEl);
+    if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     enhanceTaskLists(stagedPreviewEl);
     enhancePreviewLinks(stagedPreviewEl);
     await fixAttachmentImages(stagedPreviewEl);
@@ -2387,6 +2441,7 @@ window.addEventListener('DOMContentLoaded', () => {
       const preEl = codeEl.closest('pre');
       const languageClass = Array.from(codeEl.classList).find(cls => cls.startsWith('language-'));
       const requestedLanguage = normalizeFenceLanguage(languageClass ? languageClass.slice('language-'.length) : '');
+      if (requestedLanguage === 'mermaid') continue;
       if (preEl) {
         preEl.classList.add('code-block');
         ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage);
@@ -2416,6 +2471,46 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       codeEl.innerHTML = highlighted.value;
       applyCodeLineSourceAnchors(codeEl, code);
+    }
+  }
+
+  let mermaidRenderCounter = 0;
+
+  async function renderMermaidDiagrams(rootEl = previewEl) {
+    if (!rootEl || !mermaid) return;
+
+    const codeBlocks = rootEl.querySelectorAll('pre > code.language-mermaid');
+    for (const codeEl of codeBlocks) {
+      const preEl = codeEl.closest('pre');
+      const source = codeEl.textContent || '';
+      const sourceLine = codeEl.getAttribute('data-source-line') || preEl?.getAttribute('data-source-line') || '';
+      const sourceLineEnd = codeEl.getAttribute('data-source-line-end') || preEl?.getAttribute('data-source-line-end') || '';
+      const containerEl = document.createElement('div');
+      containerEl.className = 'mermaid-diagram';
+      if (sourceLine) containerEl.setAttribute('data-source-line', sourceLine);
+      if (sourceLineEnd) containerEl.setAttribute('data-source-line-end', sourceLineEnd);
+
+      try {
+        const diagramId = `mermaid-diagram-${Date.now()}-${++mermaidRenderCounter}`;
+        const { svg, bindFunctions } = await mermaid.render(diagramId, source);
+        containerEl.innerHTML = svg;
+        if (typeof bindFunctions === 'function') {
+          bindFunctions(containerEl);
+        }
+      } catch (error) {
+        containerEl.classList.add('mermaid-diagram-error');
+        const titleEl = document.createElement('div');
+        titleEl.className = 'mermaid-diagram-error-title';
+        titleEl.textContent = 'Mermaid diagram failed to render';
+        const detailEl = document.createElement('pre');
+        detailEl.textContent = error?.str || error?.message || String(error);
+        containerEl.replaceChildren(titleEl, detailEl);
+        log(`mermaid render error: ${detailEl.textContent}`);
+      }
+
+      if (preEl) {
+        preEl.replaceWith(containerEl);
+      }
     }
   }
 
@@ -3223,6 +3318,40 @@ window.addEventListener('DOMContentLoaded', () => {
     diagnosticsFeedback.textContent = data.generatedAt ? `Updated ${new Date(data.generatedAt).toLocaleString()}` : 'Diagnostics loaded';
   }
 
+  function renderMarkdownReference() {
+    if (!markdownReferenceContent) return;
+    markdownReferenceContent.innerHTML = MARKDOWN_REFERENCE_SECTIONS.map((section) => `
+      <section class="markdown-reference-section">
+        <h4>${escapeHtml(section.title)}</h4>
+        <p>${escapeHtml(section.description)}</p>
+        <pre><code>${escapeHtml(section.example)}</code></pre>
+      </section>
+    `).join('');
+  }
+
+  function closeMarkdownReferenceModal() {
+    if (!markdownReferenceModal) return;
+    markdownReferenceModal.style.display = 'none';
+    document.removeEventListener('keydown', handleMarkdownReferenceKeyDown);
+  }
+
+  function handleMarkdownReferenceKeyDown(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMarkdownReferenceModal();
+  }
+
+  function openMarkdownReferenceModal() {
+    if (!markdownReferenceModal) return;
+    renderMarkdownReference();
+    markdownReferenceModal.style.display = 'block';
+    document.addEventListener('keydown', handleMarkdownReferenceKeyDown);
+    if (markdownReferenceCloseBtn) {
+      markdownReferenceCloseBtn.focus({ preventScroll: true });
+    }
+  }
+
   function setDiagnosticsBusy(isBusy, feedback = '') {
     diagnosticsBusy = isBusy;
     if (diagnosticsRefreshBtn) diagnosticsRefreshBtn.disabled = isBusy;
@@ -3270,6 +3399,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   window.__openDiagnosticsModalForTest = openDiagnosticsModal;
+  window.__openMarkdownReferenceModalForTest = openMarkdownReferenceModal;
   window.__openNoteHistoryModalForTest = openNoteHistoryModal;
 
   if (diagnosticsRefreshBtn) {
@@ -3297,6 +3427,22 @@ window.addEventListener('DOMContentLoaded', () => {
       if (diagnosticsBusy) return;
       closeDiagnosticsModal();
     };
+  }
+
+  if (markdownReferenceBtn) {
+    markdownReferenceBtn.onclick = () => openMarkdownReferenceModal();
+  }
+
+  if (markdownReferenceCloseBtn) {
+    markdownReferenceCloseBtn.onclick = () => closeMarkdownReferenceModal();
+  }
+
+  if (markdownReferenceModal) {
+    markdownReferenceModal.addEventListener('click', (event) => {
+      if (event.target === markdownReferenceModal) {
+        closeMarkdownReferenceModal();
+      }
+    });
   }
 
   saveBtn.onclick = async () => { // Manual save
@@ -4384,6 +4530,14 @@ window.addEventListener('DOMContentLoaded', () => {
         snippet: 'Inspect index health and rebuild indexes if needed.',
         keywords: ['diagnostics', 'index', 'health', 'rebuild'],
         run: () => openDiagnosticsModal()
+      },
+      {
+        id: 'open-markdown-reference',
+        title: 'Open Markdown Reference',
+        explanation: 'Command',
+        snippet: 'Show the app-specific Markdown syntax reference.',
+        keywords: ['markdown', 'syntax', 'reference', 'help', 'formatting'],
+        run: () => openMarkdownReferenceModal()
       },
       {
         id: 'find-in-note',
@@ -5961,6 +6115,12 @@ window.addEventListener('DOMContentLoaded', () => {
         e.preventDefault();
         e.stopPropagation();
         closeNoteHistoryModal({ preserveState: false });
+        return;
+      }
+      if (markdownReferenceModal && markdownReferenceModal.style.display === 'block') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMarkdownReferenceModal();
         return;
       }
     }

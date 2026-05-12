@@ -35,7 +35,8 @@
     "chokidar": "^4.0.3",
     "highlight.js": "^11.11.1",
     "js-yaml": "^4.1.0",
-    "markdown-it": "^14.1.0"
+    "markdown-it": "^14.1.0",
+    "mermaid": "^11.15.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",

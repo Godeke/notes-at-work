@@ -924,6 +924,31 @@ test('clicking a missing preview link materializes only one note', async ({ page
   }).toEqual(['new-note']);
 });
 
+test('mermaid fenced blocks render as preview diagrams', async ({ page, createNote }) => {
+  await createNote(
+    'Mermaid Preview',
+    [
+      '# Mermaid Preview',
+      '',
+      '```mermaid',
+      'flowchart TD',
+      '  A[Write Markdown] --> B[Preview]',
+      '  B --> C[Rendered Diagram]',
+      '```'
+    ].join('\n')
+  );
+
+  await expect.poll(async () => {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('mermaid-preview'));
+    return openResult?.success === true;
+  }).toBe(true);
+
+  const diagram = page.locator('#preview .mermaid-diagram svg').first();
+  await expect(diagram).toBeVisible();
+  await expect(page.locator('#preview pre code.language-mermaid')).toHaveCount(0);
+  await expect(page.locator('#preview .mermaid-diagram-error')).toHaveCount(0);
+});
+
 test('ctrl+end keeps the preview pinned to the real bottom of the rendered document', async ({ page, createNote }, testInfo) => {
   await createNote('Scroll Sync Ctrl End', buildScrollSyncFixture());
 
