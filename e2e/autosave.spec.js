@@ -949,6 +949,30 @@ test('mermaid fenced blocks render as preview diagrams', async ({ page, createNo
   await expect(page.locator('#preview .mermaid-diagram-error')).toHaveCount(0);
 });
 
+test('invalid mermaid shows one contained preview error', async ({ page, createNote }) => {
+  await createNote(
+    'Invalid Mermaid Preview',
+    [
+      '# Invalid Mermaid Preview',
+      '',
+      '```mermaid',
+      'flowchart TD',
+      '  A[Valid] --> B[Preview]',
+      '  C -->',
+      '```'
+    ].join('\n')
+  );
+
+  await expect.poll(async () => {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('invalid-mermaid-preview'));
+    return openResult?.success === true;
+  }).toBe(true);
+
+  await expect(page.locator('#preview .mermaid-diagram-error')).toHaveCount(1);
+  await expect(page.locator('body > svg .error-text')).toHaveCount(0);
+  await expect(page.locator('body > div[id^="dmermaid-diagram"]')).toHaveCount(0);
+});
+
 test('ctrl+end keeps the preview pinned to the real bottom of the rendered document', async ({ page, createNote }, testInfo) => {
   await createNote('Scroll Sync Ctrl End', buildScrollSyncFixture());
 

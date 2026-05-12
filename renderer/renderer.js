@@ -40,6 +40,7 @@ window.addEventListener('DOMContentLoaded', () => {
   console.log('RENDERER: window.api available:', !!window.api);
   mermaid.initialize({
     startOnLoad: false,
+    suppressErrorRendering: true,
     securityLevel: 'strict',
     theme: 'default'
   });
@@ -2476,6 +2477,33 @@ window.addEventListener('DOMContentLoaded', () => {
 
   let mermaidRenderCounter = 0;
 
+  function removeMermaidRenderArtifacts(diagramId) {
+    if (!diagramId) return;
+    const selectors = [
+      `#${CSS.escape(diagramId)}`,
+      `#${CSS.escape(`d${diagramId}`)}`,
+      `#${CSS.escape(`i${diagramId}`)}`
+    ];
+    for (const selector of selectors) {
+      document.querySelectorAll(selector).forEach((node) => node.remove());
+    }
+  }
+
+  function getMermaidErrorMessage(error) {
+    const rawMessage = error?.str || error?.message || String(error || 'Invalid Mermaid syntax');
+    return String(rawMessage).split('\n').slice(0, 8).join('\n');
+  }
+
+  function renderMermaidError(containerEl, error) {
+    containerEl.classList.add('mermaid-diagram-error');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'mermaid-diagram-error-title';
+    titleEl.textContent = 'Mermaid syntax is incomplete';
+    const detailEl = document.createElement('pre');
+    detailEl.textContent = getMermaidErrorMessage(error);
+    containerEl.replaceChildren(titleEl, detailEl);
+  }
+
   async function renderMermaidDiagrams(rootEl = previewEl) {
     if (!rootEl || !mermaid) return;
 
@@ -2492,20 +2520,22 @@ window.addEventListener('DOMContentLoaded', () => {
 
       try {
         const diagramId = `mermaid-diagram-${Date.now()}-${++mermaidRenderCounter}`;
+        try {
+          await mermaid.parse(source);
+        } catch (error) {
+          renderMermaidError(containerEl, error);
+          if (preEl) preEl.replaceWith(containerEl);
+          continue;
+        }
         const { svg, bindFunctions } = await mermaid.render(diagramId, source);
+        removeMermaidRenderArtifacts(diagramId);
         containerEl.innerHTML = svg;
         if (typeof bindFunctions === 'function') {
           bindFunctions(containerEl);
         }
       } catch (error) {
-        containerEl.classList.add('mermaid-diagram-error');
-        const titleEl = document.createElement('div');
-        titleEl.className = 'mermaid-diagram-error-title';
-        titleEl.textContent = 'Mermaid diagram failed to render';
-        const detailEl = document.createElement('pre');
-        detailEl.textContent = error?.str || error?.message || String(error);
-        containerEl.replaceChildren(titleEl, detailEl);
-        log(`mermaid render error: ${detailEl.textContent}`);
+        renderMermaidError(containerEl, error);
+        log(`mermaid render error: ${getMermaidErrorMessage(error)}`);
       }
 
       if (preEl) {
