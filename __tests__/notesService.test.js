@@ -315,6 +315,54 @@ describe('NotesService Integration Tests', () => {
       expect(state.contentIndex['shared']).toBeDefined();
       expect(state.contentIndex['token']).toBeDefined();
     });
+
+    test('creates a delete revision and lists deleted notes for recovery', async () => {
+      const created = await service.createNote('Trash Test', 'Content to recover');
+
+      const result = await service.deleteNote(created.path);
+      expect(result.ok).toBe(true);
+      expect(result.deletedRevision).toEqual(expect.objectContaining({
+        reason: 'delete',
+        content: expect.stringContaining('Content to recover')
+      }));
+
+      const deletedNotes = await service.listDeletedNotes();
+      expect(deletedNotes).toHaveLength(1);
+      expect(deletedNotes[0]).toEqual(expect.objectContaining({
+        path: created.path,
+        title: 'Trash Test',
+        revisionId: result.deletedRevision.revisionId
+      }));
+
+      const restore = await service.restoreNoteRevision(created.path, result.deletedRevision.revisionId);
+      expect(restore.ok).toBe(true);
+
+      const restored = await service.readNote(created.path);
+      expect(restored.content).toContain('Content to recover');
+      await expect(service.listDeletedNotes()).resolves.toEqual([]);
+    });
+
+    test('cleans up deleted note history after retention expires', async () => {
+      service = new NotesService({
+        notes_directory: notesDir,
+        indexes_directory: indexesDir,
+        attachments_directory: attachmentsDir,
+        history_directory: historyDir,
+        deleted_note_retention_ms: 1000
+      });
+      await service.initialize();
+
+      const created = await service.createNote('Old Trash Test', 'Old content');
+      await service.deleteNote(created.path);
+
+      const cleanup = await service.cleanupDeletedNotes({
+        now: new Date(Date.now() + 2000)
+      });
+
+      expect(cleanup.ok).toBe(true);
+      expect(cleanup.removedCount).toBe(1);
+      await expect(service.listDeletedNotes({ cleanup: false })).resolves.toEqual([]);
+    });
   });
 
   describe('Link Graph Management', () => {

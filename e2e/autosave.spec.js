@@ -672,6 +672,46 @@ test('ui autosave updates the note and index in a fresh test collection', async 
   expect(searchResult.results.some((result) => result.path === created.path)).toBe(true);
 });
 
+test('editor formatting shortcuts wrap selected text and appear in the context menu', async ({ page, createNote }) => {
+  await createNote('Formatting Shortcuts', '# Formatting Shortcuts\n\nbold target and italic target\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('formatting-shortcuts'));
+  expect(openResult.success).toBe(true);
+
+  await page.evaluate(() => {
+    const editor = document.getElementById('editor');
+    const start = editor.value.indexOf('bold target');
+    editor.setSelectionRange(start, start + 'bold target'.length);
+    editor.focus({ preventScroll: true });
+  });
+  await page.keyboard.press('Control+B');
+
+  await page.evaluate(() => {
+    const editor = document.getElementById('editor');
+    const start = editor.value.indexOf('italic target');
+    editor.setSelectionRange(start, start + 'italic target'.length);
+    editor.focus({ preventScroll: true });
+  });
+  await page.keyboard.press('Control+I');
+
+  const uiState = await page.evaluate(() => window.api.uiGetState());
+  expect(uiState.editorContent).toContain('**bold target**');
+  expect(uiState.editorContent).toContain('*italic target*');
+
+  await page.evaluate(() => {
+    document.getElementById('editor').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      clientX: 100,
+      clientY: 100,
+      button: 2
+    }));
+  });
+
+  await expect(page.locator('#editorCtxMenu')).toBeVisible();
+  await expect(page.locator('#editorCtxMenu [data-action="bold"]')).toContainText('Ctrl+B');
+  await expect(page.locator('#editorCtxMenu [data-action="italic"]')).toContainText('Ctrl+I');
+});
+
 test('switching notes persists pending edits before the autosave timer fires', async ({ page, createNote, readCollectionNote }) => {
   const first = await createNote('Draft One', '# Draft One\n\nOriginal text.\n');
   const second = await createNote('Draft Two', '# Draft Two\n\nSecond note.\n');

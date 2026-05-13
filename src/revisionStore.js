@@ -79,6 +79,29 @@ class RevisionStore {
     );
   }
 
+  async findManifestPaths(dirPath = this.settings.history_directory) {
+    try {
+      const entries = await fs.readdir(dirPath, { withFileTypes: true });
+      const manifests = [];
+
+      for (const entry of entries) {
+        const entryPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          manifests.push(...await this.findManifestPaths(entryPath));
+        } else if (entry.isFile() && entry.name === 'manifest.json') {
+          manifests.push(entryPath);
+        }
+      }
+
+      return manifests;
+    } catch (error) {
+      if (error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    }
+  }
+
   buildRevisionPreview(content) {
     const normalized = String(content || '').replace(/\s+/g, ' ').trim();
     if (!normalized) return '';
@@ -493,6 +516,44 @@ class RevisionStore {
     const manifest = await this.migrateLegacyRevisions(relPath);
     return this.sortRevisionsDescending(manifest.revisions || [])
       .map(entry => this.summarizeManifestEntry(relPath, entry));
+  }
+
+  async listLatestRevisionByNote() {
+    const manifests = await this.findManifestPaths();
+    const notes = [];
+
+    for (const manifestPath of manifests) {
+      let parsed;
+      try {
+        parsed = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      } catch (error) {
+        continue;
+      }
+
+      const relPath = parsed.relPath;
+      if (!relPath || !Array.isArray(parsed.revisions) || parsed.revisions.length === 0) {
+        continue;
+      }
+
+      const latest = this.sortRevisionsDescending(parsed.revisions)[0];
+      notes.push({
+        relPath,
+        historyDir: path.dirname(manifestPath),
+        latest: this.summarizeManifestEntry(relPath, latest)
+      });
+    }
+
+    return notes.sort((left, right) => {
+      const leftTime = Date.parse(left.latest && left.latest.createdAt || 0);
+      const rightTime = Date.parse(right.latest && right.latest.createdAt || 0);
+      return rightTime - leftTime;
+    });
+  }
+
+  async deleteHistoryForNote(relPath) {
+    const historyDir = this.getNoteHistoryDir(relPath);
+    await fs.rm(historyDir, { recursive: true, force: true });
+    return historyDir;
   }
 
   async readRevision(relPath, revisionId) {

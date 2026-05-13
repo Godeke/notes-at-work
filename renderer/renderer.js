@@ -132,6 +132,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorPaneEl = document.getElementById('editorPane');
   const openSearchBtn = document.getElementById('openSearchBtn');
   const openNewNoteBtn = document.getElementById('openNewNoteBtn');
+  const openDeletedNotesBtn = document.getElementById('openDeletedNotesBtn');
   const saveBtn = document.getElementById('saveBtn');
   const historyBtn = document.getElementById('historyBtn');
   const renameBtn = document.getElementById('renameBtn');
@@ -184,6 +185,16 @@ window.addEventListener('DOMContentLoaded', () => {
   const historyRefreshBtn = document.getElementById('historyRefreshBtn');
   const historyRestoreBtn = document.getElementById('historyRestoreBtn');
   const historyCloseBtn = document.getElementById('historyCloseBtn');
+  const deletedNotesModal = document.getElementById('deletedNotesModal');
+  const deletedNotesListEl = document.getElementById('deletedNotesList');
+  const deletedNotesPreviewMetaEl = document.getElementById('deletedNotesPreviewMeta');
+  const deletedNotesPreviewContentEl = document.getElementById('deletedNotesPreviewContent');
+  const deletedNotesFeedbackEl = document.getElementById('deletedNotesFeedback');
+  const deletedNotesActionFeedbackEl = document.getElementById('deletedNotesActionFeedback');
+  const deletedNotesRefreshBtn = document.getElementById('deletedNotesRefreshBtn');
+  const deletedNotesCleanupBtn = document.getElementById('deletedNotesCleanupBtn');
+  const deletedNotesRestoreBtn = document.getElementById('deletedNotesRestoreBtn');
+  const deletedNotesCloseBtn = document.getElementById('deletedNotesCloseBtn');
   const markdownReferenceBtn = document.getElementById('markdownReferenceBtn');
   const markdownReferenceModal = document.getElementById('markdownReferenceModal');
   const markdownReferenceContent = document.getElementById('markdownReferenceContent');
@@ -239,6 +250,11 @@ window.addEventListener('DOMContentLoaded', () => {
   let noteHistorySelectedRevision = null;
   let noteHistoryRequestId = 0;
   let noteHistoryBusy = false;
+  let deletedNoteItems = [];
+  let deletedNoteSelectedPath = null;
+  let deletedNoteSelectedRevision = null;
+  let deletedNotesRequestId = 0;
+  let deletedNotesBusy = false;
   let conflictRecoveryContext = null;
   let conflictRecoveryRequestId = 0;
   let conflictRecoveryBusy = false;
@@ -435,6 +451,19 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function handleEditorKeyDownEvent(e) {
+    const key = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    const code = typeof e.code === 'string' ? e.code : '';
+    const hasPrimaryModifier = e.ctrlKey || e.metaKey;
+    if (hasPrimaryModifier && !e.altKey && (key === 'b' || code === 'KeyB')) {
+      e.preventDefault();
+      doBold();
+      return true;
+    }
+    if (hasPrimaryModifier && !e.altKey && (key === 'i' || code === 'KeyI')) {
+      e.preventDefault();
+      doItalic();
+      return true;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
@@ -580,6 +609,23 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   ];
 
+  const editorFormattingKeymap = [
+    {
+      key: 'Mod-b',
+      run() {
+        doBold();
+        return true;
+      }
+    },
+    {
+      key: 'Mod-i',
+      run() {
+        doItalic();
+        return true;
+      }
+    }
+  ];
+
   function createEditorBridge(hostEl) {
     function buildEditorState(doc = '', options = {}) {
       const editable = options.editable ?? (!codeMirrorView || codeMirrorView.state.facet(EditorView.editable) !== false);
@@ -592,6 +638,7 @@ window.addEventListener('DOMContentLoaded', () => {
         selection,
         extensions: [
           Prec.high(keymap.of(linkSuggestionKeymap)),
+          Prec.high(keymap.of(editorFormattingKeymap)),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           history(),
           drawSelection(),
@@ -3889,9 +3936,22 @@ window.addEventListener('DOMContentLoaded', () => {
         openFindBar('replace');
         return;
       }
+      if (command === 'format-bold') {
+        if (!isCommandSurfaceOpen() && isEditorFocused()) doBold();
+        return;
+      }
+      if (command === 'format-italic') {
+        if (!isCommandSurfaceOpen() && isEditorFocused()) doItalic();
+        return;
+      }
       if (command === 'open-note-history') {
         if (isCommandSurfaceOpen()) return;
         openNoteHistoryModal();
+        return;
+      }
+      if (command === 'open-deleted-notes') {
+        if (isCommandSurfaceOpen()) return;
+        openDeletedNotesModal();
       }
     });
   }
@@ -4628,6 +4688,14 @@ window.addEventListener('DOMContentLoaded', () => {
         run: () => openNoteHistoryModal()
       },
       {
+        id: 'open-deleted-notes',
+        title: 'Open Deleted Notes',
+        explanation: 'Command',
+        snippet: 'Browse and restore notes deleted in the last 30 days.',
+        keywords: ['deleted', 'trash', 'restore', 'history', 'recover'],
+        run: () => openDeletedNotesModal()
+      },
+      {
         id: 'toggle-wrap',
         title: wrapEnabled ? 'Turn Word Wrap Off' : 'Turn Word Wrap On',
         explanation: 'Command',
@@ -5242,6 +5310,8 @@ window.addEventListener('DOMContentLoaded', () => {
         ? 'reason-update'
         : item.reason === 'restore-backup'
           ? 'reason-restore-backup'
+          : item.reason === 'delete'
+            ? 'reason-delete'
           : 'reason-other';
       button.innerHTML = `
         <div class="history-entry-time">${escapeHtml(formatRevisionTimestamp(item.createdAt))}</div>
@@ -5430,6 +5500,290 @@ window.addEventListener('DOMContentLoaded', () => {
     historyModal.addEventListener('click', (event) => {
       if (event.target === historyModal) {
         closeNoteHistoryModal({ preserveState: false });
+      }
+    });
+  }
+
+  function setDeletedNotesFeedback(message, options = {}) {
+    const target = options.target === 'action' ? deletedNotesActionFeedbackEl : deletedNotesFeedbackEl;
+    if (!target) return;
+    target.textContent = String(message || '');
+    target.className = 'history-feedback';
+    if (options.kind === 'error') {
+      target.classList.add('error');
+    } else if (options.kind === 'success') {
+      target.classList.add('success');
+    }
+  }
+
+  function clearDeletedNotesFeedback() {
+    setDeletedNotesFeedback('');
+    setDeletedNotesFeedback('', { target: 'action' });
+  }
+
+  function normalizeDeletedNotesResponse(response) {
+    if (response && response.ok === true && Array.isArray(response.deletedNotes)) {
+      return response;
+    }
+    return {
+      ok: false,
+      error: (response && response.error) || 'Failed to load deleted notes'
+    };
+  }
+
+  function renderDeletedNotePreview(revision) {
+    deletedNoteSelectedRevision = revision || null;
+    if (!deletedNotesPreviewMetaEl || !deletedNotesPreviewContentEl) return;
+
+    if (!revision) {
+      deletedNotesPreviewMetaEl.innerHTML = '';
+      deletedNotesPreviewContentEl.textContent = 'Select a deleted note to preview it.';
+      return;
+    }
+
+    deletedNotesPreviewMetaEl.innerHTML = `
+      <div><strong>${escapeHtml(revision.title || deletedNoteSelectedPath || 'Deleted note')}</strong></div>
+      <div>Deleted ${escapeHtml(formatRevisionTimestamp(revision.createdAt))} • ${escapeHtml(formatRevisionByteSize(revision.byteSize))}</div>
+      <div>${escapeHtml(revision.relPath || deletedNoteSelectedPath || '')}</div>
+    `;
+    deletedNotesPreviewContentEl.textContent = String(revision.content || '');
+  }
+
+  function renderDeletedNotesList() {
+    if (!deletedNotesListEl) return;
+
+    if (!deletedNoteItems.length) {
+      deletedNotesListEl.innerHTML = '<div class="history-empty">No deleted notes are recoverable.</div>';
+      if (deletedNotesRestoreBtn) deletedNotesRestoreBtn.disabled = true;
+      renderDeletedNotePreview(null);
+      return;
+    }
+
+    deletedNotesListEl.innerHTML = '';
+    deletedNoteItems.forEach((item) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `history-entry${item.path === deletedNoteSelectedPath ? ' active' : ''}`;
+      button.innerHTML = `
+        <div class="history-entry-time">${escapeHtml(item.title || item.path || 'Deleted note')}</div>
+        <div class="history-entry-meta">
+          <span class="history-entry-badge reason-delete">Deleted ${escapeHtml(formatRevisionTimestamp(item.deletedAt))}</span>
+          <span class="history-entry-badge reason-other">${escapeHtml(formatRevisionByteSize(item.byteSize))}</span>
+        </div>
+        <div class="history-entry-preview">${escapeHtml(item.preview || item.path || 'No preview available')}</div>
+      `;
+      button.addEventListener('click', async () => {
+        await selectDeletedNote(item.path);
+      });
+      deletedNotesListEl.appendChild(button);
+    });
+
+    if (deletedNotesRestoreBtn) {
+      deletedNotesRestoreBtn.disabled = !deletedNoteSelectedPath || deletedNotesBusy;
+    }
+  }
+
+  async function selectDeletedNote(notePath) {
+    const item = deletedNoteItems.find(note => note.path === notePath);
+    if (!item) return;
+
+    deletedNoteSelectedPath = item.path;
+    renderDeletedNotesList();
+    renderDeletedNotePreview(null);
+    setDeletedNotesFeedback('Loading deleted note preview...');
+
+    const requestId = ++deletedNotesRequestId;
+    const response = normalizeHistoryRevisionResponse(
+      await window.api.readNoteRevision(item.path, item.revisionId)
+    );
+
+    if (requestId !== deletedNotesRequestId || !deletedNotesModal || deletedNotesModal.style.display !== 'block') return;
+
+    if (!response.ok) {
+      deletedNoteSelectedRevision = null;
+      renderDeletedNotePreview(null);
+      setDeletedNotesFeedback(response.error, { kind: 'error' });
+      return;
+    }
+
+    renderDeletedNotePreview(response.revision);
+    clearDeletedNotesFeedback();
+  }
+
+  async function loadDeletedNotes(options = {}) {
+    if (!deletedNotesModal) return;
+
+    deletedNotesBusy = true;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = true;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = true;
+    if (deletedNotesRestoreBtn) deletedNotesRestoreBtn.disabled = true;
+    setDeletedNotesFeedback('Loading deleted notes...');
+    setDeletedNotesFeedback('', { target: 'action' });
+
+    const requestId = ++deletedNotesRequestId;
+    const response = normalizeDeletedNotesResponse(await window.api.listDeletedNotes());
+
+    if (requestId !== deletedNotesRequestId || deletedNotesModal.style.display !== 'block') return;
+
+    deletedNotesBusy = false;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = false;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = false;
+
+    if (!response.ok) {
+      deletedNoteItems = [];
+      deletedNoteSelectedPath = null;
+      deletedNoteSelectedRevision = null;
+      renderDeletedNotesList();
+      setDeletedNotesFeedback(response.error, { kind: 'error' });
+      return;
+    }
+
+    deletedNoteItems = response.deletedNotes || [];
+    const preserveSelected =
+      options.preserveSelection === true &&
+      deletedNoteSelectedPath &&
+      deletedNoteItems.some(item => item.path === deletedNoteSelectedPath);
+    deletedNoteSelectedPath = preserveSelected
+      ? deletedNoteSelectedPath
+      : (deletedNoteItems[0] ? deletedNoteItems[0].path : null);
+    renderDeletedNotesList();
+
+    if (!deletedNoteSelectedPath) {
+      clearDeletedNotesFeedback();
+      return;
+    }
+
+    await selectDeletedNote(deletedNoteSelectedPath);
+  }
+
+  function closeDeletedNotesModal() {
+    if (!deletedNotesModal) return;
+    deletedNotesModal.style.display = 'none';
+    deletedNotesBusy = false;
+    deletedNoteItems = [];
+    deletedNoteSelectedPath = null;
+    deletedNoteSelectedRevision = null;
+    renderDeletedNotePreview(null);
+    renderDeletedNotesList();
+    clearDeletedNotesFeedback();
+  }
+
+  async function openDeletedNotesModal() {
+    if (!deletedNotesModal) return;
+    deletedNotesModal.style.display = 'block';
+    deletedNoteItems = [];
+    deletedNoteSelectedPath = null;
+    deletedNoteSelectedRevision = null;
+    renderDeletedNotesList();
+    renderDeletedNotePreview(null);
+    clearDeletedNotesFeedback();
+    await loadDeletedNotes();
+  }
+
+  async function restoreSelectedDeletedNote() {
+    const selected = deletedNoteItems.find(item => item.path === deletedNoteSelectedPath);
+    if (!selected) return;
+
+    deletedNotesBusy = true;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = true;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = true;
+    if (deletedNotesRestoreBtn) deletedNotesRestoreBtn.disabled = true;
+    setDeletedNotesFeedback('Restoring deleted note...', { target: 'action' });
+
+    const response = await window.api.restoreNoteRevision(selected.path, selected.revisionId);
+
+    deletedNotesBusy = false;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = false;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = false;
+
+    if (!response || response.ok !== true) {
+      if (deletedNotesRestoreBtn) deletedNotesRestoreBtn.disabled = false;
+      setDeletedNotesFeedback(
+        (response && response.error) || 'Failed to restore deleted note',
+        { target: 'action', kind: 'error' }
+      );
+      return;
+    }
+
+    closeDeletedNotesModal();
+    const revision = beginStateRevision();
+    await loadNotes({
+      revision,
+      preferredPath: response.currentPath || selected.path,
+      focusEditor: true,
+      openNoteOptions: {
+        forceReload: true,
+        skipPendingSave: true
+      }
+    });
+    setAutosaveStatus('Restored deleted note', { allowConflictOverride: true });
+    log(`Restored deleted note ${response.currentPath || selected.path}`);
+  }
+
+  async function cleanupDeletedNotesFromModal() {
+    if (!deletedNotesModal) return;
+    deletedNotesBusy = true;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = true;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = true;
+    if (deletedNotesRestoreBtn) deletedNotesRestoreBtn.disabled = true;
+    setDeletedNotesFeedback('Cleaning up deleted notes older than 30 days...', { target: 'action' });
+
+    const response = await window.api.cleanupDeletedNotes();
+
+    deletedNotesBusy = false;
+    if (deletedNotesRefreshBtn) deletedNotesRefreshBtn.disabled = false;
+    if (deletedNotesCleanupBtn) deletedNotesCleanupBtn.disabled = false;
+
+    if (!response || response.ok !== true) {
+      setDeletedNotesFeedback(
+        (response && response.error) || 'Failed to clean up deleted notes',
+        { target: 'action', kind: 'error' }
+      );
+      renderDeletedNotesList();
+      return;
+    }
+
+    await loadDeletedNotes({ preserveSelection: true });
+    setDeletedNotesFeedback(`Removed ${response.removedCount || 0} old deleted note${response.removedCount === 1 ? '' : 's'}.`, {
+      target: 'action',
+      kind: 'success'
+    });
+  }
+
+  if (openDeletedNotesBtn) {
+    openDeletedNotesBtn.addEventListener('click', () => {
+      openDeletedNotesModal();
+    });
+  }
+
+  if (deletedNotesRefreshBtn) {
+    deletedNotesRefreshBtn.addEventListener('click', () => {
+      loadDeletedNotes({ preserveSelection: true });
+    });
+  }
+
+  if (deletedNotesCleanupBtn) {
+    deletedNotesCleanupBtn.addEventListener('click', () => {
+      cleanupDeletedNotesFromModal();
+    });
+  }
+
+  if (deletedNotesRestoreBtn) {
+    deletedNotesRestoreBtn.addEventListener('click', () => {
+      restoreSelectedDeletedNote();
+    });
+  }
+
+  if (deletedNotesCloseBtn) {
+    deletedNotesCloseBtn.addEventListener('click', () => {
+      closeDeletedNotesModal();
+    });
+  }
+
+  if (deletedNotesModal) {
+    deletedNotesModal.addEventListener('click', (event) => {
+      if (event.target === deletedNotesModal) {
+        closeDeletedNotesModal();
       }
     });
   }

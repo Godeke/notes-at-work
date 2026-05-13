@@ -19,6 +19,7 @@ const INCOMPLETE_TASKS_SLUG = '__incomplete-tasks__';
 const INCOMPLETE_TASKS_PATH = '__virtual__/incomplete-tasks.md';
 const INCOMPLETE_TASKS_TITLE = 'Incomplete Tasks';
 const AUTOSAVE_REVISION_COALESCE_MS = 5 * 60 * 1000;
+const DELETED_NOTE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
  * NotesService - Core business logic layer that orchestrates file operations,
@@ -37,7 +38,8 @@ class NotesService {
       enable_content_hashing: false,
       enable_search_enrichment: false,
       enable_search_semantics: false,
-      search_enrichment_runner: null
+      search_enrichment_runner: null,
+      deleted_note_retention_ms: DELETED_NOTE_RETENTION_MS
     }, settings);
 
     this.collectionRoot = this.settings.collection_root || this.deriveCollectionRoot(this.settings.notes_directory);
@@ -285,6 +287,12 @@ class NotesService {
       persistedDuringInitialize = true;
     }
 
+    try {
+      await this.cleanupDeletedNotes();
+    } catch (cleanupError) {
+      console.warn('NOTES-SERVICE: Deleted note cleanup failed:', cleanupError.message);
+    }
+
     if (deferHealthCheck) {
       return {
         deferred: true,
@@ -492,6 +500,89 @@ class NotesService {
     return this.revisionStore.listRevisions(normalizedRelPath);
   }
 
+  async listDeletedNotes(options = {}) {
+    if (options.cleanup !== false) {
+      await this.cleanupDeletedNotes();
+    }
+
+    const candidates = await this.revisionStore.listLatestRevisionByNote();
+    const deletedNotes = [];
+
+    for (const candidate of candidates) {
+      const latest = candidate.latest || {};
+      if (latest.reason !== 'delete') {
+        continue;
+      }
+
+      const fullPath = path.join(this.collectionRoot, candidate.relPath);
+      try {
+        await fs.access(fullPath);
+        continue;
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+
+      deletedNotes.push({
+        path: candidate.relPath,
+        title: latest.title || path.basename(candidate.relPath, '.md'),
+        deletedAt: latest.createdAt,
+        revisionId: latest.revisionId,
+        preview: latest.preview || '',
+        byteSize: latest.byteSize || 0
+      });
+    }
+
+    return deletedNotes;
+  }
+
+  async cleanupDeletedNotes(options = {}) {
+    const now = options.now instanceof Date ? options.now : new Date();
+    const retentionMs = Number.isFinite(options.retentionMs)
+      ? options.retentionMs
+      : this.settings.deleted_note_retention_ms;
+    const cutoff = now.getTime() - retentionMs;
+    const candidates = await this.revisionStore.listLatestRevisionByNote();
+    const removed = [];
+
+    for (const candidate of candidates) {
+      const latest = candidate.latest || {};
+      if (latest.reason !== 'delete') {
+        continue;
+      }
+
+      const deletedAt = Date.parse(latest.createdAt || 0);
+      if (!Number.isFinite(deletedAt) || deletedAt > cutoff) {
+        continue;
+      }
+
+      const fullPath = path.join(this.collectionRoot, candidate.relPath);
+      try {
+        await fs.access(fullPath);
+        continue;
+      } catch (error) {
+        if (error.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+
+      const historyDir = await this.revisionStore.deleteHistoryForNote(candidate.relPath);
+      removed.push({
+        path: candidate.relPath,
+        title: latest.title || path.basename(candidate.relPath, '.md'),
+        deletedAt: latest.createdAt,
+        historyDir
+      });
+    }
+
+    return {
+      ok: true,
+      removed,
+      removedCount: removed.length
+    };
+  }
+
   async readNoteRevision(relPath, revisionId) {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks is a derived page and has no revision history');
@@ -529,14 +620,23 @@ class NotesService {
     const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
     const normalizedRelPath = this.toCollectionRelative(fullPath);
     const revision = await this.revisionStore.readRevision(normalizedRelPath, revisionId);
-    const currentSnapshot = await this.readRawNoteSnapshot(normalizedRelPath);
+    let currentSnapshot = null;
 
-    if (String(currentSnapshot.raw || '') !== String(revision.raw || '')) {
+    try {
+      currentSnapshot = await this.readRawNoteSnapshot(normalizedRelPath);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+
+    if (currentSnapshot && String(currentSnapshot.raw || '') !== String(revision.raw || '')) {
       await this.revisionStore.createRevision(normalizedRelPath, currentSnapshot, {
         reason: 'restore-backup'
       });
     }
 
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
     await this.fileManager.writeRawNote(fullPath, revision.raw || '');
 
     const { metadata, content } = await this.fileManager.readNote(fullPath);
@@ -1008,6 +1108,10 @@ class NotesService {
     console.log(`NOTES-SERVICE: BEFORE delete - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     try {
+      const deleteRevision = await this.createRevisionSnapshot(fullPath, {
+        reason: 'delete'
+      });
+
       // Step 1: Remove from indexes first (Requirement 10.1)
       // This ensures we can abort if index updates fail
       try {
@@ -1143,6 +1247,7 @@ class NotesService {
       return {
         ok: true,
         currentPath: null,
+        deletedRevision: deleteRevision,
         linkStats
       };
       

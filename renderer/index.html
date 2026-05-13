@@ -318,9 +318,10 @@
     font-weight:600;
     line-height:1.4;
   }
-  .history-entry-badge.reason-update { background:#dbeafe; color:#1d4ed8; }
-  .history-entry-badge.reason-restore-backup { background:#fef3c7; color:#92400e; }
-  .history-entry-badge.reason-other { background:#e5e7eb; color:#334155; }
+    .history-entry-badge.reason-update { background:#dbeafe; color:#1d4ed8; }
+    .history-entry-badge.reason-restore-backup { background:#fef3c7; color:#92400e; }
+    .history-entry-badge.reason-delete { background:#fee2e2; color:#991b1b; }
+    .history-entry-badge.reason-other { background:#e5e7eb; color:#334155; }
   .history-entry-preview {
     font-size:12px;
     line-height:1.45;
@@ -395,6 +396,13 @@
   .history-btn.primary:hover:not(:disabled) { background:#1d4ed8; }
   .note-state-indicator.actionable { cursor:pointer; }
   .note-state-indicator.actionable:hover { filter:brightness(0.98); }
+  .deleted-notes-modal-card {
+    width:min(980px, calc(100vw - 32px));
+    max-height:min(86vh, calc(100vh - 32px));
+    display:flex;
+    flex-direction:column;
+    gap:16px;
+  }
   .conflict-modal-card {
     width:min(1180px, calc(100vw - 32px));
     max-height:min(88vh, calc(100vh - 32px));
@@ -666,6 +674,7 @@
       </div>
       <div class="sidebar-action-row">
         <button id="openNewNoteBtn" class="sidebar-action-btn secondary" type="button">New Ctrl+N</button>
+        <button id="openDeletedNotesBtn" class="sidebar-action-btn secondary" type="button">Deleted</button>
       </div>
       <div id="collectionStatus" style="margin-top:8px; padding:4px; background:#f0f0f0; border-radius:3px; font-size:11px; color:#666; text-align:center;">
         <span id="collectionPath">Loading...</span>
@@ -765,8 +774,8 @@
     <div data-action="copy" style="padding:6px 10px; cursor:pointer;">Copy</div>
     <div data-action="paste" style="padding:6px 10px; cursor:pointer;">Paste</div>
     <div style="height:1px; background:#e5e7eb; margin:4px 0;"></div>
-    <div data-action="bold" style="padding:6px 10px; cursor:pointer;">Bold</div>
-    <div data-action="italic" style="padding:6px 10px; cursor:pointer;">Italic</div>
+    <div data-action="bold" style="padding:6px 10px; cursor:pointer; display:flex; justify-content:space-between; gap:28px;"><span>Bold</span><span style="color:#64748b;">Ctrl+B</span></div>
+    <div data-action="italic" style="padding:6px 10px; cursor:pointer; display:flex; justify-content:space-between; gap:28px;"><span>Italic</span><span style="color:#64748b;">Ctrl+I</span></div>
     <div data-action="heading" style="padding:6px 10px; cursor:pointer;">Heading</div>
     <div data-action="link" style="padding:6px 10px; cursor:pointer;">Link…</div>
     <div data-action="image" style="padding:6px 10px; cursor:pointer;">Image…</div>
@@ -789,7 +798,7 @@
     <div style="position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); background:#fff; padding:20px; border-radius:8px; box-shadow:0 4px 12px rgba(0,0,0,0.3); min-width:350px; max-width:500px;">
       <h3 style="margin:0 0 15px 0; font-size:16px; color:#d32f2f;">Delete Note</h3>
       <p id="deleteMessage" style="margin:0 0 20px 0; font-size:14px; color:#333; line-height:1.5;">
-        Are you sure you want to delete <strong id="deleteNoteTitle"></strong>? This action cannot be undone.
+        Are you sure you want to delete <strong id="deleteNoteTitle"></strong>? You can restore it from Deleted Notes for 30 days.
       </p>
       <div style="margin-top:15px; display:flex; gap:8px; justify-content:flex-end;">
         <button id="deleteCancelBtn" style="padding:6px 12px; border:1px solid #ccc; background:#fff; border-radius:4px; cursor:pointer;">Cancel</button>
@@ -844,6 +853,35 @@
           <button id="historyRefreshBtn" class="history-btn" type="button">Refresh</button>
           <button id="historyRestoreBtn" class="history-btn primary" type="button" disabled>Restore Selected</button>
           <button id="historyCloseBtn" class="history-btn" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="deletedNotesModal" class="app-modal">
+    <div class="app-modal-card deleted-notes-modal-card">
+      <div class="history-modal-header">
+        <div class="history-modal-title-wrap">
+          <h3 class="app-modal-title">Deleted Notes</h3>
+          <p class="app-modal-subtitle">Deleted notes remain recoverable for 30 days.</p>
+        </div>
+        <div class="history-feedback" id="deletedNotesFeedback"></div>
+      </div>
+      <div class="history-layout">
+        <div id="deletedNotesList" class="history-list">
+          <div class="history-empty">Loading deleted notes.</div>
+        </div>
+        <div class="history-preview-panel">
+          <div id="deletedNotesPreviewMeta" class="history-preview-meta"></div>
+          <pre id="deletedNotesPreviewContent" class="history-preview-content">Select a deleted note to preview it.</pre>
+        </div>
+      </div>
+      <div class="history-actions">
+        <div class="history-feedback" id="deletedNotesActionFeedback"></div>
+        <div class="history-actions-right">
+          <button id="deletedNotesRefreshBtn" class="history-btn" type="button">Refresh</button>
+          <button id="deletedNotesCleanupBtn" class="history-btn" type="button">Clean Up Old</button>
+          <button id="deletedNotesRestoreBtn" class="history-btn primary" type="button" disabled>Restore Selected</button>
+          <button id="deletedNotesCloseBtn" class="history-btn" type="button">Close</button>
         </div>
       </div>
     </div>

@@ -525,6 +525,25 @@ function createMenu() {
         { role: 'paste' },
         { type: 'separator' },
         {
+          label: 'Bold',
+          accelerator: 'CmdOrCtrl+B',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'format-bold');
+            }
+          }
+        },
+        {
+          label: 'Italic',
+          accelerator: 'CmdOrCtrl+I',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'format-italic');
+            }
+          }
+        },
+        { type: 'separator' },
+        {
           label: 'Find in Note',
           accelerator: 'CmdOrCtrl+F',
           click: () => {
@@ -548,6 +567,15 @@ function createMenu() {
           click: () => {
             if (win && !win.isDestroyed()) {
               win.webContents.send('menu-command', 'open-note-history');
+            }
+          }
+        },
+        {
+          label: 'Deleted Notes',
+          accelerator: 'CmdOrCtrl+Shift+Backspace',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'open-deleted-notes');
             }
           }
         },
@@ -801,6 +829,32 @@ ipcMain.handle('list-note-history', async (e, relPath) => {
       ok: false,
       currentPath: relPath,
       error: error.message || 'Failed to load note history'
+    };
+  }
+});
+
+ipcMain.handle('list-deleted-notes', async () => {
+  try {
+    const deletedNotes = await notesService.listDeletedNotes();
+    return {
+      ok: true,
+      deletedNotes
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error.message || 'Failed to load deleted notes'
+    };
+  }
+});
+
+ipcMain.handle('cleanup-deleted-notes', async () => {
+  try {
+    return await notesService.cleanupDeletedNotes();
+  } catch (error) {
+    return {
+      ok: false,
+      error: error.message || 'Failed to clean up deleted notes'
     };
   }
 });
