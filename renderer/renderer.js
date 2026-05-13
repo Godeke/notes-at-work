@@ -2477,7 +2477,29 @@ window.addEventListener('DOMContentLoaded', () => {
 
   let mermaidRenderCounter = 0;
 
-  function removeMermaidRenderArtifacts(diagramId) {
+  function getMermaidRenderSandbox() {
+    let sandboxEl = document.getElementById('mermaidRenderSandbox');
+    if (sandboxEl) return sandboxEl;
+
+    sandboxEl = document.createElement('div');
+    sandboxEl.id = 'mermaidRenderSandbox';
+    sandboxEl.setAttribute('aria-hidden', 'true');
+    sandboxEl.style.cssText = [
+      'position:fixed',
+      'left:-10000px',
+      'top:0',
+      'width:1px',
+      'height:1px',
+      'overflow:hidden',
+      'visibility:hidden',
+      'pointer-events:none',
+      'contain:size layout style'
+    ].join(';');
+    document.body.appendChild(sandboxEl);
+    return sandboxEl;
+  }
+
+  function removeMermaidRenderArtifacts(diagramId, rootEl = document) {
     if (!diagramId) return;
     const selectors = [
       `#${CSS.escape(diagramId)}`,
@@ -2485,7 +2507,7 @@ window.addEventListener('DOMContentLoaded', () => {
       `#${CSS.escape(`i${diagramId}`)}`
     ];
     for (const selector of selectors) {
-      document.querySelectorAll(selector).forEach((node) => node.remove());
+      rootEl.querySelectorAll(selector).forEach((node) => node.remove());
     }
   }
 
@@ -2527,8 +2549,14 @@ window.addEventListener('DOMContentLoaded', () => {
           if (preEl) preEl.replaceWith(containerEl);
           continue;
         }
-        const { svg, bindFunctions } = await mermaid.render(diagramId, source);
-        removeMermaidRenderArtifacts(diagramId);
+        const renderSandboxEl = getMermaidRenderSandbox();
+        let renderResult = null;
+        try {
+          renderResult = await mermaid.render(diagramId, source, renderSandboxEl);
+        } finally {
+          removeMermaidRenderArtifacts(diagramId, renderSandboxEl);
+        }
+        const { svg, bindFunctions } = renderResult;
         containerEl.innerHTML = svg;
         if (typeof bindFunctions === 'function') {
           bindFunctions(containerEl);

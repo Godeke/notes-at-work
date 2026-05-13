@@ -48,7 +48,7 @@
     #noteList .pin-badge { float:right; margin-left:6px; background:#f59e0b; color:#fff; padding:0 6px; border-radius:10px; font-size:10px; text-transform:uppercase; letter-spacing:0.03em; }
     #noteList .note-open-btn.pinned .inbound-badge { background:#fde68a; color:#78350f; }
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
-    #editorPane { display:flex; flex-direction:column; width:50%; min-width:0; min-height:0; }
+    #editorPane { display:flex; flex:1 1 0; flex-direction:column; width:50%; min-width:0; min-height:0; }
     #editor { --line-number-offset:-7px; flex:1; width:100%; min-width:0; min-height:0; height:100%; overflow:hidden; box-sizing:border-box; background:#fff; }
     #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; }
     .toolbar-toggle-btn { font-size:12px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; }
@@ -95,7 +95,7 @@
     #editor .tok-meta { color:#78716c; font-style:italic; }
     #editor .tok-deleted,
     #editor .tok-invalid { color:#b91c1c; }
-    #previewPane { position:relative; flex:1; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
+    #previewPane { position:relative; flex:1 1 0; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
     #preview { position:relative; z-index:1; height:100%; overflow:auto; padding:8px; width:100%; min-width:0; min-height:0; box-sizing:border-box; }
     #contentWrap { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
     #backlinks { border-bottom:1px solid #ddd; padding:6px 8px; font-size:12px; background:#f5f5f5; display:flex; align-items:flex-start; gap:6px; max-height:120px; overflow-y:auto; flex:0 0 auto; flex-wrap:wrap; }
@@ -114,7 +114,7 @@
   #preview .copy-code-btn:hover { background:#1e293b; }
   #preview .copy-code-btn.copied { border-color:#14532d; background:#166534; color:#dcfce7; }
   #preview :not(pre) > code { background:#f6f8fa; border-radius:4px; padding:0.15em 0.35em; }
-  #preview .mermaid-diagram { margin:16px 0; padding:12px; overflow:auto; border:1px solid #d0d7de; border-radius:8px; background:#fff; }
+  #preview .mermaid-diagram { contain:inline-size; box-sizing:border-box; max-width:100%; min-width:0; margin:16px 0; padding:12px; overflow:auto; border:1px solid #d0d7de; border-radius:8px; background:#fff; }
   #preview .mermaid-diagram svg { display:block; max-width:100%; height:auto; margin:0 auto; }
   #preview .mermaid-diagram-error { border-color:#fecaca; background:#fef2f2; color:#7f1d1d; }
   #preview .mermaid-diagram-error-title { margin-bottom:8px; font-weight:700; }
