@@ -1213,20 +1213,29 @@ ipcMain.handle('ui-open-note', async (e, slug) => {
   if (!win || win.isDestroyed()) return { error: 'Window not available' };
   
   try {
+    const serializedSlug = JSON.stringify(String(slug || ''));
     const result = await win.webContents.executeJavaScript(`
-      (function() {
+      (async function() {
+        const requestedSlug = ${serializedSlug};
+        if (typeof window.__loadNotesForTest === 'function') {
+          await window.__loadNotesForTest();
+        }
         const slugToPath = window.slugToPath || {};
-        const path = slugToPath['${slug}'];
-        if (!path) return { error: 'Note not found: ${slug}' };
+        const path = slugToPath[requestedSlug];
+        if (!path) return { error: 'Note not found: ' + requestedSlug };
+
+        if (typeof window.__openNoteByPathForTest === 'function') {
+          return await window.__openNoteByPathForTest(path);
+        }
         
         // Find the button for this note and click it
-        const buttons = Array.from(document.querySelectorAll('#noteList button'));
-        const targetButton = buttons.find(btn => btn.dataset.slug === '${slug}');
+        const buttons = Array.from(document.querySelectorAll('#noteList .note-open-btn'));
+        const targetButton = buttons.find(btn => btn.dataset.slug === requestedSlug);
         if (targetButton) {
           targetButton.click();
           return { success: true, path: path };
         } else {
-          return { error: 'Button not found for note: ${slug}' };
+          return { error: 'Button not found for note: ' + requestedSlug };
         }
       })()
     `);

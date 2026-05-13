@@ -3506,6 +3506,17 @@ window.addEventListener('DOMContentLoaded', () => {
   window.__openDiagnosticsModalForTest = openDiagnosticsModal;
   window.__openMarkdownReferenceModalForTest = openMarkdownReferenceModal;
   window.__openNoteHistoryModalForTest = openNoteHistoryModal;
+  window.__loadNotesForTest = async () => loadNotes({ revision: beginStateRevision() });
+  window.__openNoteByPathForTest = async (relPath) => {
+    if (!relPath) return { error: 'Path is required' };
+    await openNote(relPath, {
+      revision: beginStateRevision(),
+      focusEditor: true,
+      forceReload: true,
+      skipPendingSave: true
+    });
+    return { success: true, path: relPath };
+  };
 
   if (diagnosticsRefreshBtn) {
     diagnosticsRefreshBtn.onclick = async () => {
@@ -3759,7 +3770,7 @@ window.addEventListener('DOMContentLoaded', () => {
       // Call the delete API
       const revision = beginStateRevision();
       const result = await window.api.deleteNote(notePath);
-      if (!isActiveStateRevision(revision)) return;
+      if (!isActiveStateRevision(revision) && currentPath && currentPath !== notePath) return;
       
       // Handle error response
       if (!result.ok || result.error) {
