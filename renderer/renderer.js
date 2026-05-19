@@ -228,6 +228,8 @@ window.addEventListener('DOMContentLoaded', () => {
   let linkTriggerPos = -1; // index in textarea value where [[ started
   let linkQuery = '';
   let linkStats = {}; // persistent link graph snapshot
+  const noteNavigationTrail = [];
+  const MAX_NOTE_NAVIGATION_TRAIL = 100;
   const stateRevisionController = createTrackedRevision();
   let openRevision = 0;
   let previewRenderSequence = 0;
@@ -2059,6 +2061,45 @@ window.addEventListener('DOMContentLoaded', () => {
     return pathValue.split('/').pop().replace(/\.md$/, '');
   }
 
+  function syncNoteNavigationTrail(targetPath, options = {}) {
+    if (!targetPath || String(targetPath).startsWith('__virtual__/')) return;
+
+    const existingTargetIndex = noteNavigationTrail.lastIndexOf(targetPath);
+    if (options.navigationMode === 'backlink' && existingTargetIndex >= 0) {
+      noteNavigationTrail.splice(existingTargetIndex + 1);
+      return;
+    }
+
+    const sourcePath = options.navigationSourcePath || (
+      currentPath && currentPath !== targetPath ? currentPath : null
+    );
+    if (sourcePath && !String(sourcePath).startsWith('__virtual__/')) {
+      const sourceIndex = noteNavigationTrail.lastIndexOf(sourcePath);
+      if (sourceIndex >= 0) {
+        noteNavigationTrail.splice(sourceIndex + 1);
+      } else if (noteNavigationTrail[noteNavigationTrail.length - 1] !== sourcePath) {
+        noteNavigationTrail.push(sourcePath);
+      }
+    }
+
+    const duplicateTargetIndex = noteNavigationTrail.lastIndexOf(targetPath);
+    if (duplicateTargetIndex >= 0) {
+      noteNavigationTrail.splice(duplicateTargetIndex, noteNavigationTrail.length - duplicateTargetIndex);
+    }
+    noteNavigationTrail.push(targetPath);
+
+    if (noteNavigationTrail.length > MAX_NOTE_NAVIGATION_TRAIL) {
+      noteNavigationTrail.splice(0, noteNavigationTrail.length - MAX_NOTE_NAVIGATION_TRAIL);
+    }
+  }
+
+  function getPreferredBacklinkSourceSlug(pathValue = currentPath) {
+    if (!pathValue) return null;
+    const currentTrailIndex = noteNavigationTrail.lastIndexOf(pathValue);
+    if (currentTrailIndex <= 0) return null;
+    return getCurrentSlug(noteNavigationTrail[currentTrailIndex - 1]);
+  }
+
   function captureEditorSelectionState() {
     return {
       start: editorEl.selectionStart,
@@ -2490,11 +2531,12 @@ window.addEventListener('DOMContentLoaded', () => {
       const languageClass = Array.from(codeEl.classList).find(cls => cls.startsWith('language-'));
       const requestedLanguage = normalizeFenceLanguage(languageClass ? languageClass.slice('language-'.length) : '');
       if (requestedLanguage === 'mermaid') continue;
+      const code = codeEl.textContent || '';
+      codeEl.dataset.copyText = code.replace(/\r?\n$/, '');
       if (preEl) {
         preEl.classList.add('code-block');
         ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage);
       }
-      const code = codeEl.textContent || '';
 
       let highlighted = null;
       if (requestedLanguage && window.api.highlightCode) {
@@ -2709,6 +2751,18 @@ window.addEventListener('DOMContentLoaded', () => {
     return lineEl;
   }
 
+  function getCodeBlockCopyText(codeEl) {
+    if (!codeEl) return '';
+    if (Object.prototype.hasOwnProperty.call(codeEl.dataset || {}, 'copyText')) {
+      return codeEl.dataset.copyText;
+    }
+    const lineEls = Array.from(codeEl.querySelectorAll(':scope > .code-line'));
+    if (lineEls.length) {
+      return lineEls.map((lineEl) => lineEl.textContent || '').join('\n');
+    }
+    return codeEl.textContent || '';
+  }
+
   function ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage) {
     if (!preEl) return;
 
@@ -2727,7 +2781,7 @@ window.addEventListener('DOMContentLoaded', () => {
       copyBtn.textContent = 'Copy';
       copyBtn.addEventListener('click', async () => {
         try {
-          await window.api.copyText(codeEl.textContent || '');
+          await window.api.copyText(getCodeBlockCopyText(codeEl));
           copyBtn.textContent = 'Copied';
           copyBtn.classList.add('copied');
           setTimeout(() => {
@@ -2911,6 +2965,7 @@ window.addEventListener('DOMContentLoaded', () => {
         });
         return;
       }
+      syncNoteNavigationTrail(relPath, options);
       updateGlobalCurrentPath(relPath);
       currentVirtualNote = note.virtual || null;
       updateCurrentNoteFreshness(note.freshness || null);
@@ -4279,8 +4334,13 @@ window.addEventListener('DOMContentLoaded', () => {
       backlinksBody.textContent = 'None';
       return;
     }
-    const currentSlug = currentPath.split('/').pop().replace(/\.md$/,'');
-    const inbound = getLinkStatsForSlug(currentSlug).inboundFrom;
+    const currentSlug = getCurrentSlug();
+    const preferredSourceSlug = getPreferredBacklinkSourceSlug();
+    const inbound = [...getLinkStatsForSlug(currentSlug).inboundFrom].sort((a, b) => {
+      if (a === preferredSourceSlug) return -1;
+      if (b === preferredSourceSlug) return 1;
+      return 0;
+    });
     
     backlinksBody.innerHTML='';
     if(!inbound.length){ 
@@ -4294,9 +4354,11 @@ window.addEventListener('DOMContentLoaded', () => {
       const a = document.createElement('a');
       a.href='#'+slug;
       a.textContent=slug;
+      a.className = slug === preferredSourceSlug ? 'preferred-backlink' : '';
+      a.title = slug === preferredSourceSlug ? 'Backlink used to reach this note' : '';
       a.style.display='inline-block';
       a.style.marginRight='8px';
-      a.onclick=(e)=>{ e.preventDefault(); openNote(path); };
+      a.onclick=(e)=>{ e.preventDefault(); openNote(path, { navigationMode: 'backlink' }); };
       backlinksBody.appendChild(a);
     });
   }
@@ -6243,6 +6305,7 @@ window.addEventListener('DOMContentLoaded', () => {
   if(slug){
           e.preventDefault();
           // Check if note exists
+          const sourcePath = currentPath;
           const match = allNotesCache.includes(slug);
           if(!match){ 
             if (pendingMissingLinkCreations.has(slug)) {
@@ -6277,7 +6340,10 @@ window.addEventListener('DOMContentLoaded', () => {
               await loadNotes({
                 revision,
                 preferredPath: createdPath,
-                focusEditor: true
+                focusEditor: true,
+                openNoteOptions: {
+                  navigationSourcePath: sourcePath
+                }
               });
               
             } catch(err) {
@@ -6287,7 +6353,7 @@ window.addEventListener('DOMContentLoaded', () => {
             }
             return; 
           }
-          openNote(slugToPath[slug]);
+          await openNote(slugToPath[slug], { navigationSourcePath: sourcePath });
           return;
         }
         const href = a.getAttribute('href');

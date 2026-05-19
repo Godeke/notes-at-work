@@ -989,6 +989,38 @@ test('mermaid fenced blocks render as preview diagrams', async ({ page, createNo
   await expect(page.locator('#preview .mermaid-diagram-error')).toHaveCount(0);
 });
 
+test('rendered code block copy preserves newlines', async ({ page, electronApp, createNote }) => {
+  const code = [
+    'function greet(name) {',
+    '  return `hello ${name}`;',
+    '}'
+  ].join('\n');
+
+  await createNote(
+    'Rendered Code Copy',
+    [
+      '# Rendered Code Copy',
+      '',
+      '```js',
+      code,
+      '```'
+    ].join('\n')
+  );
+
+  await expect.poll(async () => {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('rendered-code-copy'));
+    return openResult?.success === true;
+  }).toBe(true);
+
+  const copyButton = page.locator('#preview pre.code-block .copy-code-btn').first();
+  await expect(copyButton).toBeVisible();
+  await copyButton.click();
+
+  await expect.poll(async () => {
+    return electronApp.evaluate(({ clipboard }) => clipboard.readText());
+  }).toBe(code);
+});
+
 test('invalid mermaid shows one contained preview error', async ({ page, createNote }) => {
   await createNote(
     'Invalid Mermaid Preview',
