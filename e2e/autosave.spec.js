@@ -848,9 +848,15 @@ test('command palette does not surface note search results', async ({ page, crea
 
 test('redundant palette-managed chrome buttons are removed', async ({ page }) => {
   await expect(page.locator('#openSearchBtn')).toHaveCount(0);
+  await expect(page.locator('#openDeletedNotesBtn')).toHaveCount(0);
   await expect(page.locator('#historyBtn')).toHaveCount(0);
   await expect(page.locator('#toggleWrapBtn')).toHaveCount(0);
   await expect(page.locator('#toggleLineNumbersBtn')).toHaveCount(0);
+  await expect(page.locator('#toolbar #openNewNoteBtn')).toBeVisible();
+  await expect(page.locator('#sidebar #openNewNoteBtn')).toHaveCount(0);
+  await expect(page.locator('#collectionPath')).toHaveCount(0);
+  await expect.poll(() => page.title()).toContain('notes-at-work-e2e-');
+  await expect.poll(() => page.title()).not.toContain('...');
 });
 
 test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, createNote }) => {
@@ -878,6 +884,18 @@ test('deleting the open note selects home and keeps real keyboard focus in the e
   expect(appendResult.success).toBe(true);
 
   await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorContent).toMatch(/Typing still works\./);
+});
+
+test('deleted notes modal closes on Escape', async ({ page }) => {
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('deleted');
+  await expect(page.locator('#commandPaletteResults .search-result-item').first()).toContainText('Open Deleted Notes');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#deletedNotesModal')).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#deletedNotesModal')).toBeHidden();
 });
 
 test('global search renders note-type badges for results', async ({ page, createNote }) => {

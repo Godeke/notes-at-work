@@ -132,7 +132,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorPaneEl = document.getElementById('editorPane');
   const openSearchBtn = document.getElementById('openSearchBtn');
   const openNewNoteBtn = document.getElementById('openNewNoteBtn');
-  const openDeletedNotesBtn = document.getElementById('openDeletedNotesBtn');
   const saveBtn = document.getElementById('saveBtn');
   const historyBtn = document.getElementById('historyBtn');
   const renameBtn = document.getElementById('renameBtn');
@@ -148,7 +147,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const linkSuggestEl = document.getElementById('linkSuggest');
   const backlinksBody = document.getElementById('backlinks-body');
   const editorCtxMenu = document.getElementById('editorCtxMenu');
-  const collectionPathEl = document.getElementById('collectionPath');
   const findBar = document.getElementById('findBar');
   const findInput = document.getElementById('findInput');
   const replaceInput = document.getElementById('replaceInput');
@@ -914,15 +912,11 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderCollectionDisplay(collectionPath) {
-    const displayPath = collectionPath
-      ? (collectionPath.length > 40 ? '...' + collectionPath.slice(-37) : collectionPath)
-      : 'Default Collection';
+    const displayPath = collectionPath || 'Default Collection';
     const healthLabel = formatIndexHealthLabel(currentIndexHealth);
+    const titlePath = healthLabel ? `${displayPath} | ${healthLabel}` : displayPath;
 
-    collectionPathEl.textContent = healthLabel ? `${displayPath} | ${healthLabel}` : displayPath;
-    collectionPathEl.title = collectionPath
-      ? `${collectionPath}${currentIndexHealth && currentIndexHealth.message ? `\n${currentIndexHealth.message}` : ''}`
-      : 'Using default collection';
+    document.title = `${titlePath} - Notes at Work`;
   }
 
   async function refreshIndexHealth() {
@@ -956,8 +950,7 @@ window.addEventListener('DOMContentLoaded', () => {
       applySidebarCollapsedPreference(isSidebarCollapsed());
     } catch (error) {
       currentCollectionKey = '__default_collection__';
-      collectionPathEl.textContent = 'Collection Error';
-      collectionPathEl.title = 'Error loading collection info';
+      document.title = 'Collection Error - Notes at Work';
       log('Error updating collection display: ' + error.message);
       applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
       applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
@@ -5732,6 +5725,7 @@ window.addEventListener('DOMContentLoaded', () => {
   function closeDeletedNotesModal() {
     if (!deletedNotesModal) return;
     deletedNotesModal.style.display = 'none';
+    document.removeEventListener('keydown', handleDeletedNotesKeyDown);
     deletedNotesBusy = false;
     deletedNoteItems = [];
     deletedNoteSelectedPath = null;
@@ -5744,6 +5738,7 @@ window.addEventListener('DOMContentLoaded', () => {
   async function openDeletedNotesModal() {
     if (!deletedNotesModal) return;
     deletedNotesModal.style.display = 'block';
+    document.addEventListener('keydown', handleDeletedNotesKeyDown);
     deletedNoteItems = [];
     deletedNoteSelectedPath = null;
     deletedNoteSelectedRevision = null;
@@ -5751,6 +5746,12 @@ window.addEventListener('DOMContentLoaded', () => {
     renderDeletedNotePreview(null);
     clearDeletedNotesFeedback();
     await loadDeletedNotes();
+  }
+
+  function handleDeletedNotesKeyDown(event) {
+    if (event.key === 'Escape' && deletedNotesModal && deletedNotesModal.style.display === 'block') {
+      closeDeletedNotesModal();
+    }
   }
 
   async function restoreSelectedDeletedNote() {
@@ -5820,12 +5821,6 @@ window.addEventListener('DOMContentLoaded', () => {
     setDeletedNotesFeedback(`Removed ${response.removedCount || 0} old deleted note${response.removedCount === 1 ? '' : 's'}.`, {
       target: 'action',
       kind: 'success'
-    });
-  }
-
-  if (openDeletedNotesBtn) {
-    openDeletedNotesBtn.addEventListener('click', () => {
-      openDeletedNotesModal();
     });
   }
 

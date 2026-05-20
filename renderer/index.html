@@ -13,12 +13,6 @@
     #search { padding:8px; }
     #sidebarTopRow { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
     #sidebarHeading { font-size:12px; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; color:#475569; }
-    .sidebar-action-row { display:flex; gap:8px; }
-    .sidebar-action-btn { padding:2px 6px; text-align:left; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; font:12px system-ui, sans-serif; color:#0f172a; }
-    .sidebar-action-btn:hover { background:#f8fafc; }
-    .sidebar-action-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
-    .sidebar-action-btn.primary { flex:1 1 auto; min-width:0; }
-    .sidebar-action-btn.secondary { flex:0 0 auto; white-space:nowrap; }
     .sidebar-toggle-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:1px solid #cbd5e1; border-radius:6px; background:#fff; color:#334155; cursor:pointer; }
     .sidebar-toggle-btn:hover { background:#f8fafc; }
     .sidebar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
@@ -50,7 +44,13 @@
     #main { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; }
     #editorPane { display:flex; flex:1 1 0; flex-direction:column; width:50%; min-width:0; min-height:0; }
     #editor { --line-number-offset:-7px; flex:1; width:100%; min-width:0; min-height:0; height:100%; overflow:hidden; box-sizing:border-box; background:#fff; }
-    #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; }
+    #toolbar { border-bottom:1px solid #ccc; padding:4px; display:flex; gap:8px; align-items:center; min-width:0; }
+    .toolbar-btn { font-size:12px; padding:2px 6px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; white-space:nowrap; }
+    .toolbar-btn:hover:not(:disabled) { background:#f8fafc; }
+    .toolbar-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
+    .toolbar-btn:disabled { opacity:0.55; cursor:default; }
+    #noteTitle { margin-left:16px; font-weight:bold; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    #autosaveStatus { margin-left:auto !important; font-size:12px; color:#555; white-space:nowrap; }
     .toolbar-toggle-btn { font-size:12px; padding:2px 8px; border:1px solid #cbd5e1; background:#fff; border-radius:4px; cursor:pointer; color:#0f172a; }
     .toolbar-toggle-btn:hover { background:#f8fafc; }
     .toolbar-toggle-btn:focus-visible { outline:2px solid #93c5fd; outline-offset:2px; }
@@ -673,13 +673,6 @@
         <span id="sidebarHeading">Notes</span>
         <button id="sidebarCollapseBtn" class="sidebar-toggle-btn" type="button" aria-expanded="true" aria-controls="sidebar" title="Collapse note sidebar">◀</button>
       </div>
-      <div class="sidebar-action-row">
-        <button id="openNewNoteBtn" class="sidebar-action-btn secondary" type="button">New Ctrl+N</button>
-        <button id="openDeletedNotesBtn" class="sidebar-action-btn secondary" type="button">Deleted</button>
-      </div>
-      <div id="collectionStatus" style="margin-top:8px; padding:4px; background:#f0f0f0; border-radius:3px; font-size:11px; color:#666; text-align:center;">
-        <span id="collectionPath">Loading...</span>
-      </div>
     </div>
     <div id="noteList"></div>
   </div>
@@ -688,9 +681,10 @@
   </div>
   <div id="main">
     <div id="toolbar">
-      <span id="noteTitle" style="margin-left:16px;font-weight:bold;"></span>
-      <button id="renameBtn" title="Rename this note" style="margin-left:8px;font-size:12px;padding:2px 6px;" disabled>✏️ Rename</button>
-      <button id="deleteBtn" title="Delete this note" style="margin-left:8px;font-size:12px;padding:2px 6px;" disabled>🗑️ Delete</button>
+      <span id="noteTitle"></span>
+      <button id="openNewNoteBtn" class="toolbar-btn" type="button" title="Create a new note">New Ctrl+N</button>
+      <button id="renameBtn" class="toolbar-btn" title="Rename this note" disabled>✏️ Rename</button>
+      <button id="deleteBtn" class="toolbar-btn" title="Delete this note" disabled>🗑️ Delete</button>
       <button id="saveBtn">Save</button>
       <button id="attachBtn" title="Attach image/file" disabled>Attach</button>
       <button id="markdownReferenceBtn" title="Show markdown syntax reference" style="font-size:12px;padding:2px 6px;">Markdown Help</button>
@@ -702,7 +696,7 @@
             <span class="attachments-empty">None</span>
           </div>
       </div>
-      <span id="autosaveStatus" style="margin-left:auto;font-size:12px;color:#555;">Idle</span>
+      <span id="autosaveStatus">Idle</span>
     </div>
     <div id="backlinks">
       <span id="backlinks-title">Backlinks:</span>
