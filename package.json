@@ -11,6 +11,7 @@
     "test:e2e:headed": "playwright test --headed",
     "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",
     "benchmark:search": "node scripts/search-benchmark.js",
+    "summarize:api-usage": "node scripts/summarize-api-usage-by-endpoint.js",
     "rebuild-index": "node cli/rebuild-index.js",
     "start": "electron .",
     "dev": "electron .",
