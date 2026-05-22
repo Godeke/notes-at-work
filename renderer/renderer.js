@@ -6270,6 +6270,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const toTransform = [];
     while(walker.nextNode()){
       const node = walker.currentNode;
+      if(node.parentElement?.closest('pre, code')) continue;
       if(node.nodeValue.includes('[[') && node.nodeValue.includes(']]')) toTransform.push(node);
     }
     toTransform.forEach(node => {

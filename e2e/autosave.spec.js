@@ -1039,6 +1039,30 @@ test('rendered code block copy preserves newlines', async ({ page, electronApp, 
   }).toBe(code);
 });
 
+test('wiki links remain literal inside rendered code blocks', async ({ page, createNote }) => {
+  await createNote(
+    'Wiki Links In Code',
+    [
+      '# Wiki Links In Code',
+      '',
+      'Prose link: [[outside-code]]',
+      '',
+      '```js',
+      'const value = "[[inside-code]]";',
+      '```'
+    ].join('\n')
+  );
+
+  await expect.poll(async () => {
+    const openResult = await page.evaluate(() => window.api.uiOpenNote('wiki-links-in-code'));
+    return openResult?.success === true;
+  }).toBe(true);
+
+  await expect(page.locator('#preview a[data-internal-slug="outside-code"]')).toHaveCount(1);
+  await expect(page.locator('#preview pre code')).toContainText('[[inside-code]]');
+  await expect(page.locator('#preview pre code a[data-internal-slug="inside-code"]')).toHaveCount(0);
+});
+
 test('invalid mermaid shows one contained preview error', async ({ page, createNote }) => {
   await createNote(
     'Invalid Mermaid Preview',
