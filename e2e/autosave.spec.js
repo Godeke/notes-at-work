@@ -821,6 +821,33 @@ test('global search can open a matching note from the keyboard', async ({ page, 
   expect(uiState.editorContent).toContain('pod routing');
 });
 
+test('global search saves pending edits before keyboard navigation', async ({ page, createNote, readCollectionNote }) => {
+  const draft = await createNote('Search Dirty Draft', '# Search Dirty Draft\n\nOriginal draft.\n');
+  const target = await createNote('Search Navigation Target', '# Search Navigation Target\n\nNeedle phrase for navigation.\n');
+
+  const openDraft = await page.evaluate(() => window.api.uiOpenNote('search-dirty-draft'));
+  expect(openDraft.success).toBe(true);
+
+  const editResult = await page.evaluate(() => window.api.uiTypeInEditor('\nUnsaved search navigation edit.\n', true));
+  expect(editResult.success).toBe(true);
+
+  await page.keyboard.press('Control+K');
+  await expect(page.locator('#searchModal')).toBeVisible();
+  await page.locator('#globalSearchInput').fill('Needle phrase');
+  const resultButton = page.locator('#globalSearchResults .search-result-item').first();
+  await expect(resultButton).toBeVisible();
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator('#noteTitle')).toHaveText('Search Navigation Target');
+
+  const uiState = await page.evaluate(() => window.api.uiGetState());
+  expect(uiState.currentPath).toBe(target.path);
+  expect(uiState.editorContent).toContain('Needle phrase for navigation.');
+
+  const savedDraft = await readCollectionNote(draft.path);
+  expect(savedDraft).toContain('Unsaved search navigation edit.');
+});
+
 test('command palette can run diagnostics without mouse interaction', async ({ page }) => {
   await page.keyboard.press('Control+P');
   await expect(page.locator('#commandPaletteModal')).toBeVisible();

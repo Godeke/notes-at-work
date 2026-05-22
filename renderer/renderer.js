@@ -3558,10 +3558,7 @@ window.addEventListener('DOMContentLoaded', () => {
   window.__openNoteByPathForTest = async (relPath) => {
     if (!relPath) return { error: 'Path is required' };
     await openNote(relPath, {
-      revision: beginStateRevision(),
-      focusEditor: true,
-      forceReload: true,
-      skipPendingSave: true
+      focusEditor: true
     });
     return { success: true, path: relPath };
   };
@@ -3884,6 +3881,19 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (error) {
       setAutosaveStatus('Save failed', { allowConflictOverride: true });
       log('Navigation save failed: ' + error.message);
+      return false;
+    }
+  }
+
+  async function persistDirtyEditorStateBeforeSearchNavigation() {
+    if (!dirty || !currentPath) return true;
+    if (currentVirtualNote && currentVirtualNote.editable === false) return true;
+    try {
+      const saved = await saveCurrentEditorState('Saved before opening search result');
+      return Boolean(saved);
+    } catch (error) {
+      setAutosaveStatus('Save failed', { allowConflictOverride: true });
+      log('Search navigation save failed: ' + error.message);
       return false;
     }
   }
@@ -5079,6 +5089,8 @@ window.addEventListener('DOMContentLoaded', () => {
   async function activateGlobalSearchResult(item) {
     if (!item) return;
     const query = globalSearchInput.value.trim();
+    const persisted = await persistDirtyEditorStateBeforeSearchNavigation();
+    if (!persisted) return;
     closeGlobalSearchModal();
     const revision = beginStateRevision();
     await loadNotes({
@@ -5086,7 +5098,8 @@ window.addEventListener('DOMContentLoaded', () => {
       preferredPath: item.path,
       openNoteOptions: {
         jumpTarget: item.jumpTarget || null,
-        searchQuery: query
+        searchQuery: query,
+        skipPendingSave: true
       }
     });
     editorEl.focus();
