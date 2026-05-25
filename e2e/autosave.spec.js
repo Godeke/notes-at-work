@@ -862,6 +862,66 @@ test('command palette can run diagnostics without mouse interaction', async ({ p
   await expect(page.locator('#diagnosticsModal')).toBeVisible();
 });
 
+test('command palette Enter executes the current filtered command', async ({ page }) => {
+  const collectionInfo = await page.evaluate(() => window.api.getCurrentCollection());
+  const collectionKey = collectionInfo.path;
+  const getEditorPrefs = () => page.evaluate((collectionKey) => {
+    const readStore = (key) => {
+      try {
+        return JSON.parse(window.localStorage.getItem(key) || '{}');
+      } catch {
+        return {};
+      }
+    };
+    const wrapStore = readStore('notesAtWorkEditorWrapByCollection');
+    const lineNumbersStore = readStore('notesAtWorkEditorLineNumbersByCollection');
+    return {
+      wrapEnabled: Boolean(wrapStore[collectionKey]),
+      lineNumbersEnabled: Boolean(lineNumbersStore[collectionKey])
+    };
+  }, collectionKey);
+
+  await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorDisabled).toBe(false);
+  await page.evaluate((collectionKey) => {
+    const clearPreference = (key) => {
+      const store = JSON.parse(window.localStorage.getItem(key) || '{}');
+      delete store[collectionKey];
+      window.localStorage.setItem(key, JSON.stringify(store));
+    };
+    clearPreference('notesAtWorkEditorWrapByCollection');
+    clearPreference('notesAtWorkEditorLineNumbersByCollection');
+  }, collectionKey);
+
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('editor');
+  await expect(page.locator('#commandPaletteResults .search-result-item')).toHaveCount(2);
+  await page.keyboard.press('ArrowDown');
+  await page.locator('#commandPaletteInput').fill('line numbers');
+  await expect(page.locator('#commandPaletteResults .search-result-item').first()).toContainText('Show Line Numbers');
+  await expect(page.locator('#commandPaletteResults .search-result-item.active')).toContainText('Show Line Numbers');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#commandPaletteModal')).toBeHidden();
+
+  await expect.poll(getEditorPrefs).toEqual({
+    wrapEnabled: false,
+    lineNumbersEnabled: true
+  });
+
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('word wrap');
+  await expect(page.locator('#commandPaletteResults .search-result-item').first()).toContainText('Turn Word Wrap On');
+  await expect(page.locator('#commandPaletteResults .search-result-item.active')).toContainText('Turn Word Wrap On');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#commandPaletteModal')).toBeHidden();
+
+  await expect.poll(getEditorPrefs).toEqual({
+    wrapEnabled: true,
+    lineNumbersEnabled: true
+  });
+});
+
 test('command palette does not surface note search results', async ({ page, createNote }) => {
   await createNote('Pod Routing Notes', '# Pod Routing Notes\n\nNetwork debugging content.\n');
 

@@ -2815,6 +2815,14 @@ window.addEventListener('DOMContentLoaded', () => {
     return IMAGE_ATTACHMENT_EXTENSIONS.has(cleanValue.slice(extIndex));
   }
 
+  function isRelativeMarkdownFileLink(value) {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.startsWith('#')) return false;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith('//')) return false;
+    return true;
+  }
+
   async function openNativeAttachment(relPath) {
     if (!isRelativeAttachmentPath(relPath) || !window.api?.openAttachment) return false;
     return window.api.openAttachment(relPath);
@@ -4985,7 +4993,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `search-result-item${currentIndex === globalSearchActiveIndex ? ' active' : ''}`;
+        btn.className = `search-result-item${currentIndex === activeIndex ? ' active' : ''}`;
         btn.dataset.searchIndex = String(currentIndex);
         btn.innerHTML = `
           <div class="search-result-heading">
@@ -5114,6 +5122,7 @@ window.addEventListener('DOMContentLoaded', () => {
     closeGlobalSearchModal();
     if (!commandPaletteModal) return;
     commandPaletteModal.style.display = 'block';
+    commandPaletteActiveIndex = 0;
     renderCommandPaletteResults(buildCommandPaletteSections(''), {
       emptyMessage: 'No commands available.'
     });
@@ -5158,6 +5167,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function runCommandPalette() {
     const query = String(commandPaletteInput && commandPaletteInput.value || '').trim();
+    commandPaletteActiveIndex = 0;
     renderCommandPaletteResults(buildCommandPaletteSections(query), {
       emptyMessage: query ? 'No commands match.' : 'No commands available.'
     });
@@ -6374,6 +6384,21 @@ window.addEventListener('DOMContentLoaded', () => {
         } else if(href.startsWith('data/attachments/')){
           e.preventDefault();
           window.api.openAttachment(href);
+        } else if(isRelativeMarkdownFileLink(href)){
+          e.preventDefault();
+          if (!window.api?.openLinkedFile) {
+            log(`Cannot open linked file: ${href}`);
+            return;
+          }
+
+          try {
+            const result = await window.api.openLinkedFile(href);
+            if (!result?.ok) {
+              log(`Linked file not opened (${result?.error || 'unknown'}): ${href}`);
+            }
+          } catch (err) {
+            log(`Error opening linked file: ${err.message}`);
+          }
         }
       });
     });

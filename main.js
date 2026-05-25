@@ -396,6 +396,29 @@ async function createWindow() {
   createMenu();
   
   win.loadFile('renderer/index.html');
+  const appIndexPath = path.resolve(__dirname, 'renderer', 'index.html');
+  const isAppIndexUrl = (url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'file:') return false;
+      return path.resolve(decodeURIComponent(parsed.pathname.replace(/^\/([A-Za-z]:)/, '$1'))) === appIndexPath;
+    } catch {
+      return false;
+    }
+  };
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isAppIndexUrl(url)) return;
+    event.preventDefault();
+    console.warn('MAIN: Blocked renderer navigation:', url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch((error) => {
+        console.error('MAIN: Failed to open external URL:', error);
+      });
+    }
+    return { action: 'deny' };
+  });
   win.on('close', async (event) => {
     if (windowCloseSaveInProgress || win.isDestroyed()) return;
 
@@ -1138,6 +1161,52 @@ ipcMain.handle('open-attachment', async (e, relPath) => {
     await shell.openPath(full);
     return true;
   } catch { return false; }
+});
+
+// Open a markdown relative file link from the current collection.
+ipcMain.handle('open-linked-file', async (e, linkPath) => {
+  try {
+    if (typeof linkPath !== 'string' || !linkPath.trim()) {
+      return { ok: false, error: 'empty-link' };
+    }
+
+    let rawPath = linkPath.trim();
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath)) {
+      return { ok: false, error: 'unsupported-protocol' };
+    }
+
+    rawPath = rawPath.split(/[?#]/, 1)[0];
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(rawPath);
+    } catch {
+      return { ok: false, error: 'invalid-link' };
+    }
+
+    if (!decodedPath || path.isAbsolute(decodedPath)) {
+      return { ok: false, error: 'invalid-path' };
+    }
+
+    const collectionRoot = path.resolve(getCollectionRoot());
+    const full = path.resolve(collectionRoot, decodedPath);
+    const relative = path.relative(collectionRoot, full);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      return { ok: false, error: 'outside-collection' };
+    }
+
+    const stat = await fs.promises.stat(full).catch(() => null);
+    if (!stat || !stat.isFile()) {
+      return { ok: false, error: 'not-found' };
+    }
+
+    const shellError = await shell.openPath(full);
+    if (shellError) {
+      return { ok: false, error: shellError };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message || 'open-failed' };
+  }
 });
 
 // Get workspace path for file:// URL construction

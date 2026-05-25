@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   openAttachment: (relPath) => ipcRenderer.invoke('open-attachment', relPath),
+  openLinkedFile: (linkPath) => ipcRenderer.invoke('open-linked-file', linkPath),
   getWorkspacePath: () => ipcRenderer.invoke('get-workspace-path'),
   linkStats: () => ipcRenderer.invoke('link-stats'),
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
