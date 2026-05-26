@@ -1,6 +1,6 @@
 {
   "name": "notes-at-work-copilot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
   "scripts": {
