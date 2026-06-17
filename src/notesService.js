@@ -715,6 +715,7 @@ class NotesService {
     // as warnings instead of errors since the note now exists.
     
     await this.indexManager.saveIndexes();
+    this.enqueueSearchEnrichmentForNote(filepath, metadata.title || title, parsedContent, metadata, 'create');
     
     const relPath = path.relative(this.collectionRoot, filepath).replace(/\\/g, '/');
     const linkStats = this.indexManager.getLinkStats();

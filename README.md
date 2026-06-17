@@ -36,6 +36,21 @@ How to rebuild indexes manually:
 npm run rebuild-index
 ```
 
+Run the MCP server for local MCP clients:
+
+```powershell
+npm run mcp
+```
+
+By default the stdio server uses the configured current collection, falling back to the working directory. Set `NOTES_COLLECTION` to point it at a specific collection folder.
+
+The Electron app also exposes a command palette action, `Start / Stop MCP Server`, for clients that can connect to a local HTTP or SSE MCP endpoint. It starts a localhost server and logs the URLs:
+
+- JSON-RPC HTTP endpoint: `http://127.0.0.1:<port>/mcp`
+- SSE endpoint: `http://127.0.0.1:<port>/sse`
+
+The default port is `37987`. Set `NOTES_AT_WORK_MCP_PORT` before launching the app to request a specific port.
+
 Run the Electron app:
 
 ```powershell

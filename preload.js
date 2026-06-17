@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('api', {
   rebuildIndexes: () => ipcRenderer.invoke('rebuild-indexes'),
   getDiagnostics: () => ipcRenderer.invoke('get-diagnostics'),
   getIndexHealth: () => ipcRenderer.invoke('get-index-health'),
+  getMcpStatus: () => ipcRenderer.invoke('get-mcp-status'),
+  startMcpServer: () => ipcRenderer.invoke('start-mcp-server'),
+  stopMcpServer: () => ipcRenderer.invoke('stop-mcp-server'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data),
   listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
@@ -28,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
   onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback()),
   onIndexHealthChanged: (callback) => ipcRenderer.on('index-health-changed', (event, data) => callback(data)),
+  onMcpStatusChanged: (callback) => ipcRenderer.on('mcp-status-changed', (event, data) => callback(data)),
   onCollectionChanged: (callback) => ipcRenderer.on('collection-changed', (event, data) => callback(data)),
   onNotesStateChanged: (callback) => ipcRenderer.on('notes-state-changed', (event, data) => callback(data)),
   

@@ -7,6 +7,7 @@
     "test": "jest --runInBand",
     "e2e": "playwright test",
     "test:service": "node cli/test-notes-service.js",
+    "mcp": "node cli/mcp-server.js",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",

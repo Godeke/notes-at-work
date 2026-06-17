@@ -4742,6 +4742,32 @@ window.addEventListener('DOMContentLoaded', () => {
         run: () => openMarkdownReferenceModal()
       },
       {
+        id: 'toggle-mcp-server',
+        title: 'Start / Stop MCP Server',
+        explanation: 'Command',
+        snippet: 'Toggle the localhost MCP server for external LLM clients.',
+        keywords: ['mcp', 'server', 'llm', 'client', 'start', 'stop', 'tools'],
+        run: async () => {
+          if (!window.api || !window.api.getMcpStatus || !window.api.startMcpServer || !window.api.stopMcpServer) {
+            log('MCP controls are unavailable');
+            return;
+          }
+
+          const status = await window.api.getMcpStatus();
+          const nextStatus = status && status.running
+            ? await window.api.stopMcpServer()
+            : await window.api.startMcpServer();
+
+          if (nextStatus && nextStatus.running) {
+            setAutosaveStatus('MCP server running', { allowConflictOverride: true });
+            log(`MCP server running: ${nextStatus.sseUrl || nextStatus.mcpUrl || nextStatus.url}`);
+          } else {
+            setAutosaveStatus('MCP server stopped', { allowConflictOverride: true });
+            log('MCP server stopped');
+          }
+        }
+      },
+      {
         id: 'find-in-note',
         title: 'Find In Note',
         explanation: 'Command',

@@ -3,6 +3,7 @@ const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
 const { runAutosaveWorkerTask } = require('./src/autosaveWorkerRunner');
+const { createMcpHttpServer } = require('./src/mcpHttpServer');
 const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
@@ -135,6 +136,7 @@ const recentInternalSaves = new Map(); // path -> timestamp to filter our own sa
 let autosaveQueue = Promise.resolve();
 let windowCloseSaveInProgress = false;
 let indexHealthPromise = null;
+let mcpHttpServer = null;
 let indexHealthState = {
   phase: 'idle',
   busy: false,
@@ -180,6 +182,52 @@ function emitIndexHealthChanged() {
   if (win && !win.isDestroyed()) {
     win.webContents.send('index-health-changed', getIndexHealthState());
   }
+}
+
+function emitMcpStatusChanged() {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('mcp-status-changed', getMcpServerStatus());
+  }
+}
+
+function ensureMcpHttpServer() {
+  if (!mcpHttpServer) {
+    mcpHttpServer = createMcpHttpServer({
+      serviceProvider: () => notesService
+    });
+  }
+  return mcpHttpServer;
+}
+
+function getMcpServerStatus() {
+  return mcpHttpServer
+    ? mcpHttpServer.getStatus()
+    : {
+        running: false,
+        host: '127.0.0.1',
+        port: null,
+        url: null,
+        mcpUrl: null,
+        sseUrl: null,
+        tools: ['search_notes', 'fetch_note', 'add_note']
+      };
+}
+
+async function startMcpServer() {
+  const status = await ensureMcpHttpServer().start();
+  console.log('MAIN: MCP server running:', status.sseUrl || status.mcpUrl);
+  emitMcpStatusChanged();
+  return status;
+}
+
+async function stopMcpServer() {
+  if (!mcpHttpServer) {
+    return getMcpServerStatus();
+  }
+  const status = await mcpHttpServer.stop();
+  console.log('MAIN: MCP server stopped');
+  emitMcpStatusChanged();
+  return status;
 }
 
 function setIndexHealthState(patch = {}) {
@@ -830,6 +878,14 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
+app.on('before-quit', () => {
+  if (mcpHttpServer) {
+    mcpHttpServer.stop().catch((error) => {
+      console.error('MAIN: Failed to stop MCP server during quit:', error);
+    });
+  }
+});
+
 // IPC handlers
 ipcMain.handle('list-notes', async () => {
   return await notesService.listNotes();
@@ -1117,6 +1173,18 @@ ipcMain.handle('rebuild-indexes', async () => {
 
 ipcMain.handle('get-diagnostics', async () => {
   return await notesService.getDiagnostics();
+});
+
+ipcMain.handle('get-mcp-status', async () => {
+  return getMcpServerStatus();
+});
+
+ipcMain.handle('start-mcp-server', async () => {
+  return await startMcpServer();
+});
+
+ipcMain.handle('stop-mcp-server', async () => {
+  return await stopMcpServer();
 });
 
 ipcMain.handle('link-stats', async () => {
