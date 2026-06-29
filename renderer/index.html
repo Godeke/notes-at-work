@@ -114,6 +114,10 @@
   #preview .copy-code-btn { border:1px solid #334155; background:#111827; color:#e2e8f0; border-radius:6px; font-size:11px; padding:4px 8px; cursor:pointer; }
   #preview .copy-code-btn:hover { background:#1e293b; }
   #preview .copy-code-btn.copied { border-color:#14532d; background:#166534; color:#dcfce7; }
+  .mcp-config-card { width:min(640px, calc(100vw - 40px)); }
+  .mcp-config-code { margin:14px 0 0; padding:12px; max-height:320px; overflow:auto; background:#0f172a; color:#e5e7eb; border:1px solid #1f2937; border-radius:8px; font:12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; white-space:pre; }
+  .mcp-config-actions { margin-top:16px; display:flex; gap:8px; justify-content:flex-end; align-items:center; }
+  .mcp-config-feedback { margin-right:auto; min-height:18px; color:#166534; font-size:12px; }
   #preview :not(pre) > code { background:#f6f8fa; border-radius:4px; padding:0.15em 0.35em; }
   #preview .mermaid-diagram { contain:inline-size; box-sizing:border-box; max-width:100%; min-width:0; margin:16px 0; padding:12px; overflow:auto; border:1px solid #d0d7de; border-radius:8px; background:#fff; }
   #preview .mermaid-diagram svg { display:block; max-width:100%; height:auto; margin:0 auto; }
@@ -806,8 +810,8 @@
       <h3 style="margin:0 0 15px 0; font-size:16px;">New Note</h3>
       <input id="newNoteInput" type="text" placeholder="Enter note title" style="width:100%; padding:8px; border:1px solid #ccc; border-radius:4px; font-size:14px; box-sizing:border-box;" />
       <div style="margin-top:15px; display:flex; gap:8px; justify-content:flex-end;">
-        <button id="newNoteCancelBtn" style="padding:6px 12px; border:1px solid #ccc; background:#fff; border-radius:4px; cursor:pointer;">Cancel</button>
-        <button id="newNoteConfirmBtn" style="padding:6px 12px; border:1px solid #4a90e2; background:#4a90e2; color:#fff; border-radius:4px; cursor:pointer;">Create</button>
+        <button id="newNoteCancelBtn" type="button" style="padding:6px 12px; border:1px solid #ccc; background:#fff; border-radius:4px; cursor:pointer;">Cancel</button>
+        <button id="newNoteConfirmBtn" type="button" style="padding:6px 12px; border:1px solid #4a90e2; background:#4a90e2; color:#fff; border-radius:4px; cursor:pointer;">Create</button>
       </div>
     </div>
   </div>
@@ -821,6 +825,18 @@
         <button id="diagnosticsRefreshBtn" class="diagnostics-btn" type="button">Refresh</button>
         <button id="diagnosticsRebuildBtn" class="diagnostics-btn primary" type="button">Rebuild Index</button>
         <button id="diagnosticsCloseBtn" class="diagnostics-btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+  <div id="mcpConfigModal" class="app-modal">
+    <div class="app-modal-card mcp-config-card">
+      <h3 class="app-modal-title">MCP Client Config</h3>
+      <p id="mcpConfigSubtitle" class="app-modal-subtitle"></p>
+      <pre id="mcpConfigCode" class="mcp-config-code"></pre>
+      <div class="mcp-config-actions">
+        <div id="mcpConfigFeedback" class="mcp-config-feedback"></div>
+        <button id="mcpConfigCopyBtn" class="diagnostics-btn primary" type="button">Copy</button>
+        <button id="mcpConfigCloseBtn" class="diagnostics-btn" type="button">Close</button>
       </div>
     </div>
   </div>

@@ -1172,7 +1172,11 @@ ipcMain.handle('rebuild-indexes', async () => {
 });
 
 ipcMain.handle('get-diagnostics', async () => {
-  return await notesService.getDiagnostics();
+  const diagnostics = await notesService.getDiagnostics();
+  return {
+    ...diagnostics,
+    appVersion: app.getVersion()
+  };
 });
 
 ipcMain.handle('get-mcp-status', async () => {

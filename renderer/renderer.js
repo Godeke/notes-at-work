@@ -173,6 +173,12 @@ window.addEventListener('DOMContentLoaded', () => {
   const diagnosticsRefreshBtn = document.getElementById('diagnosticsRefreshBtn');
   const diagnosticsRebuildBtn = document.getElementById('diagnosticsRebuildBtn');
   const diagnosticsCloseBtn = document.getElementById('diagnosticsCloseBtn');
+  const mcpConfigModal = document.getElementById('mcpConfigModal');
+  const mcpConfigSubtitle = document.getElementById('mcpConfigSubtitle');
+  const mcpConfigCode = document.getElementById('mcpConfigCode');
+  const mcpConfigFeedback = document.getElementById('mcpConfigFeedback');
+  const mcpConfigCopyBtn = document.getElementById('mcpConfigCopyBtn');
+  const mcpConfigCloseBtn = document.getElementById('mcpConfigCloseBtn');
   const historyModal = document.getElementById('historyModal');
   const historyModalSubtitle = document.getElementById('historyModalSubtitle');
   const historyListEl = document.getElementById('historyList');
@@ -3312,6 +3318,8 @@ window.addEventListener('DOMContentLoaded', () => {
       newNoteModal.onclick = null;
       document.removeEventListener('keydown', handleKeyDown);
       newNoteInput.removeEventListener('keydown', handleInputKeyDown);
+      newNoteConfirmBtn.removeEventListener('keydown', handleButtonKeyDown);
+      newNoteCancelBtn.removeEventListener('keydown', handleButtonKeyDown);
     };
 
     const handleConfirm = async () => {
@@ -3351,10 +3359,19 @@ window.addEventListener('DOMContentLoaded', () => {
       }
     };
 
+    const handleButtonKeyDown = (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.click();
+    };
+
     newNoteConfirmBtn.onclick = handleConfirm;
     newNoteCancelBtn.onclick = handleCancel;
     document.addEventListener('keydown', handleKeyDown);
     newNoteInput.addEventListener('keydown', handleInputKeyDown);
+    newNoteConfirmBtn.addEventListener('keydown', handleButtonKeyDown);
+    newNoteCancelBtn.addEventListener('keydown', handleButtonKeyDown);
 
     newNoteModal.onclick = (e) => {
       if (e.target === newNoteModal) {
@@ -3425,10 +3442,12 @@ window.addEventListener('DOMContentLoaded', () => {
     const notes = data.notes || {};
     const indexes = data.indexes || {};
     const files = Array.isArray(data.files) ? data.files : [];
+    const appVersion = data.appVersion || 'Unknown';
 
     diagnosticsCollection.textContent = data.collectionRoot || 'Current collection';
     diagnosticsContent.innerHTML = `
       <div class="diagnostics-grid">
+        <div class="diagnostics-stat"><div class="diagnostics-stat-label">Version</div><div class="diagnostics-stat-value">${escapeHtml(appVersion)}</div></div>
         <div class="diagnostics-stat"><div class="diagnostics-stat-label">Markdown Notes</div><div class="diagnostics-stat-value">${notes.markdownFiles ?? 0}</div></div>
         <div class="diagnostics-stat"><div class="diagnostics-stat-label">Indexed Notes</div><div class="diagnostics-stat-value">${notes.indexedNotes ?? 0}</div></div>
         <div class="diagnostics-stat"><div class="diagnostics-stat-label">Inbound Links</div><div class="diagnostics-stat-value">${indexes.totalInboundLinks ?? 0}</div></div>
@@ -3510,6 +3529,55 @@ window.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('keydown', handleMarkdownReferenceKeyDown);
     if (markdownReferenceCloseBtn) {
       markdownReferenceCloseBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function buildMcpClientConfig(status) {
+    const serverUrl = status && (status.sseUrl || status.mcpUrl || status.url);
+    return JSON.stringify({
+      mcpServers: {
+        'notes-at-work': {
+          type: 'sse',
+          url: serverUrl || ''
+        }
+      }
+    }, null, 2);
+  }
+
+  function closeMcpConfigModal() {
+    if (!mcpConfigModal) return;
+    mcpConfigModal.style.display = 'none';
+    document.removeEventListener('keydown', handleMcpConfigKeyDown);
+  }
+
+  function handleMcpConfigKeyDown(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMcpConfigModal();
+  }
+
+  function openMcpConfigModal(status) {
+    if (!mcpConfigModal || !mcpConfigCode) return;
+    const serverUrl = status && (status.sseUrl || status.mcpUrl || status.url);
+    const configText = buildMcpClientConfig(status);
+
+    mcpConfigCode.textContent = configText;
+    mcpConfigCode.dataset.copyText = configText;
+    if (mcpConfigSubtitle) {
+      mcpConfigSubtitle.textContent = serverUrl
+        ? `Add this to your MCP client config for ${serverUrl}.`
+        : 'Add this to your MCP client config.';
+    }
+    if (mcpConfigFeedback) {
+      mcpConfigFeedback.textContent = '';
+    }
+
+    mcpConfigModal.style.display = 'block';
+    document.addEventListener('keydown', handleMcpConfigKeyDown);
+    if (mcpConfigCopyBtn) {
+      mcpConfigCopyBtn.textContent = 'Copy';
+      mcpConfigCopyBtn.focus({ preventScroll: true });
     }
   }
 
@@ -3596,6 +3664,40 @@ window.addEventListener('DOMContentLoaded', () => {
       if (diagnosticsBusy) return;
       closeDiagnosticsModal();
     };
+  }
+
+  if (mcpConfigCopyBtn) {
+    mcpConfigCopyBtn.onclick = async () => {
+      try {
+        await window.api.copyText(mcpConfigCode ? mcpConfigCode.dataset.copyText || mcpConfigCode.textContent || '' : '');
+        mcpConfigCopyBtn.textContent = 'Copied';
+        if (mcpConfigFeedback) {
+          mcpConfigFeedback.textContent = 'Copied to clipboard';
+        }
+        setTimeout(() => {
+          mcpConfigCopyBtn.textContent = 'Copy';
+          if (mcpConfigFeedback) {
+            mcpConfigFeedback.textContent = '';
+          }
+        }, 1400);
+      } catch (error) {
+        if (mcpConfigFeedback) {
+          mcpConfigFeedback.textContent = `Copy failed: ${error.message}`;
+        }
+      }
+    };
+  }
+
+  if (mcpConfigCloseBtn) {
+    mcpConfigCloseBtn.onclick = () => closeMcpConfigModal();
+  }
+
+  if (mcpConfigModal) {
+    mcpConfigModal.addEventListener('click', (event) => {
+      if (event.target === mcpConfigModal) {
+        closeMcpConfigModal();
+      }
+    });
   }
 
   if (markdownReferenceBtn) {
@@ -4726,6 +4828,22 @@ window.addEventListener('DOMContentLoaded', () => {
         run: () => showNewNoteModal()
       },
       {
+        id: 'open-home-note',
+        title: 'Open Home',
+        explanation: 'Command',
+        snippet: 'Jump to the Home system note.',
+        keywords: ['home', 'system', 'start', 'startup', 'note'],
+        run: () => ensureHomeNoteOnStartup({ focusEditor: true })
+      },
+      {
+        id: 'open-incomplete-tasks',
+        title: 'Open Incomplete Tasks',
+        explanation: 'Command',
+        snippet: 'Jump to the Incomplete Tasks system note.',
+        keywords: ['incomplete', 'tasks', 'todos', 'todo', 'notes', 'system'],
+        run: () => openNote('__virtual__/incomplete-tasks.md', { focusEditor: true })
+      },
+      {
         id: 'open-diagnostics',
         title: 'Open Diagnostics',
         explanation: 'Command',
@@ -4761,6 +4879,7 @@ window.addEventListener('DOMContentLoaded', () => {
           if (nextStatus && nextStatus.running) {
             setAutosaveStatus('MCP server running', { allowConflictOverride: true });
             log(`MCP server running: ${nextStatus.sseUrl || nextStatus.mcpUrl || nextStatus.url}`);
+            openMcpConfigModal(nextStatus);
           } else {
             setAutosaveStatus('MCP server stopped', { allowConflictOverride: true });
             log('MCP server stopped');

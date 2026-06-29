@@ -922,6 +922,26 @@ test('command palette Enter executes the current filtered command', async ({ pag
   });
 });
 
+test('command palette can jump to system notes', async ({ page, createNote }) => {
+  await createNote('Task Source', '# Task Source\n\n- [ ] Follow up from command palette\n');
+
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('incomplete tasks');
+  await expect(page.locator('#commandPaletteResults .search-result-item').first()).toContainText('Open Incomplete Tasks');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#commandPaletteModal')).toBeHidden();
+  await expect(page.locator('#noteTitle')).toHaveText('Incomplete Tasks');
+
+  await page.keyboard.press('Control+P');
+  await expect(page.locator('#commandPaletteModal')).toBeVisible();
+  await page.locator('#commandPaletteInput').fill('open home');
+  await expect(page.locator('#commandPaletteResults .search-result-item').first()).toContainText('Open Home');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#commandPaletteModal')).toBeHidden();
+  await expect(page.locator('#noteTitle')).toHaveText('Home');
+});
+
 test('command palette does not surface note search results', async ({ page, createNote }) => {
   await createNote('Pod Routing Notes', '# Pod Routing Notes\n\nNetwork debugging content.\n');
 
@@ -1037,6 +1057,30 @@ test('ctrl+n selects the new note and places it at the top of the unpinned sideb
     selectedText: 'Newest Note',
     firstUnpinnedText: 'Newest Note'
   });
+});
+
+test('new note dialog buttons activate with Enter when focused', async ({ page }) => {
+  await page.keyboard.press('Control+N');
+  await expect(page.locator('#newNoteModal')).toBeVisible();
+  await page.locator('#newNoteInput').fill('Keyboard Button Note');
+
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#newNoteCancelBtn')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#newNoteConfirmBtn')).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator('#noteTitle')).toHaveText('Keyboard Button Note');
+
+  await page.keyboard.press('Control+N');
+  await expect(page.locator('#newNoteModal')).toBeVisible();
+  await page.locator('#newNoteInput').fill('Cancelled Keyboard Note');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#newNoteCancelBtn')).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator('#newNoteModal')).toBeHidden();
+  await expect(page.locator('#noteTitle')).toHaveText('Keyboard Button Note');
 });
 test('clicking a missing preview link materializes only one note', async ({ page, createNote }) => {
   await createNote('Link Source', '# Link Source\n\nCreate this: [[new-note]]\n');
