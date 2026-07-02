@@ -3716,12 +3716,14 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  saveBtn.onclick = async () => { // Manual save
-    if(!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
+  async function handleManualSave() {
+    if(!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) return;
     try {
       await performSave({ statusText: 'Saved' });
     } catch(e){ log('save error: ' + e.message); }
-  };
+  }
+
+  saveBtn.onclick = handleManualSave;
 
   renameBtn.onclick = async () => { // Rename note
     if (!currentPath) return;
@@ -4103,6 +4105,10 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       if (command === 'open-diagnostics') {
         openDiagnosticsModal();
+        return;
+      }
+      if (command === 'save-note') {
+        saveBtn.click();
         return;
       }
       if (command === 'find-in-note') {
@@ -6805,6 +6811,12 @@ window.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
       e.stopPropagation();
       openCommandPaletteModal();
+      return;
+    }
+    if (lowerKey === 's' || code === 'KeyS') {
+      e.preventDefault();
+      e.stopPropagation();
+      saveBtn.click();
       return;
     }
     if (lowerKey === 'n' || code === 'KeyN') {

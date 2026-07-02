@@ -100,6 +100,34 @@ test('save-note persists changes to the isolated test collection', async ({ page
   expect(readResult.content).toContain('Autosave text from Playwright.');
 });
 
+test('Ctrl+S mirrors the save button and is a no-op when clean', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Keyboard Save', '# Keyboard Save\n\nOriginal content.\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('keyboard-save'));
+  expect(openResult.success).toBe(true);
+
+  const cleanStat = await fs.stat(created.absolutePath);
+  await page.keyboard.press('Control+S');
+  await page.waitForTimeout(250);
+  expect((await fs.stat(created.absolutePath)).mtimeMs).toBe(cleanStat.mtimeMs);
+
+  const editResult = await page.evaluate(() =>
+    window.api.uiTypeInEditor('# Keyboard Save\n\nSaved with Ctrl+S.\n', false)
+  );
+  expect(editResult.success).toBe(true);
+
+  await page.keyboard.press('Control+S');
+
+  await expect.poll(
+    async () => (await readCollectionNote(created.path)).includes('Saved with Ctrl+S.'),
+    { timeout: 1000 }
+  ).toBe(true);
+
+  await expect.poll(
+    async () => (await page.evaluate(() => window.api.uiGetState())).autosaveStatus
+  ).toBe('Saved');
+});
+
 test('dirty notes surface external-change state and reject stale saves without losing editor content', async ({ page, createNote, readCollectionNote }) => {
   const created = await createNote('Conflict Playground', '# Conflict Playground\n\nOriginal content.\n');
 

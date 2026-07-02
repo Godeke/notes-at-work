@@ -562,6 +562,15 @@ function createMenu() {
           click: openCollectionDialog
         },
         {
+          label: 'Save',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'save-note');
+            }
+          }
+        },
+        {
           label: 'Import Logseq Notes...',
           click: importLogseqNotesDialog
         },
