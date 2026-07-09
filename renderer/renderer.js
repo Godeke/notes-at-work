@@ -207,6 +207,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const markdownDropSubtitle = document.getElementById('markdownDropSubtitle');
   const markdownDropSummary = document.getElementById('markdownDropSummary');
   const markdownDropCreateBtn = document.getElementById('markdownDropCreateBtn');
+  const markdownDropCreateOpenBtn = document.getElementById('markdownDropCreateOpenBtn');
   const markdownDropInsertBtn = document.getElementById('markdownDropInsertBtn');
   const markdownDropCancelBtn = document.getElementById('markdownDropCancelBtn');
   const conflictModal = document.getElementById('conflictModal');
@@ -4090,7 +4091,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function showMarkdownDropDecision(file, dropInfo) {
-    if (!markdownDropModal || !markdownDropCreateBtn || !markdownDropInsertBtn || !markdownDropCancelBtn) {
+    if (!markdownDropModal || !markdownDropCreateBtn || !markdownDropCreateOpenBtn || !markdownDropInsertBtn || !markdownDropCancelBtn) {
       return Promise.resolve('create');
     }
 
@@ -4107,8 +4108,8 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       if (markdownDropSummary) {
         markdownDropSummary.innerHTML = currentPath
-          ? `Create <strong>${escapeHtml(fileName)}</strong> as a new note, or insert its text into <strong>${escapeHtml(targetTitle)}</strong> at line ${dropInfo.line}, column ${dropInfo.column}.`
-          : `Create <strong>${escapeHtml(fileName)}</strong> as a new note.`;
+          ? `Create <strong>${escapeHtml(fileName)}</strong> as a new note, open the new note after creating it, or insert its text into <strong>${escapeHtml(targetTitle)}</strong> at line ${dropInfo.line}, column ${dropInfo.column}.`
+          : `Create <strong>${escapeHtml(fileName)}</strong> as a new note, or open the new note after creating it.`;
       }
       markdownDropInsertBtn.style.display = currentPath ? '' : 'none';
       markdownDropModal.style.display = 'block';
@@ -4119,6 +4120,7 @@ window.addEventListener('DOMContentLoaded', () => {
         resolve(decision);
       };
       const onCreate = () => finish('create');
+      const onCreateOpen = () => finish('create-open');
       const onInsert = () => finish('insert');
       const onCancel = () => finish('cancel');
       const onModalClick = (event) => {
@@ -4129,6 +4131,7 @@ window.addEventListener('DOMContentLoaded', () => {
       };
       const cleanup = () => {
         markdownDropCreateBtn.removeEventListener('click', onCreate);
+        markdownDropCreateOpenBtn.removeEventListener('click', onCreateOpen);
         markdownDropInsertBtn.removeEventListener('click', onInsert);
         markdownDropCancelBtn.removeEventListener('click', onCancel);
         markdownDropModal.removeEventListener('click', onModalClick);
@@ -4137,31 +4140,42 @@ window.addEventListener('DOMContentLoaded', () => {
       };
 
       markdownDropCreateBtn.addEventListener('click', onCreate);
+      markdownDropCreateOpenBtn.addEventListener('click', onCreateOpen);
       markdownDropInsertBtn.addEventListener('click', onInsert);
       markdownDropCancelBtn.addEventListener('click', onCancel);
       markdownDropModal.addEventListener('click', onModalClick);
       document.addEventListener('keydown', onKeyDown, true);
       markdownDropDecisionCleanup = cleanup;
-      markdownDropCreateBtn.focus({ preventScroll: true });
+      markdownDropCreateOpenBtn.focus({ preventScroll: true });
     });
   }
 
-  async function createNoteFromDroppedMarkdown(file, rawContent) {
+  async function createNoteFromDroppedMarkdown(file, rawContent, options = {}) {
     const parsed = parseDroppedMarkdown(file, rawContent);
-    if (dirty && currentPath) {
+    const shouldOpen = options.open === true;
+    if (shouldOpen && dirty && currentPath) {
       const saved = await persistDirtyEditorStateBeforeNavigation(null);
       if (!saved) return false;
     }
     const created = await window.api.createNote(parsed.title, parsed.noteContent);
     const createdPath = created.currentPath || created.path;
     const revision = beginStateRevision();
-    markNoteViewed(createdPath);
+    if (shouldOpen) {
+      markNoteViewed(createdPath);
+    }
     applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
-    await loadNotes({
-      revision,
-      preferredPath: createdPath,
-      focusEditor: true
-    });
+    if (shouldOpen) {
+      await loadNotes({
+        revision,
+        preferredPath: createdPath,
+        focusEditor: true
+      });
+    } else {
+      await loadNotes({
+        revision,
+        resetSidebarScroll: false
+      });
+    }
     log('Created note from dropped markdown: ' + (file.name || parsed.title));
     return true;
   }
@@ -4233,7 +4247,9 @@ window.addEventListener('DOMContentLoaded', () => {
           const rawContent = await file.text();
           const decision = await showMarkdownDropDecision(file, dropInfo);
           if (decision === 'create') {
-            await createNoteFromDroppedMarkdown(file, rawContent);
+            await createNoteFromDroppedMarkdown(file, rawContent, { open: false });
+          } else if (decision === 'create-open') {
+            await createNoteFromDroppedMarkdown(file, rawContent, { open: true });
           } else if (decision === 'insert' && currentPath) {
             await insertDroppedMarkdown(file, rawContent, dropOffset);
           } else {
