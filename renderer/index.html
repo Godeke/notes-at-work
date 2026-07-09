@@ -399,6 +399,23 @@
     color:#fff;
   }
   .history-btn.primary:hover:not(:disabled) { background:#1d4ed8; }
+  .markdown-drop-summary {
+    margin:0 0 16px;
+    padding:12px;
+    border:1px solid #dbeafe;
+    border-radius:8px;
+    background:#eff6ff;
+    color:#1e3a8a;
+    font-size:13px;
+    line-height:1.45;
+  }
+  .markdown-drop-summary strong { color:#0f172a; }
+  .markdown-drop-actions {
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:flex-end;
+    gap:8px;
+  }
   .note-state-indicator.actionable { cursor:pointer; }
   .note-state-indicator.actionable:hover { filter:brightness(0.98); }
   .deleted-notes-modal-card {
@@ -908,6 +925,18 @@
       <div id="markdownReferenceContent" class="markdown-reference-content"></div>
       <div class="markdown-reference-actions">
         <button id="markdownReferenceCloseBtn" class="markdown-reference-btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+  <div id="markdownDropModal" class="app-modal">
+    <div class="app-modal-card">
+      <h3 class="app-modal-title">Drop Markdown File</h3>
+      <p id="markdownDropSubtitle" class="app-modal-subtitle"></p>
+      <p id="markdownDropSummary" class="markdown-drop-summary"></p>
+      <div class="markdown-drop-actions">
+        <button id="markdownDropCancelBtn" class="history-btn" type="button">Cancel</button>
+        <button id="markdownDropInsertBtn" class="history-btn" type="button">Insert Here</button>
+        <button id="markdownDropCreateBtn" class="history-btn primary" type="button">Create New Note</button>
       </div>
     </div>
   </div>

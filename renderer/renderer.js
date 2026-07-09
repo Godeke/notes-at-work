@@ -203,6 +203,12 @@ window.addEventListener('DOMContentLoaded', () => {
   const markdownReferenceModal = document.getElementById('markdownReferenceModal');
   const markdownReferenceContent = document.getElementById('markdownReferenceContent');
   const markdownReferenceCloseBtn = document.getElementById('markdownReferenceCloseBtn');
+  const markdownDropModal = document.getElementById('markdownDropModal');
+  const markdownDropSubtitle = document.getElementById('markdownDropSubtitle');
+  const markdownDropSummary = document.getElementById('markdownDropSummary');
+  const markdownDropCreateBtn = document.getElementById('markdownDropCreateBtn');
+  const markdownDropInsertBtn = document.getElementById('markdownDropInsertBtn');
+  const markdownDropCancelBtn = document.getElementById('markdownDropCancelBtn');
   const conflictModal = document.getElementById('conflictModal');
   const conflictModalTitleEl = document.getElementById('conflictModalTitle');
   const conflictModalSubtitleEl = document.getElementById('conflictModalSubtitle');
@@ -264,6 +270,7 @@ window.addEventListener('DOMContentLoaded', () => {
   let conflictRecoveryContext = null;
   let conflictRecoveryRequestId = 0;
   let conflictRecoveryBusy = false;
+  let markdownDropDecisionCleanup = null;
   let findMatches = [];
   let activeFindIndex = -1;
   let replaceMode = false;
@@ -4038,42 +4045,217 @@ window.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Drag & Drop support for attachments
+  function dataTransferHasFiles(dataTransfer) {
+    return Boolean(dataTransfer && Array.from(dataTransfer.types || []).includes('Files'));
+  }
+
+  function isMarkdownFile(file) {
+    return Boolean(file && /\.md$/i.test(file.name || ''));
+  }
+
+  function getDropOffset(event) {
+    if (!editorEl || typeof editorEl.posAtCoords !== 'function') return editorEl.selectionStart || 0;
+    const pos = editorEl.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (typeof pos === 'number') return pos;
+    return editorEl.selectionStart || 0;
+  }
+
+  function getLineColumnForOffset(content, offset) {
+    const safeOffset = Math.max(0, Math.min(offset, content.length));
+    const before = content.slice(0, safeOffset);
+    const lines = before.split('\n');
+    return {
+      line: lines.length,
+      column: lines[lines.length - 1].length + 1
+    };
+  }
+
+  function parseDroppedMarkdown(file, rawContent) {
+    const fallbackTitle = String(file.name || 'Imported note').replace(/\.md$/i, '').trim() || 'Imported note';
+    const normalizedContent = String(rawContent || '').replace(/^\uFEFF/, '');
+    const frontMatterMatch = normalizedContent.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+    if (!frontMatterMatch) {
+      return { title: fallbackTitle, noteContent: normalizedContent };
+    }
+
+    const frontMatter = frontMatterMatch[1] || '';
+    const titleMatch = frontMatter.match(/^title:\s*(.+?)\s*$/m);
+    const title = titleMatch
+      ? titleMatch[1].replace(/^['"]|['"]$/g, '').trim()
+      : fallbackTitle;
+    return {
+      title: title || fallbackTitle,
+      noteContent: normalizedContent.slice(frontMatterMatch[0].length)
+    };
+  }
+
+  function showMarkdownDropDecision(file, dropInfo) {
+    if (!markdownDropModal || !markdownDropCreateBtn || !markdownDropInsertBtn || !markdownDropCancelBtn) {
+      return Promise.resolve('create');
+    }
+
+    if (markdownDropDecisionCleanup) {
+      markdownDropDecisionCleanup();
+      markdownDropDecisionCleanup = null;
+    }
+
+    return new Promise((resolve) => {
+      const fileName = file && file.name ? file.name : 'Markdown file';
+      const targetTitle = noteTitleEl.textContent || currentPath || 'current note';
+      if (markdownDropSubtitle) {
+        markdownDropSubtitle.textContent = fileName;
+      }
+      if (markdownDropSummary) {
+        markdownDropSummary.innerHTML = currentPath
+          ? `Create <strong>${escapeHtml(fileName)}</strong> as a new note, or insert its text into <strong>${escapeHtml(targetTitle)}</strong> at line ${dropInfo.line}, column ${dropInfo.column}.`
+          : `Create <strong>${escapeHtml(fileName)}</strong> as a new note.`;
+      }
+      markdownDropInsertBtn.style.display = currentPath ? '' : 'none';
+      markdownDropModal.style.display = 'block';
+
+      const finish = (decision) => {
+        markdownDropModal.style.display = 'none';
+        cleanup();
+        resolve(decision);
+      };
+      const onCreate = () => finish('create');
+      const onInsert = () => finish('insert');
+      const onCancel = () => finish('cancel');
+      const onModalClick = (event) => {
+        if (event.target === markdownDropModal) finish('cancel');
+      };
+      const onKeyDown = (event) => {
+        if (event.key === 'Escape') finish('cancel');
+      };
+      const cleanup = () => {
+        markdownDropCreateBtn.removeEventListener('click', onCreate);
+        markdownDropInsertBtn.removeEventListener('click', onInsert);
+        markdownDropCancelBtn.removeEventListener('click', onCancel);
+        markdownDropModal.removeEventListener('click', onModalClick);
+        document.removeEventListener('keydown', onKeyDown, true);
+        markdownDropDecisionCleanup = null;
+      };
+
+      markdownDropCreateBtn.addEventListener('click', onCreate);
+      markdownDropInsertBtn.addEventListener('click', onInsert);
+      markdownDropCancelBtn.addEventListener('click', onCancel);
+      markdownDropModal.addEventListener('click', onModalClick);
+      document.addEventListener('keydown', onKeyDown, true);
+      markdownDropDecisionCleanup = cleanup;
+      markdownDropCreateBtn.focus({ preventScroll: true });
+    });
+  }
+
+  async function createNoteFromDroppedMarkdown(file, rawContent) {
+    const parsed = parseDroppedMarkdown(file, rawContent);
+    if (dirty && currentPath) {
+      const saved = await persistDirtyEditorStateBeforeNavigation(null);
+      if (!saved) return false;
+    }
+    const created = await window.api.createNote(parsed.title, parsed.noteContent);
+    const createdPath = created.currentPath || created.path;
+    const revision = beginStateRevision();
+    markNoteViewed(createdPath);
+    applyAuthoritativeLinkState(created.linkStats, { clearBacklinks: !currentPath });
+    await loadNotes({
+      revision,
+      preferredPath: createdPath,
+      focusEditor: true
+    });
+    log('Created note from dropped markdown: ' + (file.name || parsed.title));
+    return true;
+  }
+
+  async function insertDroppedMarkdown(file, rawContent, dropOffset) {
+    const content = String(rawContent || '').replace(/^\uFEFF/, '');
+    const before = editorEl.value.slice(0, dropOffset);
+    const after = editorEl.value.slice(dropOffset);
+    editorEl.value = `${before}${content}${after}`;
+    editorEl.setSelectionRange(dropOffset, dropOffset + content.length);
+    await renderPreview();
+    updateGlobalDirty(true);
+    saveBtn.disabled = false;
+    setAutosaveStatus('Markdown inserted');
+    scheduleAutosave();
+    log('Inserted dropped markdown at editor position: ' + (file.name || 'markdown file'));
+  }
+
+  async function attachDroppedFile(file) {
+    if (file.size > 5 * 1024 * 1024) {
+      log('Attachment too large (>5MB): ' + file.name);
+      return false;
+    }
+    const base64 = await fileToBase64(file);
+    log('Dropping attachment ' + file.name + ' (' + file.size + ' bytes)');
+    const res = await window.api.attachFile(currentPath, file.name, base64);
+    if (res && res.error) {
+      log('Attachment error: ' + res.error);
+      return false;
+    }
+    const relPath = res.path;
+    const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
+    const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+    editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
+    await renderPreview();
+    updateGlobalDirty(true);
+    return true;
+  }
+
+  // Drag & Drop support for markdown imports and attachments
   window.addEventListener('dragover', (e) => {
+    if (!dataTransferHasFiles(e.dataTransfer)) return;
     e.preventDefault();
-    if (!currentPath) return; // ignore if no note open
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
     document.body.classList.add('drag-over');
-  });
+  }, true);
   window.addEventListener('dragleave', (e) => {
     if (e.target === document.body) document.body.classList.remove('drag-over');
-  });
+  }, true);
   window.addEventListener('drop', async (e) => {
+    if (!dataTransferHasFiles(e.dataTransfer)) return;
     e.preventDefault();
+    e.stopPropagation();
     document.body.classList.remove('drag-over');
-    if (!currentPath || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
     const files = Array.from(e.dataTransfer.files);
+    const dropOffset = currentPath ? getDropOffset(e) : 0;
+    const dropInfo = getLineColumnForOffset(editorEl.value || '', dropOffset);
+    if (currentPath) {
+      editorEl.focus({ preventScroll: true });
+      editorEl.setSelectionRange(dropOffset, dropOffset);
+    }
+
+    let attachmentChanged = false;
     for (const file of files) {
       try {
-  if (file.size > 5 * 1024 * 1024) { log('Attachment too large (>5MB): ' + file.name); continue; }
-  const base64 = await fileToBase64(file);
-  log('Dropping attachment ' + file.name + ' (' + file.size + ' bytes)');
-        const res = await window.api.attachFile(currentPath, file.name, base64);
-  if (res && res.error) { log('Attachment error: ' + res.error); continue; }
-  const relPath = res.path;
-        const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-        const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
-        editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
-        await renderPreview();
-        updateGlobalDirty(true);
+        if (isMarkdownFile(file)) {
+          const rawContent = await file.text();
+          const decision = await showMarkdownDropDecision(file, dropInfo);
+          if (decision === 'create') {
+            await createNoteFromDroppedMarkdown(file, rawContent);
+          } else if (decision === 'insert' && currentPath) {
+            await insertDroppedMarkdown(file, rawContent, dropOffset);
+          } else {
+            log('Markdown drop cancelled: ' + (file.name || 'markdown file'));
+          }
+          continue;
+        }
+
+        if (!currentPath) continue;
+        const changed = await attachDroppedFile(file);
+        attachmentChanged = attachmentChanged || changed;
       } catch (err) {
-        log('Drop attach failed: ' + err.message);
+        log('Drop failed: ' + err.message);
       }
     }
-    if (dirty) {
+    if (attachmentChanged && dirty) {
       try { await saveCurrentEditorState('Dropped files saved'); } catch(e){ log('Save after drop failed: ' + e.message); }
     }
-  await refreshAttachments();
-  });
+    if (attachmentChanged) {
+      await refreshAttachments();
+    }
+  }, true);
 
   // Initialize
   createEditorBridge(editorEl);
