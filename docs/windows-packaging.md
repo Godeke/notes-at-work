@@ -24,8 +24,8 @@ Artifacts are written to `dist/`.
 
 Current packaging details:
 
-- App ID: `com.notesatwork.copilot`
-- Product name: `NotesAtWorkCopilot`
+- App ID: `com.notesatwork.app`
+- Product name: `NotesAtWork`
 - Target: NSIS x64 installer
 - Installer type: assisted install with selectable install directory
 

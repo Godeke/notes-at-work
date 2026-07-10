@@ -9,7 +9,7 @@ console.log('- This prevented notes from loading properly even though the backen
 console.log('- Fix: Added the missing updateGlobalLinkStats function that updates the global linkStats variable');
 console.log('');
 console.log('The app should now:');
-console.log('- Load the collection correctly (E:\\Dropbox\\Text Notes\\Notes at work copilot)');
+console.log('- Load the collection correctly (E:\\Dropbox\\Text Notes\\Notes at work)');
 console.log('- Display the salesforce note');
 console.log('- Allow editing and navigation');
 console.log('');

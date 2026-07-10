@@ -1,4 +1,4 @@
-# NotesAtWorkCopilot v1.1 Implementation Issue List
+# NotesAtWork v1.1 Implementation Issue List
 
 ## Purpose
 

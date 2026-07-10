@@ -2,7 +2,7 @@ const path = require('path');
 const NotesService = require('./notesService');
 const ConfigManager = require('./configManager');
 
-const SERVER_NAME = 'notes-at-work-copilot';
+const SERVER_NAME = 'notes-at-work';
 const SERVER_VERSION = '1.0.0';
 const PROTOCOL_VERSION = '2024-11-05';
 

@@ -1,4 +1,4 @@
-# NotesAtWorkCopilot
+# NotesAtWork
 
 This repository contains the core modules for a markdown-based local-first note app.
 

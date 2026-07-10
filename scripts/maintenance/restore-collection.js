@@ -6,19 +6,19 @@ async function restoreOriginalCollection() {
   console.log('=== Restoring Original Collection ===');
   
   const config = {
-    currentCollection: "E:\\Dropbox\\Text Notes\\Notes at work copilot",
+    currentCollection: "E:\\Dropbox\\Text Notes\\Notes at work",
     recentCollections: [
-      "E:\\Dropbox\\Text Notes\\Notes at work copilot",
+      "E:\\Dropbox\\Text Notes\\Notes at work",
       "G:\\git-time\\NotesAtWorkCopilot"
     ],
     maxRecentCollections: 10
   };
   
-  const configPath = "C:\\Users\\godek\\AppData\\Roaming\\notes-at-work-copilot\\config.json";
+  const configPath = "C:\\Users\\godek\\AppData\\Roaming\\NotesAtWork\\config.json";
   
   await fs.writeFile(configPath, JSON.stringify(config, null, 2));
   
-  console.log('✅ Restored original collection: E:\\Dropbox\\Text Notes\\Notes at work copilot');
+  console.log('Restored original collection: E:\\Dropbox\\Text Notes\\Notes at work');
   console.log('   Restart the app to switch back to your original notes.');
 }
 

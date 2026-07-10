@@ -150,7 +150,7 @@ let indexHealthState = {
 const INTERNAL_SAVE_IGNORE_MS = 5000;
 const appIconPath = path.join(__dirname, 'build', 'icon.png');
 const localAppDataRoot = process.env.LOCALAPPDATA || path.join(path.dirname(app.getPath('appData')), 'Local');
-const localSessionDataPath = path.join(localAppDataRoot, 'notes-at-work-copilot', 'session-data');
+const localSessionDataPath = path.join(localAppDataRoot, 'notes-at-work', 'session-data');
 
 try {
   app.setPath('sessionData', localSessionDataPath);

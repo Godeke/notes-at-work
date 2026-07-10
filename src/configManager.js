@@ -4,6 +4,8 @@ const path = require('path');
 const os = require('os');
 const { validateLogseqImportSourceShape } = require('./logseqImport');
 
+const LEGACY_USER_DATA_FOLDER = 'NotesAtWorkCopilot';
+
 /**
  * ConfigManager - Handles application configuration including
  * multiple note collections and most recently used (MRU) list
@@ -17,6 +19,10 @@ class ConfigManager {
       try {
         const { app } = require('electron');
         this.configPath = path.join(app.getPath('userData'), 'config.json');
+        const legacyConfigPath = path.join(app.getPath('appData'), LEGACY_USER_DATA_FOLDER, 'config.json');
+        if (!fsSync.existsSync(this.configPath) && fsSync.existsSync(legacyConfigPath)) {
+          this.configPath = legacyConfigPath;
+        }
       } catch (error) {
         // Fallback for testing or non-Electron environments
         const fallbackDir = path.join(os.homedir(), '.notes-at-work');

@@ -1,5 +1,5 @@
 {
-  "name": "notes-at-work-copilot",
+  "name": "notes-at-work",
   "version": "1.4.1",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
@@ -60,8 +60,8 @@
     ]
   },
   "build": {
-    "appId": "com.notesatwork.copilot",
-    "productName": "NotesAtWorkCopilot",
+    "appId": "com.notesatwork.app",
+    "productName": "NotesAtWork",
     "directories": {
       "output": "dist"
     },
@@ -83,7 +83,7 @@
     "npmRebuild": false,
     "win": {
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false,
+      "signAndEditExecutable": true,
       "target": [
         {
           "target": "nsis",
