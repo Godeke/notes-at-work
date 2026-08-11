@@ -1,13 +1,34 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard } = require('electron');
+const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeFileSecurity');
+const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
+const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
-const { runAutosaveWorkerTask } = require('./src/autosaveWorkerRunner');
+const { AutosaveWorkerRunner } = require('./src/autosaveWorkerRunner');
 const { createMcpHttpServer } = require('./src/mcpHttpServer');
 const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
 const fs = require('fs');
+
+let win;
+const ipcMain = {
+  on(channel, handler) {
+    electronIpcMain.on(channel, (event, ...args) => {
+      if (!isTrustedIpcEvent(event, win)) return;
+      return handler(event, ...args);
+    });
+  },
+  handle(channel, handler) {
+    electronIpcMain.handle(channel, (event, ...args) => {
+      if (!isTrustedIpcEvent(event, win)) {
+        throw new Error(`Blocked untrusted IPC sender for ${channel}`);
+      }
+      return handler(event, ...args);
+    });
+  }
+};
 
 function getWritableAppRoot() {
   try {
@@ -79,31 +100,37 @@ function normalizeHighlightLanguage(language) {
   return aliases[normalized] || normalized;
 }
 
-ipcMain.handle('highlight-code', async (event, code, language) => {
+function highlightCodeValue(code, language) {
   const normalizedLanguage = normalizeHighlightLanguage(language);
-  if (!normalizedLanguage || !hljs.getLanguage(normalizedLanguage)) {
-    return null;
-  }
-
+  if (!normalizedLanguage || !hljs.getLanguage(normalizedLanguage)) return null;
   const result = hljs.highlight(String(code || ''), {
     language: normalizedLanguage,
     ignoreIllegals: true
   });
+  return { language: result.language || normalizedLanguage, value: result.value };
+}
 
-  return {
-    language: result.language || normalizedLanguage,
-    value: result.value
-  };
+function highlightAutoValue(code) {
+  const result = hljs.highlightAuto(String(code || ''));
+  if (!result || !result.value) return null;
+  return { language: result.language || '', value: result.value };
+}
+
+ipcMain.handle('highlight-code', async (event, code, language) => {
+  return highlightCodeValue(code, language);
 });
 
 ipcMain.handle('highlight-auto', async (event, code) => {
-  const result = hljs.highlightAuto(String(code || ''));
-  if (!result || !result.value) return null;
+  return highlightAutoValue(code);
+});
 
-  return {
-    language: result.language || '',
-    value: result.value
-  };
+ipcMain.handle('highlight-code-batch', async (event, blocks) => {
+  if (!Array.isArray(blocks) || blocks.length > 200) return [];
+  return blocks.map(block => {
+    if (block?.skip) return null;
+    const code = String(block?.code || '').slice(0, 500_000);
+    return highlightCodeValue(code, block?.language) || highlightAutoValue(code);
+  });
 });
 
 ipcMain.handle('copy-text', async (event, text) => {
@@ -128,12 +155,12 @@ ipcMain.handle('clipboard-action', async (event, action) => {
   }
 });
 
-let win;
 let notesService;
 const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH || null);
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
+let autosaveWorkerRunner = null;
 let windowCloseSaveInProgress = false;
 let indexHealthPromise = null;
 let mcpHttpServer = null;
@@ -200,16 +227,26 @@ function ensureMcpHttpServer() {
 }
 
 function getMcpServerStatus() {
-  return mcpHttpServer
-    ? mcpHttpServer.getStatus()
-    : {
+  if (mcpHttpServer) {
+    const status = mcpHttpServer.getStatus();
+    const authToken = mcpHttpServer.getAuthToken();
+    return {
+      ...status,
+      authToken,
+      sseUrl: status.sseUrl
+        ? `${status.sseUrl}?token=${encodeURIComponent(authToken)}`
+        : null
+    };
+  }
+  return {
         running: false,
         host: '127.0.0.1',
         port: null,
         url: null,
         mcpUrl: null,
         sseUrl: null,
-        tools: ['search_notes', 'fetch_note', 'add_note']
+        tools: ['search_notes', 'fetch_note', 'add_note'],
+        authRequired: true
       };
 }
 
@@ -217,7 +254,7 @@ async function startMcpServer() {
   const status = await ensureMcpHttpServer().start();
   console.log('MAIN: MCP server running:', status.sseUrl || status.mcpUrl);
   emitMcpStatusChanged();
-  return status;
+  return getMcpServerStatus();
 }
 
 async function stopMcpServer() {
@@ -227,7 +264,7 @@ async function stopMcpServer() {
   const status = await mcpHttpServer.stop();
   console.log('MAIN: MCP server stopped');
   emitMcpStatusChanged();
-  return status;
+  return getMcpServerStatus();
 }
 
 function setIndexHealthState(patch = {}) {
@@ -362,7 +399,8 @@ async function runAutosaveWorker(relPath, bodyContent, saveOptions = {}) {
     enable_search_semantics: false
   };
 
-  const { result, indexState, workerDurationMs } = await runAutosaveWorkerTask({
+  if (!autosaveWorkerRunner) autosaveWorkerRunner = new AutosaveWorkerRunner();
+  const { result, indexState, workerDurationMs } = await autosaveWorkerRunner.run({
     settings: workerSettings,
     indexState: notesService.indexManager.serializeState(),
     relPath,
@@ -433,11 +471,7 @@ async function createWindow() {
     height: 800,
     icon: appIconPath,
     spellcheck: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      nodeIntegration: false, // Best practice: disable nodeIntegration
-      contextIsolation: true  // Best practice: enable contextIsolation
-    }
+    webPreferences: createSecureWebPreferences(path.join(__dirname, 'preload.js'))
   });
   
   // Create application menu
@@ -825,6 +859,10 @@ async function openCollection(collectionPath) {
       await watcher.close();
       watcher = null;
     }
+    if (autosaveWorkerRunner) {
+      await autosaveWorkerRunner.close();
+      autosaveWorkerRunner = null;
+    }
 
     // Create new NotesService with the collection paths
     const collectionPaths = configManager.getCollectionPaths(collectionPath);
@@ -888,6 +926,12 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  if (autosaveWorkerRunner) {
+    autosaveWorkerRunner.close().catch((error) => {
+      console.error('MAIN: Failed to stop autosave worker during quit:', error);
+    });
+    autosaveWorkerRunner = null;
+  }
   if (mcpHttpServer) {
     mcpHttpServer.stop().catch((error) => {
       console.error('MAIN: Failed to stop MCP server during quit:', error);
@@ -1235,10 +1279,24 @@ ipcMain.handle('open-external', async (e, url) => {
 // Open attachment relative path via shell
 ipcMain.handle('open-attachment', async (e, relPath) => {
   try {
-    if (!relPath || relPath.includes('..')) return false; // basic traversal guard
-    const full = path.resolve(path.join(getCollectionRoot(), relPath));
-    const collectionRoot = path.resolve(getCollectionRoot());
-    if (!full.startsWith(collectionRoot)) return false;
+    const { fullPath: full, relativePath } = resolvePathWithinRoot(getCollectionRoot(), relPath);
+    const normalizedRelative = relativePath.replace(/\\/g, '/');
+    if (!normalizedRelative.startsWith('data/attachments/')) return false;
+    const policy = classifyNativeOpenPath(full);
+    if (policy.disposition === 'blocked') return false;
+    if (policy.disposition === 'confirm') {
+      const confirmation = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Cancel', 'Open File'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Open attachment?',
+        message: `Open ${path.basename(full)} with another application?`,
+        detail: `This file type (${policy.extension || 'no extension'}) is not recognized as a safe preview type.\n\n${full}`
+      });
+      if (confirmation.response !== 1) return false;
+    }
     await shell.openPath(full);
     return true;
   } catch { return false; }
@@ -1268,16 +1326,31 @@ ipcMain.handle('open-linked-file', async (e, linkPath) => {
       return { ok: false, error: 'invalid-path' };
     }
 
-    const collectionRoot = path.resolve(getCollectionRoot());
-    const full = path.resolve(collectionRoot, decodedPath);
-    const relative = path.relative(collectionRoot, full);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
-      return { ok: false, error: 'outside-collection' };
-    }
+    const { fullPath: full } = resolvePathWithinRoot(getCollectionRoot(), decodedPath);
 
     const stat = await fs.promises.stat(full).catch(() => null);
     if (!stat || !stat.isFile()) {
       return { ok: false, error: 'not-found' };
+    }
+
+    const policy = classifyNativeOpenPath(full);
+    if (policy.disposition === 'blocked') {
+      return { ok: false, error: 'blocked-file-type' };
+    }
+    if (policy.disposition === 'confirm') {
+      const confirmation = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['Cancel', 'Open File'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        title: 'Open linked file?',
+        message: `Open ${path.basename(full)} with another application?`,
+        detail: `This file type (${policy.extension || 'no extension'}) is not recognized as a safe preview type.\n\n${full}`
+      });
+      if (confirmation.response !== 1) {
+        return { ok: false, error: 'cancelled' };
+      }
     }
 
     const shellError = await shell.openPath(full);
@@ -1293,6 +1366,17 @@ ipcMain.handle('open-linked-file', async (e, linkPath) => {
 // Get workspace path for file:// URL construction
 ipcMain.handle('get-workspace-path', async () => {
   return getCollectionRoot();
+});
+
+ipcMain.handle('resolve-attachment-media', async (e, relPath) => {
+  try {
+    return {
+      ok: true,
+      url: resolveAttachmentMediaPath(getCollectionRoot(), relPath).fileUrl
+    };
+  } catch (error) {
+    return { ok: false, error: error.message || 'blocked-local-media' };
+  }
 });
 
 // ========== UI AUTOMATION HANDLERS FOR TESTING ==========

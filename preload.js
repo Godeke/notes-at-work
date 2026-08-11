@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   openAttachment: (relPath) => ipcRenderer.invoke('open-attachment', relPath),
   openLinkedFile: (linkPath) => ipcRenderer.invoke('open-linked-file', linkPath),
   getWorkspacePath: () => ipcRenderer.invoke('get-workspace-path'),
+  resolveAttachmentMedia: (relPath) => ipcRenderer.invoke('resolve-attachment-media', relPath),
   linkStats: () => ipcRenderer.invoke('link-stats'),
   onMenuCommand: (callback) => ipcRenderer.on('menu-command', (event, command) => callback(command)),
   onIndexesRebuilt: (callback) => ipcRenderer.on('indexes-rebuilt', () => callback()),
@@ -51,6 +52,7 @@ contextBridge.exposeInMainWorld('api', {
   clipboardAction: (action) => ipcRenderer.invoke('clipboard-action', action),
   highlightCode: (code, language) => ipcRenderer.invoke('highlight-code', code, language),
   highlightAuto: (code) => ipcRenderer.invoke('highlight-auto', code),
+  highlightCodeBatch: (blocks) => ipcRenderer.invoke('highlight-code-batch', blocks),
   autosaveDelayMs: Number(process.env.NOTES_AT_WORK_AUTOSAVE_MS || 0) || null,
   // Logging API: send log messages to main process
   logMessage: (level, message) => ipcRenderer.send('renderer-log-message', { level, message })

@@ -29,8 +29,9 @@ window.addEventListener('DOMContentLoaded', () => {
     resolveFindStepFocusElement
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
+  const { assessMarkdownRender, createLatestRenderScheduler, withTimeout } = window.renderSecurity || {};
 
-  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !isPreviewSourceLineVisible || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement) {
+  if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !isPreviewSourceLineVisible || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement || !assessMarkdownRender || !createLatestRenderScheduler || !withTimeout) {
     console.error('RENDERER: Preview sync helpers are unavailable');
     return;
   }
@@ -2467,12 +2468,17 @@ window.addEventListener('DOMContentLoaded', () => {
     return createdPath || null;
   }
 
+  const previewScheduler = createLatestRenderScheduler({
+    requestFrame: (callback) => requestAnimationFrame(callback),
+    cancelFrame: (handle) => cancelAnimationFrame(handle)
+  });
+
   function schedulePreviewRender(options = {}) {
     const revision = options.revision ?? stateRevisionController.current;
     const expectedOpenRevision = options.openRevision ?? openRevision;
     const renderId = ++previewRenderSequence;
 
-    requestAnimationFrame(() => {
+    previewScheduler.schedule(() => {
       Promise.resolve()
         .then(() => renderPreview({
           revision,
@@ -2497,6 +2503,14 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     
     const markdown = editorEl.value || '';
+    const renderAssessment = assessMarkdownRender(markdown);
+    if (!renderAssessment.allowed) {
+      const warning = document.createElement('div');
+      warning.className = 'preview-limit-warning';
+      warning.textContent = `Preview paused: ${renderAssessment.reasons.join('; ')}.`;
+      previewEl.replaceChildren(warning);
+      return;
+    }
     trace('renderPreview: start');
     
     // Check if there are image references in the markdown
@@ -2531,9 +2545,18 @@ window.addEventListener('DOMContentLoaded', () => {
   async function applySyntaxHighlighting(rootEl = previewEl) {
     if (!rootEl || !window.api) return;
 
-    const codeBlocks = rootEl.querySelectorAll('pre code');
+    const codeBlocks = Array.from(rootEl.querySelectorAll('pre code'));
     log(`highlight: found ${codeBlocks.length} code blocks`);
-    for (const codeEl of codeBlocks) {
+    const requests = codeBlocks.map(codeEl => {
+      const languageClass = Array.from(codeEl.classList).find(cls => cls.startsWith('language-'));
+      const language = normalizeFenceLanguage(languageClass ? languageClass.slice('language-'.length) : '');
+      return { code: codeEl.textContent || '', language, skip: language === 'mermaid' };
+    });
+    const batchResults = window.api.highlightCodeBatch
+      ? await withTimeout(window.api.highlightCodeBatch(requests), 5000, 'Syntax highlighting timed out')
+      : [];
+    for (let index = 0; index < codeBlocks.length; index += 1) {
+      const codeEl = codeBlocks[index];
       const preEl = codeEl.closest('pre');
       const languageClass = Array.from(codeEl.classList).find(cls => cls.startsWith('language-'));
       const requestedLanguage = normalizeFenceLanguage(languageClass ? languageClass.slice('language-'.length) : '');
@@ -2545,7 +2568,7 @@ window.addEventListener('DOMContentLoaded', () => {
         ensureCodeBlockToolbar(preEl, codeEl, requestedLanguage);
       }
 
-      let highlighted = null;
+      let highlighted = batchResults[index] || null;
       if (requestedLanguage && window.api.highlightCode) {
         highlighted = await Promise.resolve(window.api.highlightCode(code, requestedLanguage));
       }
@@ -2639,7 +2662,7 @@ window.addEventListener('DOMContentLoaded', () => {
       try {
         const diagramId = `mermaid-diagram-${Date.now()}-${++mermaidRenderCounter}`;
         try {
-          await mermaid.parse(source);
+          await withTimeout(mermaid.parse(source), 3000, 'Mermaid parse timed out');
         } catch (error) {
           renderMermaidError(containerEl, error);
           if (preEl) preEl.replaceWith(containerEl);
@@ -2648,7 +2671,11 @@ window.addEventListener('DOMContentLoaded', () => {
         const renderSandboxEl = getMermaidRenderSandbox();
         let renderResult = null;
         try {
-          renderResult = await mermaid.render(diagramId, source, renderSandboxEl);
+          renderResult = await withTimeout(
+            mermaid.render(diagramId, source, renderSandboxEl),
+            5000,
+            'Mermaid render timed out'
+          );
         } finally {
           removeMermaidRenderArtifacts(diagramId, renderSandboxEl);
         }
@@ -3546,7 +3573,10 @@ window.addEventListener('DOMContentLoaded', () => {
       mcpServers: {
         'notes-at-work': {
           type: 'sse',
-          url: serverUrl || ''
+          url: serverUrl || '',
+          headers: status?.authToken
+            ? { Authorization: `Bearer ${status.authToken}` }
+            : undefined
         }
       }
     }, null, 2);
@@ -6804,34 +6834,30 @@ window.addEventListener('DOMContentLoaded', () => {
     if (images.length === 0) return; // still nothing to do
 
     try {
-      const workspacePath = await window.api.getWorkspacePath();
-      trace(`Workspace path: ${workspacePath}`);
-      
-      images.forEach((img, index) => {
+      for (const img of images) {
         const src = img.getAttribute('src');
-        if (!src) return;
+        if (!src) continue;
 
         if (replaceNonImageAttachmentImage(img)) {
-          return;
+          continue;
         }
 
-        // Only adjust if this is a relative attachment path
-        if (src.startsWith('data/attachments/')) {
-          const absolutePath = workspacePath.replace(/\\/g, '/') + '/' + src;
-          const fileUrl = 'file:///' + absolutePath.replace(/\\/g, '/');
-          img.setAttribute('src', fileUrl);
-        } else if (/^[A-Za-z]:\\|^[A-Za-z]:\//.test(src)) {
-          // Absolute Windows path accidentally present without file:/// prefix
-          const normalized = 'file:///' + src.replace(/\\/g, '/');
-          img.setAttribute('src', normalized);
-        } else if (src.startsWith('file:/') && !src.startsWith('file:///')) {
-          // Ensure triple slash
-            const fixed = src.replace(/^file:\/+/, 'file:///');
-            if (fixed !== src) {
-              img.setAttribute('src', fixed);
-            }
+        const isLocalPath = src.startsWith('data/attachments/') ||
+          /^[A-Za-z]:\\|^[A-Za-z]:\//.test(src) ||
+          src.startsWith('file:');
+        if (!isLocalPath) continue;
+
+        const resolved = await window.api.resolveAttachmentMedia(src);
+        if (resolved?.ok && resolved.url) {
+          img.setAttribute('src', resolved.url);
+        } else {
+          const blocked = document.createElement('span');
+          blocked.className = 'blocked-local-media';
+          blocked.textContent = `[Blocked local image: ${img.alt || src}]`;
+          blocked.title = resolved?.error || 'Local image is outside collection attachments';
+          img.replaceWith(blocked);
         }
-      });
+      }
     } catch (err) {
       log(`Error fixing image paths: ${err.message}`);
     }
