@@ -103,6 +103,31 @@ class FileManager {
     }
   }
 
+  validateAttachmentPathSegment(value, label) {
+    if (typeof value !== 'string' || !value || value === '.' || value === '..') {
+      throw new Error(`${label} must be a safe plain filename`);
+    }
+    if (
+      value.includes('\0') ||
+      /[\\/]/.test(value) ||
+      /[\x00-\x1f\x7f]/.test(value) ||
+      /[. ]$/.test(value) ||
+      path.isAbsolute(value)
+    ) {
+      throw new Error(`${label} must be a safe plain filename`);
+    }
+
+    const windowsStem = value.split('.', 1)[0];
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(windowsStem)) {
+      throw new Error(`${label} uses an unsafe reserved filename`);
+    }
+    return value;
+  }
+
+  validateAttachmentFilename(filename) {
+    return this.validateAttachmentPathSegment(filename, 'Attachment filename');
+  }
+
   async createNote(title, content) {
     await this.ensureDirs();
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -228,9 +253,16 @@ class FileManager {
   }
 
   async saveAttachment(noteSlug, fileBuffer, filename) {
-    const dir = path.join(this.settings.attachments_directory, noteSlug);
+    const safeNoteSlug = this.validateAttachmentPathSegment(noteSlug, 'Attachment note slug');
+    const safeFilename = this.validateAttachmentFilename(filename);
+    const attachmentsRoot = path.resolve(this.settings.attachments_directory);
+    const dir = path.resolve(attachmentsRoot, safeNoteSlug);
+    const filepath = path.resolve(dir, safeFilename);
+    const relative = path.relative(dir, filepath);
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error('Attachment filename resolves outside the note attachment directory');
+    }
     await fs.mkdir(dir, { recursive: true });
-    const filepath = path.join(dir, filename);
     await fs.writeFile(filepath, fileBuffer);
     return filepath;
   }

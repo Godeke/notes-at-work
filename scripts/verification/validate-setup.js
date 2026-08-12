@@ -63,7 +63,7 @@ async function validateSetup() {
     // Check configuration file
     console.log('\n4. Checking configuration...');
     const configPath = path.join(require('os').homedir(), '.notes-at-work', 'config.json');
-    const electronConfigPath = path.join(require('os').homedir(), 'AppData', 'Roaming', 'NotesAtWork', 'config.json');
+    const electronConfigPath = path.join(require('os').homedir(), 'AppData', 'Roaming', 'notes-at-work', 'config.json');
     
     let configExists = false;
     let configContent = null;

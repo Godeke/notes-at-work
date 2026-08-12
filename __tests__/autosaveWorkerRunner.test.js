@@ -2,7 +2,8 @@ const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
 const NotesService = require('../src/notesService');
-const { runAutosaveWorkerTask } = require('../src/autosaveWorkerRunner');
+const { EventEmitter } = require('events');
+const { AutosaveWorkerRunner, runAutosaveWorkerTask } = require('../src/autosaveWorkerRunner');
 
 describe('autosave worker runner', () => {
   let base;
@@ -78,5 +79,34 @@ describe('autosave worker runner', () => {
 
     const saved = await service.fileManager.readNote(path.join(base, 'data', 'notes', 'worker-note.md'));
     expect(saved.content).toBe(nextBody);
+  });
+
+  test('reuses one worker for sequential autosave tasks', async () => {
+    let workerCount = 0;
+    class FakeWorker extends EventEmitter {
+      constructor() {
+        super();
+        workerCount += 1;
+      }
+
+      postMessage(message) {
+        queueMicrotask(() => this.emit('message', {
+          id: message.id,
+          result: { ok: true, currentPath: message.relPath },
+          indexState: message.indexState
+        }));
+      }
+
+      terminate() {
+        return Promise.resolve(0);
+      }
+    }
+    const runner = new AutosaveWorkerRunner({ workerFactory: () => new FakeWorker() });
+
+    await runner.run({ relPath: 'data/notes/one.md', indexState: {} });
+    await runner.run({ relPath: 'data/notes/two.md', indexState: {} });
+    await runner.close();
+
+    expect(workerCount).toBe(1);
   });
 });

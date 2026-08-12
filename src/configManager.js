@@ -4,7 +4,7 @@ const path = require('path');
 const os = require('os');
 const { validateLogseqImportSourceShape } = require('./logseqImport');
 
-const LEGACY_USER_DATA_FOLDER = 'NotesAtWorkCopilot';
+const LEGACY_USER_DATA_FOLDER = 'notes-at-work-copilot';
 
 /**
  * ConfigManager - Handles application configuration including

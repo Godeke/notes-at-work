@@ -1,6 +1,6 @@
 {
   "name": "notes-at-work",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
   "scripts": {
@@ -11,6 +11,7 @@
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "benchmark:external-writes": "node scripts/benchmarks/external-write-benchmark.js",
+    "benchmark:autosave-worker": "node scripts/benchmarks/autosave-worker-benchmark.js",
     "benchmark:search": "node scripts/search-benchmark.js",
     "summarize:api-usage": "node scripts/summarize-api-usage-by-endpoint.js",
     "rebuild-index": "node cli/rebuild-index.js",
@@ -102,5 +103,10 @@
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico"
     }
+  },
+  "allowScripts": {
+    "electron@41.10.4": true,
+    "electron-winstaller@5.4.0": true,
+    "unrs-resolver@1.12.2": true
   }
 }

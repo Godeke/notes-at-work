@@ -5,7 +5,7 @@ async function setupWorkspaceCollection() {
   console.log('=== Setting up Workspace Collection for Testing ===');
   
   // Update config to use workspace collection
-  const configPath = path.join(require('os').homedir(), 'AppData', 'Roaming', 'NotesAtWork', 'config.json');
+  const configPath = path.join(require('os').homedir(), 'AppData', 'Roaming', 'notes-at-work', 'config.json');
   const workspacePath = process.cwd();
   
   console.log('1. Updating config to use workspace collection...');

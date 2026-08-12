@@ -253,14 +253,16 @@ class IndexManager {
       console.log(`INDEX-MANAGER: saveIndexes start`);
     }
     
-    await this.writeJsonIfChanged('title_index.json', this.titleIndex);
-    await this.writeJsonIfChanged('content_index.json', this.contentIndex);
-    await this.writeJsonIfChanged('note_tokens.json', this.noteTokens);
-    await this.searchIndexStore.save(this.getSearchState());
-    await this.writeJsonIfChanged('forward_links.json', this.forwardLinks);
-    await this.writeJsonIfChanged('back_links.json', this.backLinks);
-    await this.writeJsonIfChanged('task_index.json', this.taskIndex);
-    await this.writeJsonIfChanged('note_freshness.json', this.noteFreshness);
+    await Promise.all([
+      this.writeJsonIfChanged('title_index.json', this.titleIndex),
+      this.writeJsonIfChanged('content_index.json', this.contentIndex),
+      this.writeJsonIfChanged('note_tokens.json', this.noteTokens),
+      this.searchIndexStore.save(this.getSearchState()),
+      this.writeJsonIfChanged('forward_links.json', this.forwardLinks),
+      this.writeJsonIfChanged('back_links.json', this.backLinks),
+      this.writeJsonIfChanged('task_index.json', this.taskIndex),
+      this.writeJsonIfChanged('note_freshness.json', this.noteFreshness)
+    ]);
   }
 
   tokenize(text) {

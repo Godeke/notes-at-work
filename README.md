@@ -50,6 +50,7 @@ The Electron app also exposes a command palette action, `Start / Stop MCP Server
 - SSE endpoint: `http://127.0.0.1:<port>/sse`
 
 The default port is `37987`. Set `NOTES_AT_WORK_MCP_PORT` before launching the app to request a specific port.
+The HTTP/SSE server generates a new bearer token each time it starts. Use the app's MCP configuration dialog to copy a URL and authorization header containing the current token; unauthenticated requests are rejected. Stdio MCP does not require this token.
 
 Run the Electron app:
 

@@ -14,7 +14,7 @@ async function restoreOriginalCollection() {
     maxRecentCollections: 10
   };
   
-  const configPath = "C:\\Users\\godek\\AppData\\Roaming\\NotesAtWork\\config.json";
+  const configPath = "C:\\Users\\godek\\AppData\\Roaming\\notes-at-work\\config.json";
   
   await fs.writeFile(configPath, JSON.stringify(config, null, 2));
   

@@ -102,6 +102,35 @@ class NotesService {
     return path.relative(this.collectionRoot, filePath).replace(/\\/g, '/');
   }
 
+  resolveCollectionNotePath(relPath) {
+    if (typeof relPath !== 'string' || !relPath.trim()) {
+      throw new Error('Note path must be a non-empty collection-relative path');
+    }
+    if (relPath.includes('\0') || path.isAbsolute(relPath)) {
+      throw new Error('Note path must be collection-relative');
+    }
+
+    const collectionRoot = path.resolve(this.collectionRoot);
+    const fullPath = path.resolve(collectionRoot, relPath);
+    const normalizedRelPath = path.relative(collectionRoot, fullPath);
+    if (
+      !normalizedRelPath ||
+      normalizedRelPath === '..' ||
+      normalizedRelPath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(normalizedRelPath)
+    ) {
+      throw new Error('Note path resolves outside the active collection');
+    }
+    if (path.extname(fullPath).toLowerCase() !== '.md') {
+      throw new Error('Note path must reference a Markdown file');
+    }
+
+    return {
+      fullPath,
+      relPath: normalizedRelPath.replace(/\\/g, '/')
+    };
+  }
+
   async getFileStat(filePath) {
     return fs.stat(filePath);
   }
@@ -191,7 +220,7 @@ class NotesService {
       return null;
     }
 
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { fullPath } = this.resolveCollectionNotePath(relPath);
     const { metadata, content } = await this.fileManager.readNote(fullPath);
     return this.enqueueSearchEnrichmentForNote(
       fullPath,
@@ -454,8 +483,7 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       return this.buildIncompleteTasksNote();
     }
-    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { fullPath } = this.resolveCollectionNotePath(relPath);
     const raw = await this.fileManager.readRawNote(fullPath);
     const note = this.fileManager.parseNote(raw);
     const stat = await this.getFileStat(fullPath);
@@ -466,7 +494,7 @@ class NotesService {
   }
 
   async readRawNoteSnapshot(relPath) {
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { fullPath } = this.resolveCollectionNotePath(relPath);
     const raw = await this.fileManager.readRawNote(fullPath);
     const parsed = this.fileManager.parseNote(raw);
     const stat = await this.getFileStat(fullPath);
@@ -494,9 +522,7 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       return [];
     }
-    const normalizedRelPath = path.isAbsolute(relPath)
-      ? this.toCollectionRelative(relPath)
-      : relPath;
+    const { relPath: normalizedRelPath } = this.resolveCollectionNotePath(relPath);
     return this.revisionStore.listRevisions(normalizedRelPath);
   }
 
@@ -587,9 +613,7 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks is a derived page and has no revision history');
     }
-    const normalizedRelPath = path.isAbsolute(relPath)
-      ? this.toCollectionRelative(relPath)
-      : relPath;
+    const { relPath: normalizedRelPath } = this.resolveCollectionNotePath(relPath);
     return this.revisionStore.readRevision(normalizedRelPath, revisionId);
   }
 
@@ -617,8 +641,7 @@ class NotesService {
       throw new Error('Incomplete Tasks is a derived page and cannot be restored');
     }
 
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
-    const normalizedRelPath = this.toCollectionRelative(fullPath);
+    const { fullPath, relPath: normalizedRelPath } = this.resolveCollectionNotePath(relPath);
     const revision = await this.revisionStore.readRevision(normalizedRelPath, revisionId);
     let currentSnapshot = null;
 
@@ -788,9 +811,7 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks is a derived page and cannot be edited directly');
     }
-    // If relPath is already absolute, use it directly, otherwise resolve relative to collection root
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
-    const normalizedRelPath = this.toCollectionRelative(fullPath);
+    const { fullPath, relPath: normalizedRelPath } = this.resolveCollectionNotePath(relPath);
     const slug = path.basename(fullPath, '.md');
     
     console.log(`NOTES-SERVICE: updateNote called for ${slug}`);
@@ -909,7 +930,7 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks cannot be renamed');
     }
-    const oldFullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { fullPath: oldFullPath, relPath: normalizedOldRelPath } = this.resolveCollectionNotePath(relPath);
     const oldSlug = path.basename(oldFullPath, '.md');
     
     console.log(`NOTES-SERVICE: renameNote called for ${oldSlug} to new title: "${newTitle}"`);
@@ -940,8 +961,8 @@ class NotesService {
         ok: true,
         oldSlug,
         newSlug: oldSlug, // Same slug
-        newPath: relPath, // Same path
-        currentPath: relPath,
+        newPath: normalizedOldRelPath, // Same path
+        currentPath: normalizedOldRelPath,
         linkStats
       };
     }
@@ -1102,14 +1123,14 @@ class NotesService {
     if (this.isVirtualIncompleteTasksPath(relPath)) {
       throw new Error('Incomplete Tasks cannot be deleted');
     }
-    const fullPath = path.isAbsolute(relPath) ? relPath : path.join(this.collectionRoot, relPath);
+    const { fullPath, relPath: normalizedRelPath } = this.resolveCollectionNotePath(relPath);
     const slug = path.basename(fullPath, '.md');
     
     console.log(`NOTES-SERVICE: deleteNote called for ${slug}`);
     console.log(`NOTES-SERVICE: BEFORE delete - ${slug} linkStats:`, this.indexManager.getLinkStats()[slug]);
     
     try {
-      const deleteRevision = await this.createRevisionSnapshot(fullPath, {
+      const deleteRevision = await this.createRevisionSnapshot(normalizedRelPath, {
         reason: 'delete'
       });
 
@@ -1541,7 +1562,7 @@ class NotesService {
       throw new Error('Missing source note path');
     }
 
-    const fullPath = path.isAbsolute(sourceRelPath) ? sourceRelPath : path.join(this.collectionRoot, sourceRelPath);
+    const { fullPath } = this.resolveCollectionNotePath(sourceRelPath);
     const { metadata, content } = await this.fileManager.readNote(fullPath);
     const lines = content.split(/\r?\n/);
 
@@ -1671,6 +1692,7 @@ class NotesService {
     }
 
     const noteSlug = path.basename(noteRelPath, '.md');
+    this.fileManager.validateAttachmentFilename(fileName);
     
     // Basic size guard (5MB)
     if (fileBuffer.length > 5 * 1024 * 1024) {
