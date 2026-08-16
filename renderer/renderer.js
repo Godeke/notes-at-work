@@ -479,6 +479,11 @@ window.addEventListener('DOMContentLoaded', () => {
       doItalic();
       return true;
     }
+    if (hasPrimaryModifier && e.shiftKey && !e.altKey && (key === 'l' || code === 'KeyL')) {
+      e.preventDefault();
+      doCheckbox();
+      return true;
+    }
     if (e.key === 'Tab') {
       e.preventDefault();
       adjustSelectedLineIndent(e.ctrlKey || e.metaKey || e.shiftKey);
@@ -636,6 +641,13 @@ window.addEventListener('DOMContentLoaded', () => {
       key: 'Mod-i',
       run() {
         doItalic();
+        return true;
+      }
+    },
+    {
+      key: 'Mod-Shift-l',
+      run() {
+        doCheckbox();
         return true;
       }
     }
@@ -4357,6 +4369,10 @@ window.addEventListener('DOMContentLoaded', () => {
         if (!isCommandSurfaceOpen() && isEditorFocused()) doItalic();
         return;
       }
+      if (command === 'format-checkbox') {
+        if (!isCommandSurfaceOpen() && isEditorFocused()) doCheckbox();
+        return;
+      }
       if (command === 'open-note-history') {
         if (isCommandSurfaceOpen()) return;
         openNoteHistoryModal();
@@ -4597,6 +4613,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // Inline functions for context menu actions (no toolbar buttons now)
   function doBold(){ applyWrap('**','**','bold'); }
   function doItalic(){ applyWrap('*','*','italic'); }
+  function doCheckbox(){ applyLinePrefix('- [ ] '); }
   function doHeading(){ applyLinePrefix('# '); }
   function doLink(){
     if(editorEl.disabled) return;
@@ -4650,12 +4667,14 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   if(editorCtxMenu){
     editorCtxMenu.addEventListener('click', async (e)=>{
-      const act = e.target && e.target.dataset.action;
+      const menuItem = e.target && e.target.closest && e.target.closest('[data-action]');
+      const act = menuItem && menuItem.dataset.action;
       if(!act) return;
       editorCtxMenu.style.display='none';
       if(act==='cut' || act==='copy' || act==='paste') await runClipboardAction(act);
       else if(act==='bold') doBold();
       else if(act==='italic') doItalic();
+      else if(act==='checkbox') doCheckbox();
       else if(act==='heading') doHeading();
       else if(act==='link') doLink();
       else if(act==='image') doImage();

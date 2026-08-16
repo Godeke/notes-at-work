@@ -738,6 +738,50 @@ test('editor formatting shortcuts wrap selected text and appear in the context m
   await expect(page.locator('#editorCtxMenu')).toBeVisible();
   await expect(page.locator('#editorCtxMenu [data-action="bold"]')).toContainText('Ctrl+B');
   await expect(page.locator('#editorCtxMenu [data-action="italic"]')).toContainText('Ctrl+I');
+  await expect(page.locator('#editorCtxMenu [data-action="checkbox"]')).toContainText('Ctrl+Shift+L');
+});
+
+test('editor checkbox shortcut and context menu add task prefixes to the current line', async ({ page, createNote, readCollectionNote }) => {
+  const created = await createNote('Checkbox Shortcut', '# Checkbox Shortcut\n\nshortcut task\ncontext task\n');
+
+  const openResult = await page.evaluate(() => window.api.uiOpenNote('checkbox-shortcut'));
+  expect(openResult.success).toBe(true);
+
+  await page.evaluate(() => {
+    const editor = document.getElementById('editor');
+    const start = editor.value.indexOf('shortcut task');
+    editor.setSelectionRange(start, start);
+    editor.focus({ preventScroll: true });
+  });
+  await page.keyboard.press('Control+Shift+L');
+
+  await page.evaluate(() => {
+    const editor = document.getElementById('editor');
+    const start = editor.value.indexOf('context task');
+    editor.setSelectionRange(start, start);
+    editor.focus({ preventScroll: true });
+    editor.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      clientX: 100,
+      clientY: 100,
+      button: 2
+    }));
+  });
+  await expect(page.locator('#editorCtxMenu')).toBeVisible();
+  await page.locator('#editorCtxMenu [data-action="checkbox"]').click();
+
+  const uiState = await page.evaluate(() => window.api.uiGetState());
+  expect(uiState.editorContent).toContain('- [ ] shortcut task');
+  expect(uiState.editorContent).toContain('- [ ] context task');
+
+  await expect(page.locator('#preview input[type="checkbox"]')).toHaveCount(2);
+
+  const autosaveResult = await page.evaluate(() => window.api.uiWaitForAutosave(8000));
+  expect(autosaveResult.success).toBe(true);
+
+  const saved = await readCollectionNote(created.path);
+  expect(saved).toContain('- [ ] shortcut task');
+  expect(saved).toContain('- [ ] context task');
 });
 
 test('switching notes persists pending edits before the autosave timer fires', async ({ page, createNote, readCollectionNote }) => {

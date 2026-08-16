@@ -666,6 +666,15 @@ function createMenu() {
             }
           }
         },
+        {
+          label: 'Add Checkbox to Line',
+          accelerator: 'CmdOrCtrl+Shift+L',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'format-checkbox');
+            }
+          }
+        },
         { type: 'separator' },
         {
           label: 'Find in Note',
