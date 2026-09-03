@@ -1,6 +1,6 @@
 {
   "name": "notes-at-work",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
   "scripts": {
