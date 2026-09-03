@@ -156,7 +156,7 @@ test('dirty notes surface external-change state and reject stale saves without l
 
   await expect(page.locator('#conflictModal')).toBeVisible();
   await page.locator('#conflictContinueBtn').click();
-  await page.locator('#saveBtn').click();
+  await page.keyboard.press('Control+S');
 
   await expect.poll(async () => {
     const state = await page.evaluate(() => window.api.uiGetState());
@@ -1025,20 +1025,24 @@ test('command palette does not surface note search results', async ({ page, crea
   await expect(page.locator('#commandPaletteResults .search-result-empty')).toHaveText('No commands match.');
 });
 
-test('redundant palette-managed chrome buttons are removed', async ({ page }) => {
+test('redundant palette and native-menu chrome buttons are removed', async ({ page }) => {
   await expect(page.locator('#openSearchBtn')).toHaveCount(0);
   await expect(page.locator('#openDeletedNotesBtn')).toHaveCount(0);
   await expect(page.locator('#historyBtn')).toHaveCount(0);
   await expect(page.locator('#toggleWrapBtn')).toHaveCount(0);
   await expect(page.locator('#toggleLineNumbersBtn')).toHaveCount(0);
-  await expect(page.locator('#toolbar #openNewNoteBtn')).toBeVisible();
-  await expect(page.locator('#sidebar #openNewNoteBtn')).toHaveCount(0);
+  await expect(page.locator('#openNewNoteBtn')).toHaveCount(0);
+  await expect(page.locator('#renameBtn')).toHaveCount(0);
+  await expect(page.locator('#deleteBtn')).toHaveCount(0);
+  await expect(page.locator('#saveBtn')).toHaveCount(0);
+  await expect(page.locator('#attachBtn')).toHaveCount(0);
+  await expect(page.locator('#markdownReferenceBtn')).toHaveCount(0);
   await expect(page.locator('#collectionPath')).toHaveCount(0);
   await expect.poll(() => page.title()).toContain('notes-at-work-e2e-');
   await expect.poll(() => page.title()).not.toContain('...');
 });
 
-test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, createNote }) => {
+test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, electronApp, createNote }) => {
   const created = await createNote('Delete Me', '# Delete Me\n\nTemporary content.\n');
 
   const openResult = await page.evaluate(() => window.api.uiOpenNote('delete-me'));
@@ -1047,7 +1051,9 @@ test('deleting the open note selects home and keeps real keyboard focus in the e
   await expect(page.locator('#noteTitle')).toHaveText('Delete Me');
   await expect.poll(async () => (await page.evaluate(() => window.api.uiGetState())).editorDisabled).toBe(false);
 
-  await page.locator('#deleteBtn').click();
+  await electronApp.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu().getMenuItemById('delete-note').click();
+  });
   await page.locator('#deleteConfirmBtn').click();
 
   await expect(page.locator('#noteTitle')).toHaveText(/home/i);

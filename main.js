@@ -594,7 +594,7 @@ function createMenu() {
 
   const template = [
     {
-      label: 'File',
+      label: 'Collection',
       submenu: [
         {
           label: 'New Collection...',
@@ -606,15 +606,6 @@ function createMenu() {
           click: openCollectionDialog
         },
         {
-          label: 'Save',
-          accelerator: 'CmdOrCtrl+S',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('menu-command', 'save-note');
-            }
-          }
-        },
-        {
           label: 'Import Logseq Notes...',
           click: importLogseqNotesDialog
         },
@@ -624,17 +615,41 @@ function createMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Diagnostics',
-          accelerator: 'CmdOrCtrl+R',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('menu-command', 'open-diagnostics');
-            }
-          }
+          role: 'quit'
+        }
+      ]
+    },
+    {
+      label: 'Note',
+      submenu: [
+        {
+          label: 'New',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'new-note')
+        },
+        {
+          label: 'Rename',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'rename-note')
+        },
+        {
+          id: 'delete-note',
+          label: 'Delete',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'delete-note')
         },
         { type: 'separator' },
         {
-          role: 'quit'
+          label: 'Save',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'save-note')
+        },
+        {
+          label: 'Attachments',
+          submenu: [
+            {
+              label: 'Attach File...',
+              click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'attach-file')
+            }
+          ]
         }
       ]
     },
@@ -746,6 +761,20 @@ function createMenu() {
         { role: 'minimize' },
         { role: 'close' }
       ]
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'Markdown Help',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'open-markdown-reference')
+        },
+        {
+          label: 'Diagnostics',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'open-diagnostics')
+        }
+      ]
     }
   ];
 
@@ -767,7 +796,7 @@ function createMenu() {
     });
 
     // Window menu
-    template[4].submenu = [
+    template.find(item => item.label === 'Window').submenu = [
       { role: 'close' },
       { role: 'minimize' },
       { role: 'zoom' },

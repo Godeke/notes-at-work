@@ -133,11 +133,22 @@ window.addEventListener('DOMContentLoaded', () => {
   const editorPaneEl = document.getElementById('editorPane');
   const openSearchBtn = document.getElementById('openSearchBtn');
   const openNewNoteBtn = document.getElementById('openNewNoteBtn');
-  const saveBtn = document.getElementById('saveBtn');
+  function getCommandControl(id) {
+    const element = document.getElementById(id);
+    if (element) return element;
+    return {
+      disabled: false,
+      onclick: null,
+      click() {
+        if (!this.disabled && typeof this.onclick === 'function') this.onclick();
+      }
+    };
+  }
+  const saveBtn = getCommandControl('saveBtn');
   const historyBtn = document.getElementById('historyBtn');
-  const renameBtn = document.getElementById('renameBtn');
-  const deleteBtn = document.getElementById('deleteBtn');
-  const attachBtn = document.getElementById('attachBtn');
+  const renameBtn = getCommandControl('renameBtn');
+  const deleteBtn = getCommandControl('deleteBtn');
+  const attachBtn = getCommandControl('attachBtn');
   const noteStateIndicator = document.getElementById('noteStateIndicator');
   const toggleWrapBtn = document.getElementById('toggleWrapBtn');
   const toggleLineNumbersBtn = document.getElementById('toggleLineNumbersBtn');
@@ -2917,9 +2928,8 @@ window.addEventListener('DOMContentLoaded', () => {
     toggle.type = 'button';
     toggle.setAttribute('aria-controls', 'attachments-panel');
     toggle.textContent = items.length ? `Attachments (${items.length})` : 'Attachments';
-    toggle.disabled = items.length === 0;
+    toggle.disabled = !currentPath || Boolean(currentVirtualNote && currentVirtualNote.editable === false);
     toggle.addEventListener('click', () => {
-      if (!items.length) return;
       setAttachmentsOpen(!attachmentsOpen);
     });
     attachmentsEl.appendChild(toggle);
@@ -2928,6 +2938,18 @@ window.addEventListener('DOMContentLoaded', () => {
     panel.id = 'attachments-panel';
     panel.setAttribute('role', 'menu');
     panel.setAttribute('aria-label', 'Attachments list');
+
+    if (currentPath && !(currentVirtualNote && currentVirtualNote.editable === false)) {
+      const attachAction = document.createElement('button');
+      attachAction.type = 'button';
+      attachAction.className = 'attachment-pill';
+      attachAction.textContent = 'Attach File…';
+      attachAction.addEventListener('click', () => {
+        setAttachmentsOpen(false);
+        filePicker.click();
+      });
+      panel.appendChild(attachAction);
+    }
 
     if (message) {
       const status = document.createElement('span');
@@ -4349,6 +4371,26 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       if (command === 'save-note') {
         saveBtn.click();
+        return;
+      }
+      if (command === 'new-note') {
+        showNewNoteModal();
+        return;
+      }
+      if (command === 'rename-note') {
+        renameBtn.click();
+        return;
+      }
+      if (command === 'delete-note') {
+        deleteBtn.click();
+        return;
+      }
+      if (command === 'attach-file') {
+        attachBtn.click();
+        return;
+      }
+      if (command === 'open-markdown-reference') {
+        openMarkdownReferenceModal();
         return;
       }
       if (command === 'find-in-note') {
