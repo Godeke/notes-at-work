@@ -1042,6 +1042,42 @@ test('redundant palette and native-menu chrome buttons are removed', async ({ pa
   await expect.poll(() => page.title()).not.toContain('...');
 });
 
+test('view modes hide panes and reset to dual pane on note navigation', async ({ page, createNote }) => {
+  await expect(page.locator('#attachBtn')).toHaveCount(0);
+
+  const first = await createNote('Pane Mode One', '# Pane Mode One\n\nSource body.\n');
+  const second = await createNote('Pane Mode Two', '# Pane Mode Two\n\nPreview body.\n');
+  const openFirst = await page.evaluate(() => window.api.uiOpenNote('pane-mode-one'));
+  expect(openFirst.success).toBe(true);
+
+  await page.evaluate(() => window.__setPaneModeForTest('source'));
+  await expect.poll(async () => page.evaluate(() => window.api.uiGetState())).toMatchObject({
+    paneMode: 'source',
+    editorPaneVisible: true,
+    previewPaneVisible: false,
+    attachButtonPresent: false
+  });
+
+  await page.evaluate(() => window.__setPaneModeForTest('preview'));
+  await expect.poll(async () => page.evaluate(() => window.api.uiGetState())).toMatchObject({
+    paneMode: 'preview',
+    editorPaneVisible: false,
+    previewPaneVisible: true,
+    attachButtonPresent: false
+  });
+
+  const openSecond = await page.evaluate(() => window.api.uiOpenNote('pane-mode-two'));
+  expect(openSecond.success).toBe(true);
+  await expect.poll(async () => page.evaluate(() => window.api.uiGetState())).toMatchObject({
+    currentPath: second.path,
+    paneMode: 'dual',
+    editorPaneVisible: true,
+    previewPaneVisible: true,
+    attachButtonPresent: false
+  });
+  expect(first.path).not.toBe(second.path);
+});
+
 test('deleting the open note selects home and keeps real keyboard focus in the editor', async ({ page, electronApp, createNote }) => {
   const created = await createNote('Delete Me', '# Delete Me\n\nTemporary content.\n');
 

@@ -295,6 +295,7 @@ window.addEventListener('DOMContentLoaded', () => {
     message: 'Index ready',
     progress: null
   };
+  let paneMode = 'dual';
   let latestDiagnosticsData = null;
   let attachmentsOpen = false;
   const RECENT_VIEWS_STORAGE_KEY = 'notesAtWorkRecentViewsByCollection';
@@ -947,6 +948,18 @@ window.addEventListener('DOMContentLoaded', () => {
     if (health.phase === 'repairing') return 'Index repairing';
     if (health.phase === 'error') return 'Index issue';
     return '';
+  }
+
+  function setPaneMode(mode, options = {}) {
+    const nextMode = ['dual', 'source', 'preview'].includes(mode) ? mode : 'dual';
+    paneMode = nextMode;
+    document.body.classList.toggle('source-only', paneMode === 'source');
+    document.body.classList.toggle('preview-only', paneMode === 'preview');
+    window.__paneMode = paneMode;
+    if (options.notifyMain !== false && window.api && window.api.setPaneMode) {
+      window.api.setPaneMode(paneMode);
+    }
+    scheduleEditorAlignmentLog(`pane-mode:${paneMode}`);
   }
 
   function renderCollectionDisplay(collectionPath) {
@@ -3030,6 +3043,7 @@ window.addEventListener('DOMContentLoaded', () => {
         isEditorFocused() &&
         !options.searchQuery;
       const previousSelection = preserveEditorSelection ? captureEditorSelectionState() : null;
+      const isDifferentNote = relPath !== currentPath;
       const note = await window.api.readNote(relPath);
       if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) {
         logNavigationState('openNote:stale-after-read', {
@@ -3042,6 +3056,9 @@ window.addEventListener('DOMContentLoaded', () => {
         return;
       }
       syncNoteNavigationTrail(relPath, options);
+      if (isDifferentNote) {
+        setPaneMode('dual');
+      }
       updateGlobalCurrentPath(relPath);
       currentVirtualNote = note.virtual || null;
       updateCurrentNoteFreshness(note.freshness || null);
@@ -3702,6 +3719,7 @@ window.addEventListener('DOMContentLoaded', () => {
   window.__openDiagnosticsModalForTest = openDiagnosticsModal;
   window.__openMarkdownReferenceModalForTest = openMarkdownReferenceModal;
   window.__openNoteHistoryModalForTest = openNoteHistoryModal;
+  window.__setPaneModeForTest = (mode) => setPaneMode(mode);
   window.__loadNotesForTest = async () => loadNotes({ revision: beginStateRevision() });
   window.__openNoteByPathForTest = async (relPath) => {
     if (!relPath) return { error: 'Path is required' };
@@ -4339,6 +4357,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Initialize
   createEditorBridge(editorEl);
+  setPaneMode('dual', { notifyMain: false });
   applyEditorWrapPreference(isEditorWrapEnabled(), { syncPreview: false });
   applyEditorLineNumbersPreference(isEditorLineNumbersEnabled());
   window.addEventListener('resize', () => {
@@ -4360,7 +4379,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Listen for menu commands from main process
   if (window.api && window.api.onMenuCommand) {
-    window.api.onMenuCommand((command) => {
+    window.api.onMenuCommand((command, payload) => {
       if (command === 'toggle-debug') {
         toggleDebugWindow();
         return;
@@ -4387,6 +4406,10 @@ window.addEventListener('DOMContentLoaded', () => {
       }
       if (command === 'attach-file') {
         attachBtn.click();
+        return;
+      }
+      if (command === 'set-pane-mode') {
+        setPaneMode(payload);
         return;
       }
       if (command === 'open-markdown-reference') {
