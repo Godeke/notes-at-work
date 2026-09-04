@@ -97,6 +97,12 @@
     #editor .tok-invalid { color:#b91c1c; }
     #previewPane { position:relative; flex:1 1 0; width:50%; min-width:0; min-height:0; border-left:1px solid #ddd; overflow:hidden; }
     #preview { position:relative; z-index:1; height:100%; overflow:auto; padding:8px; width:100%; min-width:0; min-height:0; box-sizing:border-box; }
+    body.source-only #editorPane,
+    body.preview-only #previewPane { width:100%; flex-basis:100%; }
+    body.source-only #previewPane,
+    body.preview-only #editorPane { display:none; }
+    body.source-only #previewPane,
+    body.preview-only #previewPane { border-left:0; }
     #contentWrap { flex:1; display:flex; min-width:0; min-height:0; overflow:hidden; }
     #backlinks { border-bottom:1px solid #ddd; padding:6px 8px; font-size:12px; background:#f5f5f5; display:flex; align-items:flex-start; gap:6px; max-height:120px; overflow-y:auto; flex:0 0 auto; flex-wrap:wrap; }
     #backlinks-title { font-weight:bold; white-space:nowrap; }

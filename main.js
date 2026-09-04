@@ -13,6 +13,7 @@ const hljs = require('highlight.js/lib/common');
 const fs = require('fs');
 
 let win;
+let paneMode = 'dual';
 const ipcMain = {
   on(channel, handler) {
     electronIpcMain.on(channel, (event, ...args) => {
@@ -218,6 +219,21 @@ function getIndexHealthState() {
 function emitIndexHealthChanged() {
   if (win && !win.isDestroyed()) {
     win.webContents.send('index-health-changed', getIndexHealthState());
+  }
+}
+
+function sendMenuCommand(command, payload = null) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('menu-command', command, payload);
+  }
+}
+
+function setPaneMode(mode, options = {}) {
+  if (!['dual', 'source', 'preview'].includes(mode)) return;
+  paneMode = mode;
+  createMenu();
+  if (options.notifyRenderer !== false) {
+    sendMenuCommand('set-pane-mode', mode);
   }
 }
 
@@ -642,15 +658,6 @@ function createMenu() {
           accelerator: 'CmdOrCtrl+S',
           click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'save-note')
         },
-        {
-          label: 'Attachments',
-          submenu: [
-            {
-              label: 'Attach File...',
-              click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'attach-file')
-            }
-          ]
-        }
       ]
     },
     {
@@ -680,6 +687,11 @@ function createMenu() {
               win.webContents.send('menu-command', 'format-italic');
             }
           }
+        },
+        {
+          label: 'Attachments',
+          accelerator: 'CmdOrCtrl+Shift+A',
+          click: () => sendMenuCommand('attach-file')
         },
         {
           label: 'Add Checkbox to Line',
@@ -737,6 +749,25 @@ function createMenu() {
         { role: 'reload' },
         { role: 'forceReload' },
         { role: 'toggleDevTools' },
+        { type: 'separator' },
+        {
+          label: 'Dual Pane',
+          type: 'radio',
+          checked: paneMode === 'dual',
+          click: () => setPaneMode('dual')
+        },
+        {
+          label: 'Source Only',
+          type: 'radio',
+          checked: paneMode === 'source',
+          click: () => setPaneMode('source')
+        },
+        {
+          label: 'Preview Only',
+          type: 'radio',
+          checked: paneMode === 'preview',
+          click: () => setPaneMode('preview')
+        },
         { type: 'separator' },
         {
           label: 'Toggle Debug Log',
@@ -988,6 +1019,10 @@ app.on('before-quit', () => {
 });
 
 // IPC handlers
+ipcMain.on('set-pane-mode', (event, mode) => {
+  setPaneMode(mode, { notifyRenderer: false });
+});
+
 ipcMain.handle('list-notes', async () => {
   return await notesService.listNotes();
 });
@@ -1463,6 +1498,10 @@ ipcMain.handle('ui-get-state', async () => {
           editorContent: window.editorBridge ? window.editorBridge.value : document.getElementById('editor').value,
           editorDisabled: window.editorBridge ? window.editorBridge.disabled : document.getElementById('editor').disabled,
           noteTitle: document.getElementById('noteTitle').textContent,
+          paneMode: window.__paneMode || 'dual',
+          editorPaneVisible: document.getElementById('editorPane') ? getComputedStyle(document.getElementById('editorPane')).display !== 'none' : false,
+          previewPaneVisible: document.getElementById('previewPane') ? getComputedStyle(document.getElementById('previewPane')).display !== 'none' : false,
+          attachButtonPresent: Boolean(document.getElementById('attachBtn')),
           autosaveStatus: document.getElementById('autosaveStatus').textContent,
           pendingExternalChange: window.pendingExternalChange || null,
           saveConflict: window.saveConflict || null,

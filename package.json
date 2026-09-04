@@ -1,6 +1,6 @@
 {
   "name": "notes-at-work",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
   "scripts": {
@@ -56,8 +56,11 @@
     "tmp": "^0.2.7"
   },
   "jest": {
+    "testMatch": [
+      "**/__tests__/**/*.test.js"
+    ],
     "testPathIgnorePatterns": [
-      "<rootDir>/e2e/"
+      "[/\\\\]e2e[/\\\\]"
     ]
   },
   "build": {

@@ -4,6 +4,23 @@ const path = require('path');
 const { test: base, expect } = require('@playwright/test');
 const { _electron: electron } = require('playwright');
 
+async function waitForAppWindow(electronApp) {
+  const deadline = Date.now() + 15000;
+  let lastWindow = null;
+
+  while (Date.now() < deadline) {
+    const windows = electronApp.windows();
+    for (const candidate of windows) {
+      lastWindow = candidate;
+      const hasApi = await candidate.evaluate(() => Boolean(window.api)).catch(() => false);
+      if (hasApi) return candidate;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  return lastWindow || electronApp.firstWindow();
+}
+
 async function writeNote(notePath, title, body) {
   const now = new Date().toISOString();
   const content = [
@@ -104,7 +121,7 @@ const test = base.extend({
   },
 
   page: async ({ electronApp }, use) => {
-    const page = await electronApp.firstWindow();
+    const page = await waitForAppWindow(electronApp);
     await page.waitForLoadState('domcontentloaded');
     await page.waitForFunction(() => Boolean(window.api));
     await page.waitForFunction(() => Object.keys(window.slugToPath || {}).length > 0);
