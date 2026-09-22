@@ -1,0 +1,11 @@
+# Moving notes between collections
+
+Open the note, then choose **Collection > Move Note to Other Collection** and a destination. The destinations are the app's recently opened collections; the current collection is excluded. Open another collection once to make it available here.
+
+The app saves pending edits, transfers the Markdown file with its metadata, its managed attachment folder, and its revision history, and updates both collections' search indexes. You remain in the source collection. The result appears in the status area.
+
+The note keeps its filename and any subfolder beneath the notes directory. If that filename exists anywhere in the destination's notes tree, or the destination already has attachments or history for it, the move stops without overwriting anything. Rename the note or choose another collection before retrying.
+
+Wiki links are unchanged and resolve within each collection. Linked notes do not move automatically. Only the moved note's managed attachment folder follows it; external files and attachments belonging to other notes stay where they are.
+
+The destination copy and indexes are written before removing the source note. Copy or index failures retain the source note and attempt to remove the incomplete destination copy. If cleanup cannot finish, the status message reports it. Moving notes through symbolic links or between overlapping collection directories is not supported.

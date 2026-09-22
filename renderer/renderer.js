@@ -2244,6 +2244,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   let currentPath = null;
   let dirty = false;
+  let movingNote = false;
   let autosaveTimer = null;
   const DEFAULT_AUTOSAVE_MS = 15000;
   const configuredAutosaveMs = Number(window.api && window.api.autosaveDelayMs);
@@ -3006,6 +3007,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function openNote(relPath, options = {}){ // Load a note into editor
+    if (movingNote) return null;
     const protectsCurrentBuffer =
       relPath === currentPath &&
       (dirty || saveConflictState) &&
@@ -4045,6 +4047,44 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  async function moveCurrentNote(destinationCollection) {
+    if (movingNote) return;
+    if (!currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) {
+      setAutosaveStatus('Select a regular note to move');
+      return;
+    }
+    const notePath = currentPath;
+    let moved = false;
+    movingNote = true;
+    editorEl.disabled = true;
+    clearPendingAutosaveTimer();
+    try {
+      const collection = await window.api.getCurrentCollection();
+      const saved = await performSave({ statusText: 'Saved', saveReason: 'navigation' });
+      if (!saved.ok || currentPath !== notePath) return;
+      editorEl.disabled = true;
+      setAutosaveStatus('Moving note...');
+      const result = await window.api.moveNoteToCollection(notePath, destinationCollection, collection.path, currentNoteFreshness);
+      if (!result || !result.ok) throw new Error(result && result.error || 'Unable to move note');
+      moved = true;
+      clearOpenNoteState();
+      applyAuthoritativeLinkState(result.linkStats, { currentPath: null, clearBacklinks: true });
+      await loadNotes({ revision: beginStateRevision() });
+      movingNote = false;
+      const nextNote = notesCache.find(note => note && note.path);
+      if (nextNote) await openNote(nextNote.path);
+      const destinationName = destinationCollection.replace(/\\/g, '/').split('/').filter(Boolean).pop();
+      setAutosaveStatus(`Note moved to ${destinationName}`);
+      if (result.warnings && result.warnings.length) setAutosaveStatus(result.warnings.join(' '));
+    } catch (error) {
+      log('Move note failed: ' + error.message);
+      setAutosaveStatus((moved ? 'Note moved, but the view could not refresh: ' : 'Could not move note: ') + error.message);
+    } finally {
+      movingNote = false;
+      if (currentPath && !(currentVirtualNote && currentVirtualNote.editable === false)) editorEl.disabled = false;
+    }
+  }
+
   async function saveCurrentEditorState(reason) {
     if (!currentPath) return null;
     const outcome = await performSave({
@@ -4380,6 +4420,11 @@ window.addEventListener('DOMContentLoaded', () => {
   // Listen for menu commands from main process
   if (window.api && window.api.onMenuCommand) {
     window.api.onMenuCommand((command, payload) => {
+      if (movingNote) return;
+      if (command === 'move-note') {
+        moveCurrentNote(payload);
+        return;
+      }
       if (command === 'toggle-debug') {
         toggleDebugWindow();
         return;
@@ -4479,7 +4524,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Listen for collection changes
   if (window.api && window.api.onCollectionChanged) {
-    window.api.onCollectionChanged((data) => {
+    window.api.onCollectionChanged(async (data) => {
       log(`Collection changed to: ${data.collection}`);
       if (data.validation && data.validation.message) {
         log(`Collection info: ${data.validation.message}`);
@@ -4490,10 +4535,15 @@ window.addEventListener('DOMContentLoaded', () => {
       applyAuthoritativeLinkState({}, { currentPath: null, clearBacklinks: true });
       
       // Update collection display
-      updateCollectionDisplay();
+      await updateCollectionDisplay();
       
-      // Reload notes from new collection
-      ensureHomeNoteOnStartup();
+      // Show collection information after loading, so opening Home does not clear it.
+      const loadedPath = await ensureHomeNoteOnStartup();
+      if (loadedPath && !dirty && !saveConflictState) {
+        setAutosaveStatus(data.validation && !data.validation.isEmpty && data.validation.message
+          ? data.validation.message
+          : 'Collection loaded');
+      }
       log('Collection switched successfully');
     });
   }

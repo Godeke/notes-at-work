@@ -5,6 +5,7 @@ const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electro
 const path = require('path');
 const NotesService = require('./src/notesService');
 const ConfigManager = require('./src/configManager');
+const { moveNoteToCollection } = require('./src/noteCollectionMover');
 const { AutosaveWorkerRunner } = require('./src/autosaveWorkerRunner');
 const { createMcpHttpServer } = require('./src/mcpHttpServer');
 const chokidar = require('chokidar');
@@ -608,6 +609,16 @@ function createMenu() {
       }))
     : [{ label: 'No recent collections', enabled: false }];
 
+  const moveDestinations = recentCollections.filter(collectionPath =>
+    path.resolve(collectionPath).toLowerCase() !== path.resolve(getCollectionRoot()).toLowerCase()
+  );
+  const moveSubmenu = moveDestinations.length
+    ? moveDestinations.map(collectionPath => ({
+        label: path.basename(collectionPath) + ` (${collectionPath})`,
+        click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'move-note', collectionPath)
+      }))
+    : [{ label: 'No other known collections', enabled: false }];
+
   const template = [
     {
       label: 'Collection',
@@ -628,6 +639,21 @@ function createMenu() {
         {
           label: 'Recent Collections',
           submenu: recentSubmenu
+        },
+        {
+          id: 'move-note-to-collection',
+          label: 'Move Note to Other Collection',
+          submenu: moveSubmenu
+        },
+        { type: 'separator' },
+        {
+          label: 'Deleted Notes',
+          accelerator: 'CmdOrCtrl+Shift+Backspace',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'open-deleted-notes');
+            }
+          }
         },
         { type: 'separator' },
         {
@@ -657,6 +683,21 @@ function createMenu() {
           label: 'Save',
           accelerator: 'CmdOrCtrl+S',
           click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'save-note')
+        },
+        { type: 'separator' },
+        {
+          label: 'Attachments',
+          accelerator: 'CmdOrCtrl+Shift+A',
+          click: () => sendMenuCommand('attach-file')
+        },
+        {
+          label: 'Note History',
+          accelerator: 'CmdOrCtrl+Shift+H',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'open-note-history');
+            }
+          }
         },
       ]
     },
@@ -689,11 +730,6 @@ function createMenu() {
           }
         },
         {
-          label: 'Attachments',
-          accelerator: 'CmdOrCtrl+Shift+A',
-          click: () => sendMenuCommand('attach-file')
-        },
-        {
           label: 'Add Checkbox to Line',
           accelerator: 'CmdOrCtrl+Shift+L',
           click: () => {
@@ -721,24 +757,6 @@ function createMenu() {
             }
           }
         },
-        {
-          label: 'Note History',
-          accelerator: 'CmdOrCtrl+Shift+H',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('menu-command', 'open-note-history');
-            }
-          }
-        },
-        {
-          label: 'Deleted Notes',
-          accelerator: 'CmdOrCtrl+Shift+Backspace',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('menu-command', 'open-deleted-notes');
-            }
-          }
-        },
         { type: 'separator' },
         { role: 'selectall' }
       ]
@@ -748,7 +766,6 @@ function createMenu() {
       submenu: [
         { role: 'reload' },
         { role: 'forceReload' },
-        { role: 'toggleDevTools' },
         { type: 'separator' },
         {
           label: 'Dual Pane',
@@ -769,16 +786,6 @@ function createMenu() {
           click: () => setPaneMode('preview')
         },
         { type: 'separator' },
-        {
-          label: 'Toggle Debug Log',
-          accelerator: 'CmdOrCtrl+D',
-          click: () => {
-            if (win && !win.isDestroyed()) {
-              win.webContents.send('menu-command', 'toggle-debug');
-            }
-          }
-        },
-        { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
         { role: 'zoomOut' },
@@ -796,6 +803,17 @@ function createMenu() {
     {
       label: 'Help',
       submenu: [
+        { role: 'toggleDevTools' },
+        {
+          label: 'Toggle Debug Log',
+          accelerator: 'CmdOrCtrl+D',
+          click: () => {
+            if (win && !win.isDestroyed()) {
+              win.webContents.send('menu-command', 'toggle-debug');
+            }
+          }
+        },
+        { type: 'separator' },
         {
           label: 'Markdown Help',
           click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'open-markdown-reference')
@@ -897,6 +915,7 @@ async function newCollectionDialog() {
 }
 
 async function openCollection(collectionPath) {
+  await autosaveQueue;
   try {
     console.log('MAIN: Opening collection:', collectionPath);
     
@@ -910,17 +929,17 @@ async function openCollection(collectionPath) {
       return;
     }
 
-    // Show validation message if needed
-    if (validation.message) {
+    // Only interrupt collection loading when initialization needs confirmation.
+    if (validation.isEmpty) {
       const response = await dialog.showMessageBox(win, {
-        type: validation.isEmpty ? 'question' : 'info',
+        type: 'question',
         title: 'Collection Status',
         message: validation.message,
-        buttons: validation.isEmpty ? ['Initialize Collection', 'Cancel'] : ['OK'],
+        buttons: ['Initialize Collection', 'Cancel'],
         defaultId: 0
       });
 
-      if (validation.isEmpty && response.response !== 0) {
+      if (response.response !== 0) {
         return; // User cancelled initialization
       }
     }
@@ -1172,6 +1191,32 @@ ipcMain.handle('toggle-task', async (e, relPath, taskLine, checked) => {
 
   autosaveQueue = togglePromise.catch(() => {});
   return togglePromise;
+});
+
+ipcMain.handle('move-note-to-collection', async (e, relPath, destinationCollection, sourceCollection, freshness) => {
+  const source = notesService;
+  const operation = autosaveQueue.then(async () => {
+    if (source !== notesService || path.resolve(sourceCollection) !== path.resolve(getCollectionRoot())) {
+      throw new Error('The active collection changed. Please retry the move');
+    }
+    const known = configManager.getRecentCollections().find(candidate =>
+      path.resolve(candidate).toLowerCase() === path.resolve(destinationCollection).toLowerCase());
+    if (!known) throw new Error('Choose a known collection from the Collection menu');
+    const validation = await configManager.validateCollection(known);
+    if (!validation.valid || validation.isEmpty) throw new Error('Open and initialize the destination collection first');
+    const target = new NotesService(configManager.getCollectionPaths(known));
+    if (watcher) {
+      await watcher.close();
+      watcher = null;
+    }
+    try {
+      return await moveNoteToCollection(source, target, relPath, freshness);
+    } finally {
+      setupWatcher();
+    }
+  });
+  autosaveQueue = operation.catch(() => {});
+  try { return await operation; } catch (error) { return { ok: false, error: error.message }; }
 });
 
 ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
