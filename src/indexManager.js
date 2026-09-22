@@ -19,7 +19,7 @@ class IndexManager {
     }, settings || {});
     this.searchIndexStore = this.settings.search_index_store || this.createSearchIndexStore();
     this.titleIndex = {}; // slug -> path
-    this.contentIndex = {}; // token -> [paths]
+    this.contentIndex = Object.create(null); // token -> [paths]
     this.noteTokens = {}; // slug -> array of tokens contributed by that note
     this.searchDocuments = {}; // slug -> structured search document
     this.searchPostings = {}; // field -> token -> [paths]
@@ -57,10 +57,10 @@ class IndexManager {
   hydrateState(state = {}) {
     const cloned = JSON.parse(JSON.stringify(state || {}));
     this.titleIndex = cloned.titleIndex || {};
-    this.contentIndex = cloned.contentIndex || {};
+    this.contentIndex = Object.assign(Object.create(null), cloned.contentIndex);
     this.noteTokens = cloned.noteTokens || {};
     this.searchDocuments = cloned.searchDocuments || {};
-    this.searchPostings = cloned.searchPostings || {};
+    this.searchPostings = this.normalizeSearchPostings(cloned.searchPostings);
     this.forwardLinks = cloned.forwardLinks || {};
     this.backLinks = cloned.backLinks || {};
     this.taskIndex = cloned.taskIndex || {};
@@ -80,9 +80,16 @@ class IndexManager {
     };
   }
 
+  normalizeSearchPostings(postings = {}) {
+    // Note terms can match Object.prototype names such as constructor.
+    return Object.fromEntries(Object.entries(postings || {}).map(([field, terms]) => [
+      field, Object.assign(Object.create(null), terms)
+    ]));
+  }
+
   hydrateSearchState(state = {}) {
     this.searchDocuments = state.searchDocuments || {};
-    this.searchPostings = state.searchPostings || {};
+    this.searchPostings = this.normalizeSearchPostings(state.searchPostings);
     this.searchEnrichment = state.searchEnrichment || {};
     this.searchChunks = state.searchChunks || {};
     this.bumpSearchStateVersion();
@@ -199,9 +206,9 @@ class IndexManager {
     }
     try {
       const cit = await fs.readFile(path.join(this.settings.indexes_directory, 'content_index.json'), 'utf8');
-      this.contentIndex = JSON.parse(cit);
+      this.contentIndex = Object.assign(Object.create(null), JSON.parse(cit));
     } catch (e) {
-      this.contentIndex = {};
+      this.contentIndex = Object.create(null);
     }
     try {
       const nti = await fs.readFile(path.join(this.settings.indexes_directory, 'note_tokens.json'), 'utf8');
@@ -413,7 +420,7 @@ class IndexManager {
     };
 
     for (const [field, terms] of Object.entries(fieldMap)) {
-      if (!this.searchPostings[field]) this.searchPostings[field] = {};
+      if (!this.searchPostings[field]) this.searchPostings[field] = Object.create(null);
       for (const term of terms || []) {
         if (!this.searchPostings[field][term]) this.searchPostings[field][term] = [];
         if (!this.searchPostings[field][term].includes(relPath)) {
@@ -493,7 +500,7 @@ class IndexManager {
   async rebuildIndexes(progressCallback) {
     await this.ensureDirs();
     this.titleIndex = {};
-    this.contentIndex = {};
+    this.contentIndex = Object.create(null);
     this.noteTokens = {};
     this.searchDocuments = {};
     this.searchPostings = {};

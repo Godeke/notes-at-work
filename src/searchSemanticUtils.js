@@ -18,7 +18,7 @@ const SEMANTIC_LOOKUP = SEMANTIC_GROUPS.reduce((acc, group) => {
     acc[term] = group.filter(candidate => candidate !== term);
   });
   return acc;
-}, {});
+}, Object.create(null));
 
 function stemSemanticTerm(term) {
   const value = String(term || '').toLowerCase();
