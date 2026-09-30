@@ -316,8 +316,8 @@ test('conflict recovery can reload the disk version without losing the newer fil
     if (window.__conflictModalOpen) {
       document.getElementById('conflictContinueBtn').click();
     }
-    document.getElementById('saveBtn').click();
   });
+  await page.keyboard.press('Control+S');
   await expect(page.locator('#conflictModal')).toBeVisible();
 
   await page.locator('#conflictReloadDiskBtn').click();
@@ -374,8 +374,8 @@ test('conflict recovery can keep local edits as a new note', async ({ page, crea
     if (window.__conflictModalOpen) {
       document.getElementById('conflictContinueBtn').click();
     }
-    document.getElementById('saveBtn').click();
   });
+  await page.keyboard.press('Control+S');
   await expect(page.locator('#conflictModal')).toBeVisible();
 
   await page.locator('#conflictKeepMineBtn').click();

@@ -4,8 +4,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-package-lock.json
-# Uncomment above if you don't want to lock dependencies; otherwise remove line
 
 # Logs
 *.log
