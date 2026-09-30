@@ -36,13 +36,13 @@
     "@lezer/highlight": "^1.2.3",
     "chokidar": "^4.0.3",
     "highlight.js": "^11.11.1",
-    "js-yaml": "^4.2.0",
-    "markdown-it": "^14.2.0",
+    "js-yaml": "^4.3.2",
+    "markdown-it": "^14.3.2",
     "mermaid": "^11.15.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
-    "electron": "^41.2.1",
+    "electron": "^41.10.7",
     "electron-builder": "^26.0.12",
     "fast-check": "^4.5.3",
     "jest": "^30.4.2",
@@ -51,7 +51,7 @@
   "overrides": {
     "dompurify": "^3.4.11",
     "form-data": "^4.0.6",
-    "js-yaml": "^4.2.0",
+    "js-yaml": "^4.3.2",
     "tar": "^7.5.16",
     "tmp": "^0.2.7"
   },
@@ -108,7 +108,7 @@
     }
   },
   "allowScripts": {
-    "electron@41.10.4": true,
+    "electron@41.10.7": true,
     "electron-winstaller@5.4.0": true,
     "unrs-resolver@1.12.2": true
   }
