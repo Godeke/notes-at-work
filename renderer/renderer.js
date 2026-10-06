@@ -456,6 +456,16 @@ window.addEventListener('DOMContentLoaded', () => {
   const TRACE_MODE = false;
   const MARKDOWN_REFERENCE_SECTIONS = [
     {
+      title: 'Navigation and Commands',
+      description: 'Use Navigate for Home, Incomplete Tasks, Search Notes (Ctrl+K), and the Command Palette (Ctrl+P). View controls the sidebar, word wrap, line numbers, and editor/preview panes.',
+      example: 'Navigate > Command Palette...\nView > Note Panes > Editor and Preview'
+    },
+    {
+      title: 'Collections and Note Recovery',
+      description: 'Collection creates, opens, and imports collections and starts or stops the localhost MCP server. Collection also moves notes between collections and restores Deleted Notes. Note > Note History restores earlier revisions. Help > Diagnostics inspects index health.',
+      example: 'Note > Note History\nCollection > Deleted Notes\nCollection > Start / Stop MCP Server'
+    },
+    {
       title: 'Basic Formatting',
       description: 'Common Markdown formatting supported in the editor and preview.',
       example: '# Heading 1\n## Heading 2\n\n**bold**\n*italic*\n~~strikethrough~~\n`inline code`'
@@ -4677,6 +4687,20 @@ window.addEventListener('DOMContentLoaded', () => {
   if (window.api && window.api.onMenuCommand) {
     window.api.onMenuCommand((command, payload) => {
       if (movingNote) return;
+      if (command === 'open-global-search') {
+        openGlobalSearchModal();
+        return;
+      }
+      if (command === 'open-command-palette') {
+        openCommandPaletteModal();
+        return;
+      }
+      // Reuse palette actions and their availability checks for menu additions.
+      if (['open-home-note', 'open-incomplete-tasks', 'toggle-mcp-server', 'toggle-wrap', 'toggle-line-numbers', 'toggle-sidebar'].includes(command)) {
+        const action = getCommandPaletteDefinitions().find(item => item.id === command);
+        if (action) Promise.resolve(action.run()).catch(error => log('Menu command failed: ' + error.message));
+        return;
+      }
       if (command === 'move-note') {
         moveCurrentNote(payload);
         return;
@@ -5569,10 +5593,10 @@ window.addEventListener('DOMContentLoaded', () => {
       },
       {
         id: 'open-markdown-reference',
-        title: 'Open Markdown Reference',
+        title: 'Open Manual',
         explanation: 'Command',
         snippet: 'Show Markdown syntax, features, commands, and keyboard shortcuts.',
-        keywords: ['markdown', 'syntax', 'reference', 'help', 'formatting', 'features', 'commands', 'shortcuts'],
+        keywords: ['manual', 'markdown', 'syntax', 'reference', 'help', 'formatting', 'features', 'commands', 'shortcuts'],
         run: () => openMarkdownReferenceModal()
       },
       {

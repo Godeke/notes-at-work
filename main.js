@@ -716,6 +716,10 @@ function createMenu() {
           click: importLogseqNotesDialog
         },
         {
+          label: 'Start / Stop MCP Server',
+          click: () => sendMenuCommand('toggle-mcp-server')
+        },
+        {
           label: 'Recent Collections',
           submenu: recentSubmenu
         },
@@ -841,8 +845,30 @@ function createMenu() {
       ]
     },
     {
+      label: 'Navigate',
+      submenu: [
+        { label: 'Home', click: () => sendMenuCommand('open-home-note') },
+        { label: 'Incomplete Tasks', click: () => sendMenuCommand('open-incomplete-tasks') },
+        { type: 'separator' },
+        { label: 'Search Notes...', accelerator: 'CmdOrCtrl+K', click: () => sendMenuCommand('open-global-search') },
+        { label: 'Command Palette...', accelerator: 'CmdOrCtrl+P', click: () => sendMenuCommand('open-command-palette') }
+      ]
+    },
+    {
       label: 'View',
       submenu: [
+        { label: 'Toggle Sidebar', click: () => sendMenuCommand('toggle-sidebar') },
+        { label: 'Toggle Word Wrap', click: () => sendMenuCommand('toggle-wrap') },
+        { label: 'Toggle Line Numbers', click: () => sendMenuCommand('toggle-line-numbers') },
+        {
+          label: 'Note Panes',
+          submenu: [
+            { label: 'Editor and Preview', type: 'radio', checked: paneMode === 'dual', click: () => setPaneMode('dual') },
+            { label: 'Editor Only', type: 'radio', checked: paneMode === 'source', click: () => setPaneMode('source') },
+            { label: 'Preview Only', type: 'radio', checked: paneMode === 'preview', click: () => setPaneMode('preview') }
+          ]
+        },
+        { type: 'separator' },
         { role: 'reload' },
         { role: 'forceReload' },
         { type: 'separator' },
@@ -894,7 +920,7 @@ function createMenu() {
         },
         { type: 'separator' },
         {
-          label: 'Markdown Help',
+          label: 'Manual',
           click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'open-markdown-reference')
         },
         {
