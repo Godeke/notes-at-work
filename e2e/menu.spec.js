@@ -12,7 +12,7 @@ async function clickMenu(electronApp, menu, label) {
 test('native menus expose navigation and the Manual', async ({ electronApp, page }) => {
   await clickMenu(electronApp, 'Help', 'Manual');
   await expect(page.locator('#markdownReferenceModal')).toBeVisible();
-  await expect(page.locator('#markdownReferenceModal h3')).toHaveText('Manual');
+  await expect(page.locator('#markdownReferenceModal .app-modal-title')).toHaveText('Manual');
   await page.locator('#markdownReferenceCloseBtn').click();
   await clickMenu(electronApp, 'Navigate', 'Search Notes...');
   await expect(page.locator('#searchModal')).toBeVisible();

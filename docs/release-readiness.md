@@ -1,8 +1,16 @@
 # Workflow release readiness
 
-The release objective is all twelve goals in `feature-roadmap.md`, preserving direct Markdown editing, responsive interaction, keyboard access, and source files. This audit covers the current working tree, not a committed release.
+The release objective is all twelve goals in `feature-roadmap.md`, preserving direct Markdown editing, responsive interaction, keyboard access, and source files. The 2.0 work is committed and merged with the upstream menu additions for release 2.0.1.
 
-## Evidence
+## 2.0.1 release verification
+
+- Unit regression: 56 suites / 342 tests passed.
+- Development Electron regression: 94 passed, one native-shortcut case skipped, and one overly broad Manual heading selector failed. The selector was narrowed to the dialog title; all three menu cases then passed against the packaged executable.
+- Packaged Electron verification: 20 passed / one native-shortcut case skipped, covering menus, export, PDF/image OCR and quick capture.
+- Windows x64 NSIS installer build succeeded with version 2.0.1.
+- Installer SHA-256: `056d30da32c386f7ceba011fd00d768eda6d3be50d143cd2bd30820b906ab76a`.
+
+## Earlier evidence
 
 - Complete development Electron regression: 92 cases passed together after the autosave, workspace, and scroll-test corrections.
 - Latest unit run: 56 suites / 342 tests passed, including aggregate attachment-restoration yielding.
@@ -31,4 +39,4 @@ The release objective is all twelve goals in `feature-roadmap.md`, preserving di
 
 Physical global-shortcut activation and return require an interactive Windows desktop. The opt-in test first checks registration and native foreground ownership. In this automated environment Electron reported focus, but the native foreground HWND differed and SetForegroundWindow returned false. An injected chord without that prerequisite is inconclusive.
 
-Run the Windows global-shortcut test with `NOTES_AT_WORK_TEST_NATIVE_KEYS=1` on a desktop where the test application can own foreground focus, or verify the configured shortcut manually from another app, save a capture, and confirm return focus. Do not mark the twelve-goal objective complete until this gate has direct evidence. The packaged executable is `dist/win-unpacked/NotesAtWork.exe`; no installer publication or commit has been performed.
+Run the Windows global-shortcut test with `NOTES_AT_WORK_TEST_NATIVE_KEYS=1` on a desktop where the test application can own foreground focus, or verify the configured shortcut manually from another app, save a capture, and confirm return focus. Do not mark the twelve-goal objective complete until this gate has direct evidence. The packaged executable is `dist/win-unpacked/NotesAtWork.exe`; the 2.0.1 installer is `dist/NotesAtWork Setup 2.0.1.exe`. The native keyboard gate remains unverified.
