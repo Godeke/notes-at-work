@@ -1,4 +1,5 @@
 const { analyzeQuery } = require('./searchQueryAnalyzer');
+const { parseSearchFilters, matchesSearchFilters } = require('./searchFilters');
 const SearchRanker = require('./searchRanker');
 const SearchSemanticRetriever = require('./searchSemanticRetriever');
 const { boundedLevenshtein } = require('./searchTextUtils');
@@ -22,18 +23,20 @@ class SearchManager {
   }
 
   async search(query) {
-    const analysis = analyzeQuery(query);
-    if (!analysis.raw) return { titleMatches: [], contentMatches: [], results: [] };
+    const parsed = parseSearchFilters(query);
+    const analysis = analyzeQuery(parsed.text);
+    if (!analysis.raw && !parsed.filters.length) return { titleMatches: [], contentMatches: [], results: [] };
 
-    const candidateInfo = this.getCandidateInfo(analysis);
+    const candidateInfo = analysis.raw ? this.getCandidateInfo(analysis)
+      : new Map(this.getSearchableNotePaths().map(notePath => [notePath, {}]));
     const results = Array.from(candidateInfo.entries())
       .map(([candidatePath, meta]) => {
         const document = this.findDocumentByPath(candidatePath);
-        if (!document) return null;
-        const ranking = this.ranker.scoreDocument(document, analysis, {
+        if (!document || !matchesSearchFilters(document, parsed.filters)) return null;
+        const ranking = analysis.raw ? this.ranker.scoreDocument(document, analysis, {
           ...meta,
           enrichment: this.findEnrichmentByPath(candidatePath)
-        });
+        }) : { score: 0, matchType: 'content', explanation: 'filter', matchedTerms: [] };
         if (!ranking) return null;
 
         return {
@@ -45,7 +48,7 @@ class SearchManager {
           noteType: document.noteType || 'mixed',
           usedEnrichment: !!ranking.usedEnrichment,
           enrichmentSource: this.getEnrichmentSource(ranking),
-          explanation: this.humanizeExplanation(ranking.explanation, ranking),
+          explanation: analysis.raw ? this.humanizeExplanation(ranking.explanation, ranking) : 'Search filters match',
           score: ranking.score,
           matchedTerms: ranking.matchedTerms
         };

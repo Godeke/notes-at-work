@@ -161,8 +161,16 @@ function extractCommandLines(content) {
 }
 
 function extractTaskEntries(content, lineRecords = buildLineRecords(content)) {
+  let fence = null;
   return lineRecords
     .map((lineRecord) => {
+      const marker = lineRecord.text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (marker) {
+        if (!fence) fence = { char: marker[1][0], length: marker[1].length };
+        else if (marker[1][0] === fence.char && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+        return null;
+      }
+      if (fence) return null;
       const match = lineRecord.text.match(TASK_PATTERN);
       if (!match) return null;
 
@@ -399,6 +407,9 @@ function buildSearchDocument({
     slug,
     path: relPath,
     title: title || slug,
+    filterSchemaVersion: 1,
+    createdAt: metadata.created_at || null,
+    updatedAt: metadata.updated_at || null,
     noteType,
     headings,
     headingEntries,

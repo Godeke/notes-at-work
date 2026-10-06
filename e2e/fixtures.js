@@ -104,18 +104,28 @@ const test = base.extend({
 
   electronApp: async ({ appContext }, use) => {
     const app = await electron.launch({
-      args: [path.join(__dirname, '..')],
+      ...(process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? { executablePath: process.env.NOTES_AT_WORK_TEST_EXECUTABLE } : {}),
+      args: process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? [] : [path.join(__dirname, '..')],
       env: {
         ...process.env,
         APPDATA: appContext.appDataRoot,
+        LOCALAPPDATA: appContext.appDataRoot,
         NOTES_AT_WORK_CONFIG_PATH: appContext.configPath,
-        NOTES_AT_WORK_AUTOSAVE_MS: '1500'
+        NOTES_AT_WORK_AUTOSAVE_MS: '1500',
+        NOTES_AT_WORK_CAPTURE_SHORTCUT: 'Control+Alt+Shift+F12'
       }
     });
 
     try {
       await use(app);
     } finally {
+      // Conflict tests intentionally retain unsaved buffers. Their disposable
+      // windows must not go through the production close-save gate at teardown.
+      if (app.process().exitCode === null) {
+        await app.evaluate(({ BrowserWindow }) => {
+          for (const window of BrowserWindow.getAllWindows()) window.destroy();
+        }).catch(() => {});
+      }
       await app.close();
     }
   },

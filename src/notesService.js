@@ -1,6 +1,8 @@
 const FileManager = require('./fileManager');
 const IndexManager = require('./indexManager');
 const SearchManager = require('./searchManager');
+const PdfAttachmentIndex = require('./pdfAttachmentIndex');
+const { parseSearchFilters, matchesSearchFilters } = require('./searchFilters');
 const { SearchEnrichmentManager } = require('./searchEnrichmentManager');
 const RevisionStore = require('./revisionStore');
 const SlugManager = require('./slugManager');
@@ -39,6 +41,7 @@ class NotesService {
       enable_search_enrichment: false,
       enable_search_semantics: false,
       search_enrichment_runner: null,
+      enable_pdf_search: false,
       deleted_note_retention_ms: DELETED_NOTE_RETENTION_MS
     }, settings);
 
@@ -74,6 +77,16 @@ class NotesService {
     });
     
     this.slugManager = new SlugManager(this.settings.notes_directory);
+    this.pdfAttachmentIndex = this.settings.enable_pdf_search ? new PdfAttachmentIndex({
+      collectionRoot: this.collectionRoot, attachmentsDirectory: this.settings.attachments_directory,
+      indexesDirectory: this.settings.indexes_directory
+    }) : null;
+  }
+
+  refreshPdfAttachments() {
+    if (!this.pdfAttachmentIndex) return Promise.resolve();
+    const notes = Object.values(this.indexManager.searchDocuments || {}).map(document => ({ path: document.path }));
+    return this.pdfAttachmentIndex.refresh(notes);
   }
 
   deriveCollectionRoot(notesDirectory) {
@@ -170,6 +183,11 @@ class NotesService {
       stat,
       this.indexManager.createContentHash(metadata.title || path.basename(filePath, '.md'), content)
     );
+    const document = this.indexManager.searchDocuments[path.basename(filePath, '.md')];
+    const indexedMetadata = document ? [document.tags || [], document.createdAt || null, document.updatedAt || null] : null;
+    const currentMetadata = [Array.isArray(metadata.tags) ? metadata.tags.map(String) : [],
+      metadata.created_at || null, metadata.updated_at || null];
+    const sameSearchMetadata = JSON.stringify(indexedMetadata) === JSON.stringify(currentMetadata);
 
     return {
       stat,
@@ -178,7 +196,7 @@ class NotesService {
       detailed,
       metadata,
       content,
-      skip: this.indexManager.sameContentHash(previous, detailed)
+      skip: this.indexManager.sameContentHash(previous, detailed) && sameSearchMetadata
     };
   }
 
@@ -322,6 +340,7 @@ class NotesService {
       console.warn('NOTES-SERVICE: Deleted note cleanup failed:', cleanupError.message);
     }
 
+    if (this.pdfAttachmentIndex) void this.refreshPdfAttachments().catch(error => console.warn('PDF indexing failed:', error.message));
     if (deferHealthCheck) {
       return {
         deferred: true,
@@ -1287,7 +1306,17 @@ class NotesService {
    * Search notes by query
    */
   async search(query) {
-    return this.searchManager.search(query);
+    const response = await this.searchManager.search(query);
+    if (!this.pdfAttachmentIndex) return response;
+    const parsed = parseSearchFilters(query);
+    const attachmentMatches = this.pdfAttachmentIndex.search(parsed.text).map(match => {
+      const parent = this.searchManager.findDocumentByPath(match.notePath);
+      if (!parent || !matchesSearchFilters(parent, parsed.filters)) return null;
+      return { path: parent.path, title: `${match.name}${match.kind === 'image' ? '' : ` — page ${match.page}`}`, snippet: match.snippet,
+        explanation: `${match.kind === 'image' ? 'Image' : 'PDF'} attachment in ${parent.title}${match.kind === 'image' ? '' : `, page ${match.page}`}${match.source === 'ocr' ? ' (OCR)' : ''}`, noteType: match.kind || 'pdf', matchType: 'attachment',
+        score: 0, matchedTerms: match.matchedTerms, attachment: { path: match.attachmentPath, page: match.page, name: match.name, source: match.source, confidence: match.confidence, kind: match.kind } };
+    }).filter(Boolean);
+    return { ...response, attachmentMatches, results: [...response.results, ...attachmentMatches] };
   }
 
   async importLogseqNotes(sourceRoot) {
@@ -1701,6 +1730,7 @@ class NotesService {
     
     const storedPath = await this.fileManager.saveAttachment(noteSlug, fileBuffer, fileName);
     const relPath = path.relative(this.collectionRoot, storedPath).replace(/\\/g, '/');
+    if (this.pdfAttachmentIndex && /\.(pdf|png|jpe?g|webp|bmp)$/i.test(fileName)) void this.refreshPdfAttachments().catch(error => console.warn('Attachment indexing failed:', error.message));
     const fileUrl = 'file:///' + storedPath.replace(/\\/g, '/').replace(/^([A-Za-z]):\//, (m, d) => d.toUpperCase() + ':/');
 
     return { path: relPath, fileUrl };

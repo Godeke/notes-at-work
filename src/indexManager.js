@@ -822,8 +822,10 @@ class IndexManager {
     const hasPostings = Object.keys(this.searchPostings || {}).length > 0;
     const hasChunks = Object.keys(this.searchChunks || {}).length > 0;
     const hasNotes = Object.keys(this.titleIndex || {}).length > 0;
+    const needsFilterUpgrade = Object.values(this.searchDocuments || {})
+      .some(document => document.filterSchemaVersion !== 1);
 
-    if (!hasNotes || (hasDocuments && hasPostings && hasChunks)) {
+    if (!hasNotes || (hasDocuments && hasPostings && hasChunks && !needsFilterUpgrade)) {
       return false;
     }
 

@@ -9,6 +9,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { syntaxHighlighting } from '@codemirror/language';
 import { classHighlighter } from '@lezer/highlight';
 import mermaid from '../node_modules/mermaid/dist/mermaid.esm.min.mjs';
+import { createSecondaryWorkspace } from './secondaryWorkspace.js';
 
 // Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
@@ -169,6 +170,153 @@ window.addEventListener('DOMContentLoaded', () => {
   const replaceAllBtn = document.getElementById('replaceAllBtn');
   const findCloseBtn = document.getElementById('findCloseBtn');
   const searchModal = document.getElementById('searchModal');
+  const savedSearchSelect = document.getElementById('savedSearchSelect');
+  const savedSearchForm = document.getElementById('savedSearchForm');
+  const savedSearchName = document.getElementById('savedSearchName');
+  const savedSearchQuery = document.getElementById('savedSearchQuery');
+  const savedSearchFeedback = document.getElementById('savedSearchFeedback');
+  const savedSearchStore = new window.SavedSearchStore(window.localStorage);
+  const workspaceStore = new window.WorkspaceStore(window.localStorage);
+  const webCaptureModal = document.getElementById('webCaptureModal');
+  const webCaptureForm = document.getElementById('webCaptureForm');
+  let webCaptureCollection = null;
+  let webCaptureBusy = false;
+  function showPdfIndexStatus() {
+    if (document.getElementById('pdfIndexStatus')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'pdfIndexStatus';
+    dialog.setAttribute('aria-label', 'Attachment Indexing Status');
+    dialog.style.cssText = 'width:min(700px,80vw);max-height:75vh;overflow:auto;padding:24px;color:var(--text-color, #222);';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Attachment Indexing Status';
+    const description = document.createElement('p');
+    description.textContent = 'PDF and image attachments are indexed in the background. Recognize scanned PDFs to search their visual text.';
+    const list = document.createElement('div');
+    list.id = 'pdfIndexStatusList';
+    list.setAttribute('aria-live', 'polite');
+    const retry = document.createElement('button');
+    retry.textContent = 'Retry Failed Attachments';
+    const recognize = document.createElement('button');
+    recognize.textContent = 'Recognize Scanned PDFs';
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    dialog.append(heading, description, list, recognize, retry, close);
+    let pending = false;
+    const refresh = async () => {
+      if (pending || !dialog.isConnected) return;
+      pending = true;
+      try {
+        const entries = await window.api.getPdfIndexStatus();
+        if (!dialog.isConnected) return;
+        list.replaceChildren();
+        if (!entries.length) list.textContent = 'No searchable PDF or image attachments in this collection.';
+        for (const entry of entries) {
+          const row = document.createElement('p');
+          const labels = { ready: 'Searchable', processing: 'Processing', 'needs-ocr': 'Needs OCR', 'no-text': 'No text recognized', error: 'Failed' };
+          const progress = entry.status === 'processing' && entry.progress;
+          const detail = progress ? (progress.page ? `, page ${progress.page} of ${progress.total}` : `, ${progress.stage} ${progress.percent}%`) : '';
+          row.textContent = `${entry.name} — ${labels[entry.status] || entry.status}${detail}${entry.error ? `: ${entry.error}` : ''}`;
+          const source = document.createElement('small');
+          source.textContent = ` (${entry.notePath})`;
+          row.append(source);
+          list.append(row);
+        }
+        retry.disabled = !entries.some(entry => entry.status === 'error');
+      } catch (error) { list.textContent = error.message; }
+      finally { pending = false; }
+    };
+    retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      try { await window.api.retryPdfIndexing(); await refresh(); }
+      catch (error) { list.textContent = error.message; }
+    });
+    recognize.addEventListener('click', async () => {
+      recognize.disabled = true;
+      try { await window.api.recognizePdfScans(); await refresh(); }
+      catch (error) { list.textContent = error.message; }
+      finally { recognize.disabled = false; }
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    document.body.append(dialog);
+    dialog.showModal();
+    const timer = setInterval(() => { void refresh(); }, 1000);
+    dialog.addEventListener('close', () => { clearInterval(timer); dialog.remove(); }, { once: true });
+    void refresh();
+  }
+
+  function showWebCapture() {
+    webCaptureCollection = currentCollectionKey;
+    document.getElementById('webCaptureStatus').textContent = '';
+    webCaptureModal.style.display = 'block';
+    document.getElementById('webCaptureTitle').focus();
+  }
+  document.getElementById('webCaptureCancel').addEventListener('click', () => {
+    if (!webCaptureBusy) webCaptureModal.style.display = 'none';
+  });
+  window.addEventListener('keydown', event => {
+    if (webCaptureModal.style.display !== 'block') return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!webCaptureBusy) webCaptureModal.style.display = 'none';
+    } else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      webCaptureForm.requestSubmit();
+    }
+    if (event.key === 'Escape' || event.ctrlKey || event.metaKey) event.stopPropagation();
+  }, true);
+  webCaptureForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (webCaptureBusy) return;
+    webCaptureBusy = true;
+    const status = document.getElementById('webCaptureStatus');
+    const controls = Array.from(webCaptureForm.querySelectorAll('input, textarea, button'));
+    controls.forEach(control => { control.disabled = true; });
+    try {
+      if (webCaptureCollection !== currentCollectionKey) throw new Error('Collection changed. Reopen capture in the intended collection; your excerpt is retained.');
+      if (!await persistDirtyEditorStateBeforeNavigation(null)) throw new Error('Resolve the open note save conflict first. Your excerpt is retained.');
+      const result = await window.api.captureWebExcerpt({ collection: webCaptureCollection,
+        title: document.getElementById('webCaptureTitle').value,
+        url: document.getElementById('webCaptureUrl').value,
+        content: document.getElementById('webCaptureContent').value });
+      webCaptureModal.style.display = 'none';
+      webCaptureForm.reset();
+      if (webCaptureCollection === currentCollectionKey) await loadNotes({ preferredPath: result.path, focusEditor: true });
+    } catch (error) { status.textContent = error.message; }
+    finally { webCaptureBusy = false; controls.forEach(control => { control.disabled = false; }); }
+  });
+  document.getElementById('webCaptureLoad').addEventListener('click', async () => {
+    if (webCaptureBusy) return;
+    webCaptureBusy = true;
+    const controls = Array.from(webCaptureForm.querySelectorAll('input, textarea, button'));
+    const status = document.getElementById('webCaptureStatus');
+    controls.forEach(control => { control.disabled = true; });
+    status.textContent = 'Loading page…';
+    try {
+      const page = await window.api.fetchWebPage(document.getElementById('webCaptureUrl').value);
+      const converted = window.webPageMarkdown(page.html, page.url, document);
+      document.getElementById('webCaptureContent').value = converted.content;
+      document.getElementById('webCaptureUrl').value = page.url;
+      const title = document.getElementById('webCaptureTitle');
+      if (!title.value.trim()) title.value = converted.title;
+      status.textContent = 'Page converted. Review and edit the Markdown before creating the note. Images remain source URLs.';
+    } catch (error) { status.textContent = error.message; }
+    finally { webCaptureBusy = false; controls.forEach(control => { control.disabled = false; }); }
+  });
+  let positionCollection = null;
+  const secondaryPositions = new window.WorkspaceStore(window.localStorage);
+  secondaryPositions.key = 'notesAtWork.secondaryPositions.v1';
+  const secondaryWorkspace = createSecondaryWorkspace({ getCollection: () => currentCollectionKey,
+    getPrimaryPath: () => currentPath, positions: secondaryPositions, report: message => log(message) });
+
+  function rememberEditorPosition() {
+    if (!currentPath || !positionCollection) return;
+    try { workspaceStore.save(positionCollection, currentPath, captureEditorSelectionState()); }
+    catch (error) { log(error.message); }
+  }
+  let editingSavedSearchId = null;
+  let savedSearchFormCollection = null;
+  let savedSearchFormRevision = 0;
   const globalSearchInput = document.getElementById('globalSearchInput');
   const globalSearchResults = document.getElementById('globalSearchResults');
   const commandPaletteModal = document.getElementById('commandPaletteModal');
@@ -268,6 +416,8 @@ window.addEventListener('DOMContentLoaded', () => {
   let globalSearchRequestId = 0;
   let commandPaletteItems = [];
   let commandPaletteActiveIndex = 0;
+  let commandPaletteMode = 'commands';
+  let templatePaletteNotes = [];
   let pendingMissingLinkCreations = new Set();
   let diagnosticsBusy = false;
   let noteHistoryItems = [];
@@ -776,14 +926,14 @@ window.addEventListener('DOMContentLoaded', () => {
       return { start: main.from, end: main.to };
     }
 
-    function setSelectionRange(start, end = start) {
+    function setSelectionRange(start, end = start, options = {}) {
       if (!codeMirrorView) return;
       const docLength = codeMirrorView.state.doc.length;
       const from = Math.max(0, Math.min(start, docLength));
       const to = Math.max(0, Math.min(end, docLength));
       codeMirrorView.dispatch({
         selection: { anchor: from, head: to },
-        scrollIntoView: true
+        scrollIntoView: options.scrollIntoView !== false
       });
     }
 
@@ -2156,10 +2306,19 @@ window.addEventListener('DOMContentLoaded', () => {
   function restoreEditorSelectionState(selectionState) {
     if (!selectionState) return;
     const maxOffset = editorEl.value.length;
-    editorEl.selectionStart = Math.min(selectionState.start, maxOffset);
-    editorEl.selectionEnd = Math.min(selectionState.end, maxOffset);
+    editorEl.setSelectionRange(Math.min(selectionState.start, maxOffset), Math.min(selectionState.end, maxOffset), { scrollIntoView: false });
     editorEl.scrollTop = selectionState.scrollTop;
     editorEl.scrollLeft = selectionState.scrollLeft;
+    const expectedPath = currentPath;
+    const expectedRevision = openRevision;
+    codeMirrorView.requestMeasure({
+      read: () => null,
+      write: () => {
+        if (currentPath !== expectedPath || openRevision !== expectedRevision) return;
+        editorEl.scrollTop = selectionState.scrollTop;
+        editorEl.scrollLeft = selectionState.scrollLeft;
+      }
+    });
   }
 
   function getLinkStatsForSlug(slug) {
@@ -2503,6 +2662,17 @@ window.addEventListener('DOMContentLoaded', () => {
       await openNote(createdPath, { revision, focusEditor: options.focusEditor === true });
     }
     return createdPath || null;
+  }
+
+  async function restoreWorkspaceSession() {
+    await loadNotes();
+    let session = null;
+    try { session = workspaceStore.get(currentCollectionKey); }
+    catch (error) { log(error.message); }
+    if (session && notesCache.some(note => note.path === session.path)) await openNote(session.path);
+    else await ensureHomeNoteOnStartup({ skipLoad: true });
+    await secondaryWorkspace.restore();
+    return currentPath;
   }
 
   const previewScheduler = createLatestRenderScheduler({
@@ -3008,6 +3178,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   async function openNote(relPath, options = {}){ // Load a note into editor
     if (movingNote) return null;
+    if (secondaryWorkspace.getPath() === relPath && !await secondaryWorkspace.close()) return null;
     const protectsCurrentBuffer =
       relPath === currentPath &&
       (dirty || saveConflictState) &&
@@ -3029,6 +3200,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     const revision = options.revision ?? beginStateRevision();
     const myOpenRevision = ++openRevision;
+    rememberEditorPosition();
     logNavigationState('openNote:start', {
       relPath,
       revision,
@@ -3062,6 +3234,7 @@ window.addEventListener('DOMContentLoaded', () => {
         setPaneMode('dual');
       }
       updateGlobalCurrentPath(relPath);
+      positionCollection = currentCollectionKey;
       currentVirtualNote = note.virtual || null;
       updateCurrentNoteFreshness(note.freshness || null);
       updateHistoryButtonState();
@@ -3093,15 +3266,26 @@ window.addEventListener('DOMContentLoaded', () => {
         refreshFindMatches();
       }
       const appliedJumpTarget = applyJumpTargetSelection(note.content, options.jumpTarget);
+      let restoredPosition = null;
       const searchOffset = appliedJumpTarget ? -1 : locateSearchOffset(note.content, options.searchQuery);
-      if (searchOffset >= 0) {
+      if (appliedJumpTarget) {
+        // Explicit navigation destinations take precedence over remembered positions.
+      } else if (searchOffset >= 0) {
         const selectionLength = String(options.searchQuery || '').trim().length || 0;
         editorEl.setSelectionRange(searchOffset, searchOffset + selectionLength);
         scrollEditorToOffset(searchOffset, { selectionEnd: searchOffset + selectionLength });
       } else if (preserveEditorSelection) {
+        restoredPosition = previousSelection;
         restoreEditorSelectionState(previousSelection);
       } else {
-        editorEl.setSelectionRange(0, 0);
+        let storedPosition = null;
+        try { storedPosition = workspaceStore.get(currentCollectionKey, relPath); }
+        catch (error) { log(error.message); }
+        if (storedPosition) {
+          restoredPosition = storedPosition.position;
+          restoreEditorSelectionState(storedPosition.position);
+        }
+        else editorEl.setSelectionRange(0, 0);
         syncPreviewToEditor();
       }
 
@@ -3112,14 +3296,24 @@ window.addEventListener('DOMContentLoaded', () => {
             editorEl.focus({ preventScroll: true });
             const selectionStart = editorEl.selectionStart;
             const selectionEnd = editorEl.selectionEnd;
-            editorEl.setSelectionRange(selectionStart, selectionEnd);
+            editorEl.setSelectionRange(selectionStart, selectionEnd, { scrollIntoView: false });
           }
         });
       }
       
       await refreshAttachments();
+      if (restoredPosition) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (!isActiveStateRevision(revision) || myOpenRevision !== openRevision) return;
+        scrollSyncState.pending = null;
+        scrollSyncState.suppressPreview = true;
+        restoreEditorSelectionState(restoredPosition);
+        requestAnimationFrame(() => { scrollSyncState.suppressPreview = false; });
+        syncPreviewToEditor();
+      }
       refreshBacklinksPanel();
       markNoteViewed(relPath);
+      rememberEditorPosition();
       logNavigationState('openNote:complete', {
         relPath,
         revision,
@@ -3594,7 +3788,64 @@ window.addEventListener('DOMContentLoaded', () => {
         <p>${escapeHtml(section.description)}</p>
         <pre><code>${escapeHtml(section.example)}</code></pre>
       </section>
-    `).join('');
+    `).join('') + renderFeatureReference();
+  }
+
+  function renderFeatureReference() {
+    const sections = [
+      ['Finding and organizing notes', [
+        ['Search Notes — Ctrl+K', 'Search the current collection, including indexed PDF pages and recognized image text. Select a result to open its note or attachment.'],
+        ['Search filters', 'Combine words with title:"Project Plan", tag:work, or task:incomplete. Tasks also accept complete, any, and none. Use created:YYYY-MM-DD or updated:YYYY-MM-DD for one day; created-after:, created-before:, updated-after:, and updated-before: set inclusive date limits. Filters can be combined.'],
+        ['Save, edit, and delete searches', 'In Search Notes, save a query with a name. Select it to run it again against the current collection; Edit changes its name or query, and Delete removes the saved search. Saved searches also appear as Open Search: commands.'],
+        ['Links and backlinks', 'Type [[ to choose a note link. Follow links in the preview; the backlinks bar lists notes that link to the current note.'],
+        ['Pin / Unpin note', 'Use the pin beside a sidebar note to keep it near the top of the list. Home and Incomplete Tasks are always pinned.'],
+        ['New Collection / Open Collection — Ctrl+O to open', 'Use the Collection menu to create or select a folder of Markdown notes. Recent Collections switches to a previously opened folder.'],
+        ['Move Note to Other Collection', 'Choose another known collection from the Collection menu to move the current note.'],
+        ['Import Logseq Notes', 'Choose a Logseq source using the Collection menu to import its notes into the current collection.'],
+        ['Drop Markdown File', 'Drop a Markdown file into the app, then choose Create Note, Create and Open, or insert its contents at the drop position in the current note.']
+      ]],
+      ['Writing and workspace', [
+        ['Rename / Delete / Save — Ctrl+S to save', 'Use the Note menu to rename or delete the current note, or save immediately. Editing also saves automatically; check the status beside the note title for pending edits or conflicts.'],
+        ['Undo / Redo / Cut / Copy / Paste / Select All', 'Use the Edit menu or standard keyboard shortcuts to edit plain Markdown.'],
+        ['Bold — Ctrl+B / Italic — Ctrl+I', 'Wrap selected text in Markdown emphasis markers.'],
+        ['Add Checkbox to Line — Ctrl+Shift+L', 'Add Markdown task syntax to the selected line. Checkboxes in the preview update the note.'],
+        ['Dual Pane / Source Only / Preview Only', 'Choose a View menu layout for Markdown source, rendered preview, or both.'],
+        ['Second-note workspace', 'Open Second Note replaces the preview with another Markdown editor. Each note has independent edits and autosave. Close the second editor to return to the preview; the workspace and editing positions are restored when reopening the app.'],
+        ['Templates and daily notes', 'Templates are ordinary notes named Template: Name. Insert Template expands {{title}}, {{date}}, and {{time}} at the caret. Open Today creates or reopens today’s note, using Template: Daily Note when available.'],
+        ['Zoom / Full Screen / Minimize / Close', 'Use the View and Window menus to adjust the app window and reading size.']
+      ]],
+      ['Capture, attachments, and sharing', [
+        ['Quick Capture — Ctrl+Shift+Space by default', 'While the app is running, open the capture window from another app. Write Markdown and save to Inbox or append to an existing note. Cancel keeps the draft for next time; saving returns to the previous app.'],
+        ['Attachments — Ctrl+Shift+A', 'Use Note > Attachments to add a file to the current note. The Attachments button lists its files for opening.'],
+        ['PDF and image search', 'Text PDFs and supported images are indexed locally in the background. Search results show matching PDF pages or image text; selecting one opens the attachment. Original files stay unchanged.'],
+        ['Recognize Scanned PDFs', 'Open Attachment Indexing Status and choose Recognize Scanned PDFs to process scanned PDF attachments. English text recognition runs locally; its accuracy depends on scan quality. Review progress, no-text results, and errors here, and retry failed processing.'],
+        ['Web capture review', 'Capture Web Excerpt lets you paste text and add its source title and URL. Capture Web Page can replace the excerpt with fetched page Markdown. Review and edit before creating a note; login-only and JavaScript-generated page content may be unavailable.'],
+        ['Copy and export', 'Copy Note commands include current unsaved text. Export Note as HTML or PDF saves a portable document with supported local raster images. Internal references are identified in the document; remote images and SVG assets are not bundled, and Mermaid diagrams remain source text.']
+      ]],
+      ['Recovery and app tools', [
+        ['Note History — Ctrl+Shift+H', 'Browse saved local revisions of the current note and restore a selected revision.'],
+        ['Deleted Notes — Ctrl+Shift+Backspace', 'Browse and restore recently deleted notes. Clean Up Old removes entries outside the 30-day retention period.'],
+        ['Diagnostics — Ctrl+R', 'Inspect collection and index health, check consistency, and rebuild indexes when needed.'],
+        ['Toggle Debug Log — Ctrl+D / Developer Tools', 'Use the Help menu to show troubleshooting information.'],
+        ['Start / Stop MCP Server', 'Enable or stop the local connection for an external AI client. Starting it shows the client configuration to copy.']
+      ]]
+    ];
+    const renderList = items => `<dl>${items.map(([title, summary]) =>
+      `<dt><strong>${escapeHtml(title)}</strong></dt><dd>${escapeHtml(summary)}</dd>`).join('')}</dl>`;
+    const commands = getCommandPaletteDefinitions({ includeUnavailable: true })
+      .filter(command => !command.id.startsWith('saved-search-'));
+    return `
+      <section class="markdown-reference-section" id="featureReference">
+        <h3>Features and commands</h3>
+        <p>Press Ctrl+P to open the command palette, type a command name, then press Enter. Use Up and Down to choose a result and Escape to close. Commands that need a note appear when an appropriate note is open. On macOS, use Cmd instead of Ctrl for app shortcuts.</p>
+      </section>
+      ${sections.map(([title, items]) => `<section class="markdown-reference-section"><h4>${escapeHtml(title)}</h4>${renderList(items)}</section>`).join('')}
+      <section class="markdown-reference-section" id="commandReference">
+        <h4>Command palette reference</h4>
+        <p>All built-in palette commands are listed here, including those that require an editable note. Named saved searches add their own Open Search: commands.</p>
+        ${renderList(commands.map(command => [command.title + (command.shortcut ? ` — ${command.shortcut}` : ''), command.snippet]))}
+      </section>
+    `;
   }
 
   function closeMarkdownReferenceModal() {
@@ -4096,6 +4347,8 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   window.__flushDirtyEditorBeforeClose = async () => {
+    rememberEditorPosition();
+    if (!(await secondaryWorkspace.flush()).ok) return { ok: false };
     if (!dirty || !currentPath || (currentVirtualNote && currentVirtualNote.editable === false)) {
       clearPendingAutosaveTimer();
       return { ok: true, skipped: true };
@@ -4410,12 +4663,15 @@ window.addEventListener('DOMContentLoaded', () => {
   renameBtn.disabled = true;
   deleteBtn.disabled = true;
   if (window.api) { 
-    updateCollectionDisplay();
-    ensureHomeNoteOnStartup();
+    void (async () => {
+      await updateCollectionDisplay();
+      await restoreWorkspaceSession();
+    })();
     log('Ready'); 
   } else { 
     log('window.api missing'); 
   }
+  window.addEventListener('beforeunload', rememberEditorPosition);
 
   // Listen for menu commands from main process
   if (window.api && window.api.onMenuCommand) {
@@ -4434,7 +4690,8 @@ window.addEventListener('DOMContentLoaded', () => {
         return;
       }
       if (command === 'save-note') {
-        saveBtn.click();
+        if (secondaryWorkspace.isFocused()) void secondaryWorkspace.flush();
+        else saveBtn.click();
         return;
       }
       if (command === 'new-note') {
@@ -4501,6 +4758,7 @@ window.addEventListener('DOMContentLoaded', () => {
       loadNotes({ refreshOpenNote: true });
       updateCollectionDisplay();
       log('Indexes rebuilt from menu');
+      if (isGlobalSearchModalOpen()) void runGlobalSearch({ background: true });
     });
   }
 
@@ -4525,6 +4783,9 @@ window.addEventListener('DOMContentLoaded', () => {
   // Listen for collection changes
   if (window.api && window.api.onCollectionChanged) {
     window.api.onCollectionChanged(async (data) => {
+      rememberEditorPosition();
+      await secondaryWorkspace.close({ switching: true });
+      closeGlobalSearchModal();
       log(`Collection changed to: ${data.collection}`);
       if (data.validation && data.validation.message) {
         log(`Collection info: ${data.validation.message}`);
@@ -4538,7 +4799,7 @@ window.addEventListener('DOMContentLoaded', () => {
       await updateCollectionDisplay();
       
       // Show collection information after loading, so opening Home does not clear it.
-      const loadedPath = await ensureHomeNoteOnStartup();
+      const loadedPath = await restoreWorkspaceSession();
       if (loadedPath && !dirty && !saveConflictState) {
         setAutosaveStatus(data.validation && !data.validation.isEmpty && data.validation.message
           ? data.validation.message
@@ -4551,7 +4812,12 @@ window.addEventListener('DOMContentLoaded', () => {
   if (window.api && window.api.onNotesStateChanged) {
     window.api.onNotesStateChanged(async (data) => {
       const reason = data && data.reason ? data.reason : 'unknown';
+      if (reason === 'search-index-updated') {
+        if (isGlobalSearchModalOpen()) void runGlobalSearch({ background: true });
+        return;
+      }
       const relPath = data && data.relPath ? data.relPath : null;
+      void secondaryWorkspace.refresh(relPath);
       const isCurrentNoteExternalUpdate =
         reason === 'note-updated' &&
         relPath &&
@@ -4601,6 +4867,7 @@ window.addEventListener('DOMContentLoaded', () => {
         shouldRefreshOpenNote,
         refreshRevision: refreshRevision ?? null
       });
+      if (isGlobalSearchModalOpen()) void runGlobalSearch({ background: true });
     });
   }
 
@@ -4633,7 +4900,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
     beginStateRevision();
-    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; setAutosaveStatus('Editing...', { allowConflictOverride: true }); renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   function applyLinePrefix(prefix){
@@ -4651,7 +4918,7 @@ window.addEventListener('DOMContentLoaded', () => {
       editorEl.selectionStart = editorEl.selectionEnd = start + prefix.length;
     }
     beginStateRevision();
-    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; setAutosaveStatus('Editing...', { allowConflictOverride: true }); renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
 
   function adjustSelectedLineIndent(outdent = false){
@@ -4721,7 +4988,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     beginStateRevision();
-    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; setAutosaveStatus('Editing...', { allowConflictOverride: true }); renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
     return true;
   }
 
@@ -4743,7 +5010,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const caret = start + insert.length;
     editorEl.selectionStart = editorEl.selectionEnd = caret;
     beginStateRevision();
-    updateGlobalDirty(true); saveBtn.disabled=false; renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
+    updateGlobalDirty(true); saveBtn.disabled=false; setAutosaveStatus('Editing...', { allowConflictOverride: true }); renderPreview(); scheduleAutosave(); // async but no await needed for immediate UI
   }
   function doImage(){
     if(editorEl.disabled) return;
@@ -5158,13 +5425,14 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function isCommandSurfaceOpen() {
-    return isGlobalSearchModalOpen() || isCommandPaletteModalOpen();
+    return isGlobalSearchModalOpen() || isCommandPaletteModalOpen() || webCaptureModal.style.display === 'block';
   }
 
   function createPaletteNoteItem(note, options = {}) {
     if (!note || !note.path) return null;
     return {
       kind: 'note',
+      attachment: note.attachment || null,
       path: note.path,
       title: note.title || (note.metadata && note.metadata.title) || getCurrentSlug(note.path) || note.path,
       explanation: options.explanation || note.explanation || note.path || 'Note',
@@ -5178,14 +5446,47 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
-  function getCommandPaletteDefinitions() {
+  function getCommandPaletteDefinitions(options = {}) {
     const editorAvailable = Boolean(currentPath && !editorEl.disabled);
     const historyAvailable = isHistoryAvailableForCurrentNote();
     const sidebarCollapsed = isSidebarCollapsed();
     const wrapEnabled = isEditorWrapEnabled();
     const lineNumbersEnabled = isEditorLineNumbersEnabled();
 
+    let savedCommands = [];
+    try {
+      savedCommands = savedSearchStore.list(currentCollectionKey).map(entry => ({
+        id: `saved-search-${entry.id}`,
+        title: `Open Search: ${entry.name}`,
+        explanation: 'Saved search',
+        snippet: entry.query,
+        keywords: ['saved', 'search', entry.name, entry.query],
+        run: () => {
+          if (entry.collection !== currentCollectionKey) return;
+          openGlobalSearchModal();
+          savedSearchSelect.value = entry.id;
+          globalSearchInput.value = entry.query;
+          updateSavedSearchButtons();
+          void runGlobalSearch();
+        }
+      }));
+    } catch (error) { log(error.message); }
     return [
+      ...savedCommands,
+      { id: 'pdf-index-status', title: 'Attachment Indexing Status', explanation: 'Command',
+        snippet: 'Review attachment search processing, errors, and retry failed PDFs.', keywords: ['pdf', 'attachment', 'index', 'status', 'retry'],
+        run: () => showPdfIndexStatus() },
+      { id: 'capture-web-excerpt', title: 'Capture Web Excerpt', explanation: 'Command',
+        snippet: 'Create a Markdown note with source title, URL, and capture time.', keywords: ['web', 'clip', 'excerpt', 'capture'],
+        run: () => showWebCapture() },
+      { id: 'capture-web-page', title: 'Capture Web Page', explanation: 'Command',
+        snippet: 'Load a web page as editable Markdown, review it, then create a note.', keywords: ['web', 'page', 'clip', 'capture'],
+        run: () => { showWebCapture(); document.getElementById('webCaptureUrl').focus(); } },
+      {
+        id: 'open-second-note', title: 'Open Second Note', explanation: 'Command',
+        snippet: 'Edit another Markdown note beside the current note.', keywords: ['split', 'workspace', 'second', 'note'],
+        run: () => secondaryWorkspace.show()
+      },
       {
         id: 'new-note',
         title: 'New Note',
@@ -5194,6 +5495,14 @@ window.addEventListener('DOMContentLoaded', () => {
         keywords: ['new', 'create', 'note'],
         shortcut: 'Ctrl+N',
         run: () => showNewNoteModal()
+      },
+      {
+        id: 'quick-capture',
+        title: 'Quick Capture',
+        explanation: 'Command',
+        snippet: 'Capture Markdown to Inbox or append to a note, then return to your previous app.',
+        keywords: ['quick', 'capture', 'inbox', 'append'],
+        run: () => window.api.openQuickCapture()
       },
       {
         id: 'open-home-note',
@@ -5212,6 +5521,45 @@ window.addEventListener('DOMContentLoaded', () => {
         run: () => openNote('__virtual__/incomplete-tasks.md', { focusEditor: true })
       },
       {
+        id: 'open-daily-note',
+        title: 'Open Today',
+        explanation: 'Command',
+        snippet: 'Create or reopen today’s note. Optionally uses Template: Daily Note.',
+        keywords: ['daily', 'today', 'journal'],
+        run: async () => {
+          const collection = currentCollectionKey;
+          if (!await persistDirtyEditorStateBeforeNavigation(null)) return;
+          if (collection !== currentCollectionKey) return;
+          const result = await window.api.openDailyNote();
+          if (collection !== currentCollectionKey) return;
+          await loadNotes({ preferredPath: result.path, focusEditor: true });
+        }
+      },
+      {
+        id: 'insert-timestamp',
+        title: 'Insert Timestamp',
+        explanation: 'Command',
+        snippet: 'Insert the local date and time at the caret.',
+        keywords: ['date', 'time', 'timestamp'],
+        when: () => editorAvailable,
+        run: () => {
+          const start = editorEl.selectionStart;
+          const text = window.NoteTemplates.expandTemplate('{{date}} {{time}}', '');
+          codeMirrorView.dispatch({
+            changes: { from: start, to: editorEl.selectionEnd, insert: text },
+            selection: { anchor: start + text.length },
+            scrollIntoView: true
+          });
+          beginStateRevision();
+          updateGlobalDirty(true);
+          saveBtn.disabled = false;
+          renderPreview();
+          scheduleAutosave();
+          if (paneMode === 'preview') setPaneMode('source');
+          editorEl.focus({ preventScroll: true });
+        }
+      },
+      {
         id: 'open-diagnostics',
         title: 'Open Diagnostics',
         explanation: 'Command',
@@ -5223,8 +5571,8 @@ window.addEventListener('DOMContentLoaded', () => {
         id: 'open-markdown-reference',
         title: 'Open Markdown Reference',
         explanation: 'Command',
-        snippet: 'Show the app-specific Markdown syntax reference.',
-        keywords: ['markdown', 'syntax', 'reference', 'help', 'formatting'],
+        snippet: 'Show Markdown syntax, features, commands, and keyboard shortcuts.',
+        keywords: ['markdown', 'syntax', 'reference', 'help', 'formatting', 'features', 'commands', 'shortcuts'],
         run: () => openMarkdownReferenceModal()
       },
       {
@@ -5263,6 +5611,82 @@ window.addEventListener('DOMContentLoaded', () => {
         shortcut: 'Ctrl+F',
         when: () => editorAvailable,
         run: () => openFindBar('find')
+      },
+      {
+        id: 'copy-note-markdown',
+        title: 'Copy Note as Markdown',
+        explanation: 'Command',
+        snippet: 'Copy the full current Markdown body, including unsaved edits.',
+        keywords: ['copy', 'markdown', 'share', 'clipboard'],
+        when: () => Boolean(currentPath),
+        run: async () => {
+          await window.api.copyText(editorEl.value);
+          setAutosaveStatus('Markdown copied');
+        }
+      },
+      ...['html', 'pdf'].map(format => ({
+        id: `export-note-${format}`, title: `Export Note as ${format.toUpperCase()}`, explanation: 'Command',
+        snippet: 'Export the current Markdown, including unsaved edits, to a portable document.',
+        keywords: ['export', 'share', 'document', format], when: () => Boolean(currentPath),
+        run: async () => {
+          try {
+            const result = await window.api.exportNote({ format, path: currentPath, collection: currentCollectionKey,
+              title: noteTitleEl.textContent, content: editorEl.value });
+            if (!result.canceled) setAutosaveStatus(result.warnings.length ? `Exported with ${result.warnings.length} detail(s); see the document footer.` : 'Note exported');
+          } catch (error) { setAutosaveStatus(`Export failed: ${error.message}`); }
+        }
+      })),
+      {
+        id: 'copy-note-formatted',
+        title: 'Copy Note as Formatted Text',
+        explanation: 'Command',
+        snippet: 'Copy headings, lists, tables, and code for pasting into documents or email.',
+        keywords: ['copy', 'formatted', 'rich', 'share', 'clipboard'],
+        when: () => Boolean(currentPath),
+        run: async () => {
+          await window.api.copyFormattedNote(editorEl.value);
+          setAutosaveStatus('Formatted note copied');
+        }
+      },
+      {
+        id: 'jump-to-heading',
+        title: 'Jump to Heading',
+        explanation: 'Command',
+        snippet: 'Filter headings and jump to a section in the current note.',
+        keywords: ['heading', 'outline', 'section', 'jump'],
+        when: () => editorAvailable,
+        run: () => openCommandPaletteModal('headings')
+      },
+      {
+        id: 'insert-template',
+        title: 'Insert Template',
+        explanation: 'Command',
+        snippet: 'Insert a Template: note with title, date, and time variables.',
+        keywords: ['template', 'insert', 'snippet'],
+        when: () => editorAvailable,
+        run: async () => {
+          const sourcePath = currentPath;
+          const sourceCollection = currentCollectionKey;
+          const response = await window.api.listNotes();
+          const notes = Array.isArray(response) ? response : (response.notes || []);
+          if (sourcePath !== currentPath || sourceCollection !== currentCollectionKey) return;
+          templatePaletteNotes = notes.filter(note => window.NoteTemplates.templateName(note.title) !== null);
+          openCommandPaletteModal('templates');
+        }
+      },
+      {
+        id: 'save-note-as-template',
+        title: 'Save Note as Template',
+        explanation: 'Command',
+        snippet: 'Create an editable Template: note from the current Markdown, preserving variables.',
+        keywords: ['template', 'save', 'create', 'snippet'],
+        when: () => editorAvailable,
+        run: async () => {
+          const title = noteTitleEl.textContent.trim();
+          const name = window.NoteTemplates.templateName(title) || title;
+          await window.api.createNote(`Template: ${name}`, editorEl.value);
+          setAutosaveStatus('Template saved. Use Insert Template to reuse it.');
+        }
       },
       {
         id: 'replace-in-note',
@@ -5329,7 +5753,7 @@ window.addEventListener('DOMContentLoaded', () => {
           }
         }
       }
-    ].filter(command => !command.when || command.when());
+    ].filter(command => options.includeUnavailable || !command.when || command.when());
   }
 
   function scoreCommandPaletteMatch(command, normalizedQuery, terms) {
@@ -5438,6 +5862,61 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   function buildCommandPaletteSections(query = '') {
+    if (commandPaletteMode === 'templates') {
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const items = templatePaletteNotes
+        .filter(note => terms.every(term => note.title.toLowerCase().includes(term)))
+        .map(note => ({
+          kind: 'command',
+          title: window.NoteTemplates.templateName(note.title) || note.title,
+          explanation: 'Template',
+          snippet: note.path,
+          matchedTerms: terms,
+          execute: async () => {
+            const sourcePath = currentPath;
+            const sourceCollection = currentCollectionKey;
+            const contentBefore = editorEl.value;
+            const start = editorEl.selectionStart;
+            const end = editorEl.selectionEnd;
+            const template = await window.api.readNote(note.path);
+            if (sourcePath !== currentPath || sourceCollection !== currentCollectionKey || contentBefore !== editorEl.value) {
+              throw new Error('The note changed while loading the template. Please try again.');
+            }
+            const text = window.NoteTemplates.expandTemplate(template.content, noteTitleEl.textContent.trim());
+            codeMirrorView.dispatch({
+              changes: { from: start, to: end, insert: text },
+              selection: { anchor: start + text.length },
+              scrollIntoView: true
+            });
+            beginStateRevision();
+            updateGlobalDirty(true);
+            saveBtn.disabled = false;
+            renderPreview();
+            scheduleAutosave();
+            if (paneMode === 'preview') setPaneMode('source');
+            editorEl.focus({ preventScroll: true });
+          }
+        }));
+      return items.length ? [{ label: 'Markdown templates', items }] : [];
+    }
+    if (commandPaletteMode === 'headings') {
+      const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const items = window.NoteHeadings.extractHeadings(editorEl.value, mdInstance)
+        .filter(heading => terms.every(term => heading.title.toLowerCase().includes(term)))
+        .map(heading => ({
+          kind: 'command',
+          title: heading.title,
+          explanation: `Heading ${heading.level}`,
+          snippet: `Line ${heading.line}`,
+          matchedTerms: terms,
+          execute: () => {
+            if (paneMode === 'preview') setPaneMode('source');
+            applyJumpTargetSelection(editorEl.value, { start: heading.start, end: heading.start });
+            editorEl.focus({ preventScroll: true });
+          }
+        }));
+      return items.length ? [{ label: 'Headings in this note', items }] : [];
+    }
     const commandItems = buildCommandPaletteCommandItems(query);
     return commandItems.length
       ? [{ label: query ? 'Commands' : 'Available Commands', items: commandItems }]
@@ -5539,6 +6018,7 @@ window.addEventListener('DOMContentLoaded', () => {
     closeCommandPaletteModal();
     if (!searchModal) return;
     searchModal.style.display = 'block';
+    refreshSavedSearchOptions();
     void runGlobalSearch();
     requestAnimationFrame(() => {
       globalSearchInput.focus();
@@ -5549,6 +6029,10 @@ window.addEventListener('DOMContentLoaded', () => {
   function closeGlobalSearchModal() {
     if (!searchModal) return;
     searchModal.style.display = 'none';
+    savedSearchForm.hidden = true;
+    savedSearchFormRevision += 1;
+    savedSearchSelect.value = '';
+    savedSearchFeedback.textContent = '';
     globalSearchInput.value = '';
     globalSearchItems = [];
     globalSearchActiveIndex = 0;
@@ -5557,6 +6041,101 @@ window.addEventListener('DOMContentLoaded', () => {
       emptyMessage: 'Type to search notes, or browse recent notes.'
     });
   }
+
+  function updateSavedSearchButtons() {
+    const selected = Boolean(savedSearchSelect.value);
+    document.getElementById('editSearchBtn').disabled = !selected;
+    document.getElementById('deleteSearchBtn').disabled = !selected;
+  }
+
+  function refreshSavedSearchOptions(selectedId = savedSearchSelect.value) {
+    savedSearchSelect.replaceChildren(new Option('Saved searches…', ''));
+    try {
+      for (const entry of savedSearchStore.list(currentCollectionKey)) {
+        savedSearchSelect.add(new Option(entry.name, entry.id));
+      }
+      savedSearchSelect.value = selectedId;
+      updateSavedSearchButtons();
+    } catch (error) {
+      savedSearchFeedback.textContent = error.message;
+      updateSavedSearchButtons();
+    }
+  }
+
+  function showSavedSearchForm(edit = false) {
+    savedSearchFormRevision += 1;
+    try {
+      const entry = edit ? savedSearchStore.list(currentCollectionKey).find(item => item.id === savedSearchSelect.value) : null;
+      editingSavedSearchId = entry ? entry.id : null;
+      savedSearchFormCollection = currentCollectionKey;
+      savedSearchName.value = entry ? entry.name : '';
+      savedSearchQuery.value = entry ? entry.query : globalSearchInput.value;
+      savedSearchFeedback.textContent = '';
+      savedSearchForm.hidden = false;
+      savedSearchName.focus();
+    } catch (error) { savedSearchFeedback.textContent = error.message; }
+  }
+
+  savedSearchSelect.addEventListener('change', () => {
+    savedSearchForm.hidden = true;
+    updateSavedSearchButtons();
+    try {
+      const entry = savedSearchStore.list(currentCollectionKey).find(item => item.id === savedSearchSelect.value);
+      if (!entry) return;
+      globalSearchInput.value = entry.query;
+      void runGlobalSearch();
+      globalSearchInput.focus();
+    } catch (error) { savedSearchFeedback.textContent = error.message; }
+  });
+  document.getElementById('saveSearchBtn').addEventListener('click', () => showSavedSearchForm());
+  document.getElementById('editSearchBtn').addEventListener('click', () => showSavedSearchForm(true));
+  document.getElementById('cancelSaveSearchBtn').addEventListener('click', () => {
+    savedSearchFormRevision += 1;
+    savedSearchForm.hidden = true;
+    globalSearchInput.focus();
+  });
+  document.getElementById('deleteSearchBtn').addEventListener('click', () => {
+    try {
+      savedSearchStore.remove(currentCollectionKey, savedSearchSelect.value);
+      savedSearchForm.hidden = true;
+      refreshSavedSearchOptions('');
+      savedSearchFeedback.textContent = 'Saved search deleted. Current results remain available.';
+      globalSearchInput.focus();
+    } catch (error) { savedSearchFeedback.textContent = error.message; }
+  });
+  savedSearchForm.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      savedSearchFormRevision += 1;
+      event.preventDefault();
+      event.stopPropagation();
+      savedSearchForm.hidden = true;
+      globalSearchInput.focus();
+    }
+  });
+  savedSearchForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const collection = savedSearchFormCollection;
+    const revision = savedSearchFormRevision;
+    const id = editingSavedSearchId;
+    const name = savedSearchName.value;
+    const query = savedSearchQuery.value.trim();
+    const submit = document.getElementById('confirmSaveSearchBtn');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      // Validate filter syntax through the authoritative search implementation.
+      await window.api.search(query);
+      if (collection !== currentCollectionKey || savedSearchForm.hidden || revision !== savedSearchFormRevision) return;
+      const entry = savedSearchStore.save(collection, { id, name, query });
+      savedSearchForm.hidden = true;
+      refreshSavedSearchOptions(entry.id);
+      globalSearchInput.value = entry.query;
+      savedSearchFeedback.textContent = 'Saved search stored';
+      void runGlobalSearch();
+      globalSearchInput.focus();
+    } catch (error) { savedSearchFeedback.textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
 
   function renderGlobalSearchResults(sections, state = {}) {
     renderSearchLikeResults(globalSearchResults, sections, state, {
@@ -5580,7 +6159,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  async function runGlobalSearch() {
+  async function runGlobalSearch(options = {}) {
     const query = globalSearchInput.value.trim();
     const requestId = ++globalSearchRequestId;
 
@@ -5591,7 +6170,9 @@ window.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    renderGlobalSearchResults([], { loading: true, loadingMessage: 'Searching notes...' });
+    if (!options.background) {
+      renderGlobalSearchResults([], { loading: true, loadingMessage: 'Searching notes...' });
+    }
     try {
       const response = await window.api.search(query);
       if (requestId !== globalSearchRequestId) return;
@@ -5602,7 +6183,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (requestId !== globalSearchRequestId) return;
       log('global search error: ' + error.message);
       renderGlobalSearchResults(buildSearchResultSections([]), {
-        emptyMessage: 'Search failed.'
+        emptyMessage: error.message || 'Search failed.'
       });
     }
   }
@@ -5612,6 +6193,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const query = globalSearchInput.value.trim();
     const persisted = await persistDirtyEditorStateBeforeSearchNavigation();
     if (!persisted) return;
+    if (item.attachment) {
+      await window.api.openPdfAttachment(item.attachment.path, item.attachment.page);
+      closeGlobalSearchModal();
+      return;
+    }
     closeGlobalSearchModal();
     const revision = beginStateRevision();
     await loadNotes({
@@ -5631,13 +6217,18 @@ window.addEventListener('DOMContentLoaded', () => {
     await activateGlobalSearchResult(item);
   }
 
-  function openCommandPaletteModal() {
+  function openCommandPaletteModal(mode = 'commands') {
     closeGlobalSearchModal();
     if (!commandPaletteModal) return;
+    commandPaletteMode = mode;
+    commandPaletteInput.placeholder = mode === 'headings' ? 'Find a heading…'
+      : mode === 'templates' ? 'Find a template…' : 'Type to filter commands…';
     commandPaletteModal.style.display = 'block';
     commandPaletteActiveIndex = 0;
     renderCommandPaletteResults(buildCommandPaletteSections(''), {
-      emptyMessage: 'No commands available.'
+      emptyMessage: mode === 'headings' ? 'This note has no headings.'
+        : mode === 'templates' ? 'No templates. Save Note as Template or create a note titled Template: Name.'
+          : 'No commands available.'
     });
     requestAnimationFrame(() => {
       commandPaletteInput.focus();
@@ -5648,6 +6239,7 @@ window.addEventListener('DOMContentLoaded', () => {
   function closeCommandPaletteModal() {
     if (!commandPaletteModal) return;
     commandPaletteModal.style.display = 'none';
+    commandPaletteMode = 'commands';
     commandPaletteInput.value = '';
     commandPaletteItems = [];
     commandPaletteActiveIndex = 0;
@@ -5682,7 +6274,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const query = String(commandPaletteInput && commandPaletteInput.value || '').trim();
     commandPaletteActiveIndex = 0;
     renderCommandPaletteResults(buildCommandPaletteSections(query), {
-      emptyMessage: query ? 'No commands match.' : 'No commands available.'
+      emptyMessage: commandPaletteMode === 'headings'
+        ? (query ? 'No headings match.' : 'This note has no headings.')
+        : commandPaletteMode === 'templates'
+          ? (query ? 'No templates match.' : 'No templates. Save Note as Template or create a note titled Template: Name.')
+          : (query ? 'No commands match.' : 'No commands available.')
     });
   }
 
@@ -5690,7 +6286,12 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!item) return;
     closeCommandPaletteModal();
     if (typeof item.execute === 'function') {
-      await item.execute();
+      try {
+        await item.execute();
+      } catch (error) {
+        log('Command failed: ' + error.message);
+        setAutosaveStatus(error.message);
+      }
     }
   }
 
@@ -7174,7 +7775,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (lowerKey === 's' || code === 'KeyS') {
       e.preventDefault();
       e.stopPropagation();
-      saveBtn.click();
+      if (secondaryWorkspace.isFocused()) void secondaryWorkspace.flush();
+      else saveBtn.click();
       return;
     }
     if (lowerKey === 'n' || code === 'KeyN') {

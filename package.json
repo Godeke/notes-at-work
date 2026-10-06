@@ -1,6 +1,6 @@
 {
   "name": "notes-at-work",
-  "version": "1.10.0",
+  "version": "2.0.0",
   "description": "Local-first markdown note app core modules",
   "main": "main.js",
   "scripts": {
@@ -34,11 +34,15 @@
     "@codemirror/state": "^6.6.0",
     "@codemirror/view": "^6.41.0",
     "@lezer/highlight": "^1.2.3",
+    "@napi-rs/canvas": "^1.0.10",
+    "@tesseract.js-data/eng": "^1.0.0",
     "chokidar": "^4.0.3",
     "highlight.js": "^11.11.1",
     "js-yaml": "^4.3.2",
     "markdown-it": "^14.3.2",
-    "mermaid": "^11.15.0"
+    "mermaid": "^11.15.0",
+    "pdfjs-dist": "^6.3.289",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",

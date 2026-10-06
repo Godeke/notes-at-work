@@ -1,9 +1,15 @@
-const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut } = require('electron');
 const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeFileSecurity');
 const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
 const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
 const path = require('path');
 const NotesService = require('./src/notesService');
+const { openDailyNote } = require('./src/dailyNoteManager');
+const { buildNoteClipboard } = require('./src/noteClipboard');
+const { buildNoteExport } = require('./src/noteExport');
+const { buildWebCapture, fetchWebPage } = require('./src/webCapture');
+const { saveCapture } = require('./src/quickCapture');
+const { getForegroundWindow, restoreForegroundWindow } = require('./src/foregroundWindow');
 const ConfigManager = require('./src/configManager');
 const { moveNoteToCollection } = require('./src/noteCollectionMover');
 const { AutosaveWorkerRunner } = require('./src/autosaveWorkerRunner');
@@ -14,6 +20,14 @@ const hljs = require('highlight.js/lib/common');
 const fs = require('fs');
 
 let win;
+let captureWindow;
+let captureService;
+let captureOpening = null;
+let captureSaving = false;
+let capturePreviousWindow = null;
+let capturePreviousHandle = null;
+let captureShortcutRegistered = false;
+const captureShortcut = process.env.NOTES_AT_WORK_CAPTURE_SHORTCUT || 'CommandOrControl+Shift+Space';
 let paneMode = 'dual';
 const ipcMain = {
   on(channel, handler) {
@@ -148,6 +162,65 @@ ipcMain.handle('highlight-code-batch', async (event, blocks) => {
 ipcMain.handle('copy-text', async (event, text) => {
   clipboard.writeText(String(text || ''));
   return true;
+});
+
+ipcMain.handle('copy-formatted-note', async (event, markdown) => {
+  clipboard.write(buildNoteClipboard(markdown));
+  return true;
+});
+
+ipcMain.handle('capture-web-excerpt', async (event, payload) => {
+  const service = notesService;
+  if (!payload || payload.collection !== service.collectionRoot) throw new Error('Collection changed. Reopen web capture in the intended collection.');
+  const capture = buildWebCapture(payload);
+  const operation = autosaveQueue.then(async () => {
+    if (service !== notesService) throw new Error('Collection changed. Your excerpt was not saved.');
+    const result = await service.createNote(capture.title, capture.content);
+    emitNotesStateChanged('search-index-updated');
+    return result;
+  });
+  autosaveQueue = operation.catch(() => {});
+  return operation;
+});
+ipcMain.handle('fetch-web-page', async (event, url) => fetchWebPage(url));
+
+ipcMain.handle('export-note', async (event, payload) => {
+  if (!payload || !['html', 'pdf'].includes(payload.format) || typeof payload.content !== 'string') throw new Error('Invalid export request');
+  const service = notesService;
+  if (payload.collection !== service.collectionRoot) throw new Error('Collection changed. Open the note and export again.');
+  const resolved = service.resolveCollectionNotePath(payload.path);
+  const document = await buildNoteExport({ content: payload.content, title: payload.title,
+    collectionRoot: service.collectionRoot, notePath: resolved.relPath });
+  const choice = await dialog.showSaveDialog(win, {
+    title: payload.format === 'pdf' ? 'Export Note as PDF' : 'Export Note as HTML',
+    defaultPath: path.join(app.getPath('documents'), `${path.basename(resolved.relPath, '.md')}.${payload.format}`),
+    filters: [{ name: payload.format === 'pdf' ? 'PDF document' : 'HTML document', extensions: [payload.format] }]
+  });
+  if (choice.canceled || !choice.filePath) return { canceled: true };
+  if (path.extname(choice.filePath).toLowerCase() !== `.${payload.format}`) throw new Error(`Choose a .${payload.format} filename.`);
+  let bytes = document.html;
+  if (payload.format === 'pdf') {
+    const temporary = await fs.promises.mkdtemp(path.join(require('os').tmpdir(), 'notes-at-work-export-'));
+    let printWindow = null;
+    try {
+      const file = path.join(temporary, 'document.html');
+      await fs.promises.writeFile(file, document.html, 'utf8');
+      printWindow = new BrowserWindow({ show: false, webPreferences: {
+        nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false,
+        partition: `note-export-${require('crypto').randomUUID()}`
+      } });
+      printWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      printWindow.webContents.on('will-navigate', event => event.preventDefault());
+      await printWindow.loadFile(file);
+      await printWindow.webContents.executeJavaScript('Promise.all(Array.from(document.images, image => image.decode().catch(() => {}))).then(() => document.fonts.ready).then(() => true)');
+      bytes = await printWindow.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true });
+    } finally {
+      if (printWindow && !printWindow.isDestroyed()) printWindow.destroy();
+      await fs.promises.rm(temporary, { recursive: true, force: true });
+    }
+  }
+  await fs.promises.writeFile(choice.filePath, bytes);
+  return { canceled: false, path: choice.filePath, warnings: document.warnings };
 });
 
 ipcMain.handle('clipboard-action', async (event, action) => {
@@ -467,7 +540,7 @@ async function createWindow() {
       const validation = await configManager.validateCollection(currentCollection);
       if (validation.valid) {
         const collectionPaths = configManager.getCollectionPaths(currentCollection);
-        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
+        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
       } else {
         console.warn('MAIN: Current collection invalid:', validation.error);
         notesService = await initializeDefaultCollection();
@@ -499,6 +572,9 @@ async function createWindow() {
     icon: appIconPath,
     spellcheck: false,
     webPreferences: createSecureWebPreferences(path.join(__dirname, 'preload.js'))
+  });
+  win.on('closed', () => {
+    if (captureWindow && !captureWindow.isDestroyed()) captureWindow.destroy();
   });
   
   // Create application menu
@@ -540,11 +616,14 @@ async function createWindow() {
       );
       if (!result || result.ok !== true) {
         console.warn('MAIN: Window close save did not complete cleanly:', JSON.stringify(result || {}));
+        windowCloseSaveInProgress = false;
+        return;
       }
+      win.webContents.session.flushStorageData();
       win.close();
     } catch (error) {
       console.error('MAIN: Failed to flush dirty editor before close:', error);
-      win.close();
+      windowCloseSaveInProgress = false;
     }
   });
   win.webContents.once('did-finish-load', () => {
@@ -567,7 +646,7 @@ async function initializeDefaultCollection() {
     if (app.isPackaged) {
       await configManager.initializeCollection(packagedDefaultCollectionPath);
       await configManager.setCurrentCollection(packagedDefaultCollectionPath);
-      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true, enable_search_semantics: true });
+      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
     }
 
     // Check if this is the original project structure (has data/notes already)
@@ -583,19 +662,19 @@ async function initializeDefaultCollection() {
         indexes_directory: path.join(defaultPath, 'data', 'indexes'),
         attachments_directory: path.join(defaultPath, 'data', 'attachments'),
         enable_search_enrichment: true,
-        enable_search_semantics: true
+        enable_search_semantics: true, enable_pdf_search: true
       });
     } catch (accessError) {
       // Original structure doesn't exist, treat as a new collection
       console.log('MAIN: Treating as new collection');
       await configManager.setCurrentCollection(defaultPath);
       const collectionPaths = configManager.getCollectionPaths(defaultPath);
-      return new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
+      return new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
     }
   } catch (error) {
     console.error('MAIN: Failed to initialize default collection:', error);
     // Fallback to original behavior
-    return new NotesService({ enable_search_enrichment: true, enable_search_semantics: true });
+    return new NotesService({ enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
   }
 }
 
@@ -916,6 +995,10 @@ async function newCollectionDialog() {
 
 async function openCollection(collectionPath) {
   await autosaveQueue;
+  if (notesService && win && !win.isDestroyed()) {
+    const flush = await win.webContents.executeJavaScript('window.__flushDirtyEditorBeforeClose ? window.__flushDirtyEditorBeforeClose() : Promise.resolve({ ok: true })', true);
+    if (!flush || !flush.ok) throw new Error('Resolve unsaved note conflicts before switching collections.');
+  }
   try {
     console.log('MAIN: Opening collection:', collectionPath);
     
@@ -964,7 +1047,7 @@ async function openCollection(collectionPath) {
 
     // Create new NotesService with the collection paths
     const collectionPaths = configManager.getCollectionPaths(collectionPath);
-    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true });
+    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
     await notesService.initialize({ deferHealthCheck: true });
 
     // Update menu to reflect new recent collections
@@ -1017,13 +1100,21 @@ app.whenReady().then(async () => {
   }
   
   await createWindow();
+  try {
+    captureShortcutRegistered = globalShortcut.register(captureShortcut, () => {
+      openCaptureWindow().catch(error => console.error('Quick capture failed:', error.message));
+    });
+  } catch (error) { console.warn('Quick capture shortcut unavailable:', error.message); }
 });
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
 app.on('before-quit', () => {
+  if (captureWindow && !captureWindow.isDestroyed()) captureWindow.destroy();
   if (autosaveWorkerRunner) {
     autosaveWorkerRunner.close().catch((error) => {
       console.error('MAIN: Failed to stop autosave worker during quit:', error);
@@ -1035,6 +1126,94 @@ app.on('before-quit', () => {
       console.error('MAIN: Failed to stop MCP server during quit:', error);
     });
   }
+});
+
+async function openCaptureWindow() {
+  if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) {
+    captureWindow.focus();
+    return true;
+  }
+  if (captureOpening) return captureOpening;
+  captureOpening = (async () => {
+    capturePreviousWindow = BrowserWindow.getFocusedWindow();
+    captureService = notesService;
+    try { capturePreviousHandle = await getForegroundWindow(); }
+    catch (error) { capturePreviousHandle = null; console.warn('Capture focus snapshot unavailable:', error.message); }
+    if (captureService !== notesService) throw new Error('Collection changed while opening capture. Try again.');
+    if (!captureWindow || captureWindow.isDestroyed()) {
+      captureWindow = new BrowserWindow({
+        width: 580, height: 540, minWidth: 400, minHeight: 400, show: false,
+        title: 'Quick Capture', autoHideMenuBar: true,
+        webPreferences: createSecureWebPreferences(path.join(__dirname, 'renderer', 'capture-preload.js'))
+      });
+      captureWindow.setMenu(null);
+      captureWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      captureWindow.webContents.on('will-navigate', event => event.preventDefault());
+      captureWindow.on('close', event => {
+        event.preventDefault();
+        if (!captureSaving) void returnFromCapture();
+      });
+      await captureWindow.loadFile(path.join(__dirname, 'renderer', 'capture.html'));
+    } else captureWindow.webContents.send('capture-opened');
+    captureWindow.show();
+    captureWindow.focus();
+    return true;
+  })().finally(() => { captureOpening = null; });
+  return captureOpening;
+}
+
+async function returnFromCapture() {
+  try {
+    if (!capturePreviousWindow) await restoreForegroundWindow(capturePreviousHandle);
+  }
+  catch (error) { console.warn('Capture focus restore unavailable:', error.message); }
+  if (captureWindow && !captureWindow.isDestroyed()) captureWindow.hide();
+  if (capturePreviousWindow && !capturePreviousWindow.isDestroyed()) capturePreviousWindow.focus();
+}
+
+ipcMain.handle('open-quick-capture', async () => openCaptureWindow());
+
+function handleCapture(channel, handler) {
+  electronIpcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedIpcEvent(event, captureWindow)) throw new Error('Blocked untrusted capture request');
+    return handler(...args);
+  });
+}
+
+handleCapture('capture-context', async () => {
+  if (!captureService) throw new Error('Open Quick Capture again.');
+  const response = await captureService.listNotes();
+  return {
+    collection: captureService.collectionRoot,
+    notes: response.notes.filter(note => !captureService.isVirtualIncompleteTasksPath(note.path)),
+    shortcut: captureShortcut.replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl'),
+    shortcutRegistered: captureShortcutRegistered
+  };
+});
+
+handleCapture('capture-cancel', async () => { if (!captureSaving) await returnFromCapture(); return true; });
+handleCapture('capture-save', async payload => {
+  if (captureSaving) throw new Error('Capture is already saving.');
+  const service = captureService;
+  if (service !== notesService) throw new Error('The collection changed. Keep your draft, close capture, and open it again in the intended collection.');
+  if (!payload || typeof payload !== 'object') throw new Error('Invalid capture');
+  captureSaving = true;
+  try {
+    const flush = await win.webContents.executeJavaScript('window.__flushDirtyEditorBeforeClose ? window.__flushDirtyEditorBeforeClose() : Promise.resolve({ ok: true })', true);
+    if (!flush || !flush.ok) throw new Error('The open note could not be saved. Resolve its save conflict before capturing.');
+    const operation = autosaveQueue.then(async () => {
+      if (service !== notesService) throw new Error('The collection changed. Your draft is still available.');
+      const result = await saveCapture(service, payload);
+      const fullPath = service.resolveCollectionNotePath(result.path).fullPath;
+      recentInternalSaves.set(fullPath, Date.now());
+      emitNotesStateChanged('note-updated', result.path);
+      return result;
+    });
+    autosaveQueue = operation.catch(() => {});
+    const result = await operation;
+    await returnFromCapture();
+    return result;
+  } finally { captureSaving = false; }
 });
 
 // IPC handlers
@@ -1126,12 +1305,18 @@ ipcMain.handle('restore-note-revision', async (e, relPath, revisionId) => {
 });
 
 ipcMain.handle('create-note', async (e, title, content = '') => {
-  return await notesService.createNote(title, content);
+  const result = await notesService.createNote(title, content);
+  emitNotesStateChanged('search-index-updated');
+  return result;
 });
 
 ipcMain.handle('create-note-with-slug', async (e, title, slug, content = '') => {
-  return await notesService.createNoteWithSlug(title, slug, content);
+  const result = await notesService.createNoteWithSlug(title, slug, content);
+  emitNotesStateChanged('search-index-updated');
+  return result;
 });
+
+ipcMain.handle('open-daily-note', async () => openDailyNote(notesService));
 
 ipcMain.handle('save-note', async (e, relPath, bodyContent, options = {}) => {
   const fullPath = path.resolve(path.join(getCollectionRoot(), relPath));
@@ -1157,6 +1342,7 @@ ipcMain.handle('save-note', async (e, relPath, bodyContent, options = {}) => {
       }
     } else {
       recentInternalSaves.set(fullPath, Date.now());
+      emitNotesStateChanged('search-index-updated');
     }
     const totalDurationMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
     console.log(
@@ -1178,6 +1364,7 @@ ipcMain.handle('toggle-task', async (e, relPath, taskLine, checked) => {
   const togglePromise = autosaveQueue.then(async () => {
     const queueDelayMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
     const result = await notesService.toggleTask(relPath, taskLine, checked);
+    emitNotesStateChanged('search-index-updated');
     recentInternalSaves.set(fullPath, Date.now());
     const totalDurationMs = Number(process.hrtime.bigint() - requestStartedAt) / 1e6;
     console.log(
@@ -1222,6 +1409,8 @@ ipcMain.handle('move-note-to-collection', async (e, relPath, destinationCollecti
 ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
   try {
     const result = await notesService.renameNote(relPath, newTitle);
+    void notesService.refreshPdfAttachments().catch(error => console.warn('Attachment refresh failed:', error.message));
+    emitNotesStateChanged('search-index-updated');
     console.log('MAIN: Note renamed successfully:', result);
     return result;
   } catch (error) {
@@ -1233,6 +1422,8 @@ ipcMain.handle('rename-note', async (e, relPath, newTitle) => {
 ipcMain.handle('delete-note', async (e, relPath) => {
   try {
     const result = await notesService.deleteNote(relPath);
+    void notesService.refreshPdfAttachments().catch(error => console.warn('Attachment refresh failed:', error.message));
+    emitNotesStateChanged('search-index-updated');
     console.log('MAIN: Note deleted:', result);
     return result;
   } catch (error) {
@@ -1245,7 +1436,17 @@ function setupWatcher() {
   if (watcher) return;
   if (!notesService || !notesService.settings) return;
   
-  watcher = chokidar.watch(notesService.settings.notes_directory, { ignoreInitial: true, depth: 1 });
+  const watchedService = notesService;
+  if (watchedService.pdfAttachmentIndex) watchedService.pdfAttachmentIndex.onChange = () => {
+    if (notesService === watchedService) emitNotesStateChanged('search-index-updated');
+  };
+  watcher = chokidar.watch([notesService.settings.notes_directory, notesService.settings.attachments_directory], { ignoreInitial: true, depth: 10 });
+  watcher.on('all', (event, filePath) => {
+    if (notesService !== watchedService || !/\.(pdf|png|jpe?g|webp|bmp)$/i.test(filePath) || !['add', 'change', 'unlink'].includes(event)) return;
+    const relative = path.relative(watchedService.collectionRoot, filePath).replace(/\\/g, '/');
+    watchedService.pdfAttachmentIndex?.invalidate(relative);
+    void watchedService.refreshPdfAttachments().catch(error => console.warn('PDF indexing failed:', error.message));
+  });
   const toRel = p => {
     return toNoteRel(p);
   };
@@ -1392,6 +1593,42 @@ ipcMain.handle('list-attachments', async (e, relNotePath) => {
   } catch (e) { 
     return []; 
   }
+});
+
+ipcMain.handle('get-pdf-index-status', () => notesService.pdfAttachmentIndex?.statuses() || []);
+
+ipcMain.handle('retry-pdf-indexing', () => {
+  const index = notesService.pdfAttachmentIndex;
+  if (index) void index.retry().catch(error => console.warn('PDF indexing retry failed:', error.message));
+  return true;
+});
+
+ipcMain.handle('recognize-pdf-scans', () => {
+  const index = notesService.pdfAttachmentIndex;
+  if (index) void index.recognizeScans().catch(error => console.warn('PDF OCR failed:', error.message));
+  return true;
+});
+
+ipcMain.handle('open-pdf-attachment', async (event, requestedPath, page) => {
+  if (!Number.isInteger(page) || page < 1 || page > 500) throw new Error('Invalid PDF page reference');
+  const { fullPath, relativePath } = resolvePathWithinRoot(getCollectionRoot(), requestedPath);
+  if (!relativePath.replace(/\\/g, '/').startsWith('data/attachments/') || !/\.(pdf|png|jpe?g|webp|bmp)$/i.test(fullPath)) throw new Error('Choose an indexed attachment in this collection.');
+  const root = await fs.promises.realpath(getCollectionRoot());
+  const real = await fs.promises.realpath(fullPath);
+  const relative = path.relative(root, real);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new Error('PDF resolves outside the collection.');
+  const owner = win;
+  const viewer = new BrowserWindow({ width: 1000, height: 800, parent: owner, title: `${path.basename(fullPath)} — page ${page}`,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webviewTag: false,
+      partition: `pdf-view-${require('crypto').randomUUID()}` } });
+  viewer.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  viewer.webContents.on('will-navigate', event => event.preventDefault());
+  const closeViewer = () => { if (!viewer.isDestroyed()) viewer.destroy(); };
+  owner.once('closed', closeViewer);
+  viewer.once('closed', () => owner.removeListener('closed', closeViewer));
+  try { await viewer.loadURL(`${require('url').pathToFileURL(real).href}${/\.pdf$/i.test(real) ? `#page=${page}` : ''}`); }
+  catch (error) { closeViewer(); throw error; }
+  return true;
 });
 
 // Open external (http/https) URL safely
@@ -1662,7 +1899,7 @@ ipcMain.handle('ui-wait-for-autosave', async (e, timeoutMs = 5000) => {
             if (status === 'Editing...' || status === 'Saving...') {
               sawEditingState = true;
             }
-            if (status === 'Saved' || (sawEditingState && status === 'Idle')) {
+            if (!window.dirty && (status === 'Saved' || (sawEditingState && status === 'Idle'))) {
               clearTimeout(timeout);
               resolve({ success: true, finalStatus: status });
               return true;

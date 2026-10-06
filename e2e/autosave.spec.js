@@ -1341,9 +1341,14 @@ test('ctrl+end keeps the preview pinned to the real bottom of the rendered docum
   const editor = page.locator('#editor');
   await editor.click();
 
-  await page.keyboard.press('PageDown');
-  await page.keyboard.press('PageDown');
-  await page.keyboard.press('PageDown');
+  // Page count varies with the viewport and the caret chosen by the click.
+  // Establish the bottom precondition through actual keyboard navigation.
+  for (let step = 0; step < 20; step++) {
+    if ((await getScrollSyncMetrics(page)).editor?.atBottom) break;
+    await page.keyboard.press('PageDown');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
+  await expect.poll(async () => (await getScrollSyncMetrics(page)).editor?.atBottom).toBe(true);
 
   await expect.poll(async () => {
     const metrics = await getScrollSyncMetrics(page);

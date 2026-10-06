@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>Quick Capture — NotesAtWork</title>
+  <link rel="stylesheet" href="capture.css" />
+</head>
+<body>
+  <main>
+    <h1>Quick Capture</h1>
+    <p id="collection"></p>
+    <label for="target">Save to</label>
+    <select id="target"><option value="">Inbox</option></select>
+    <label for="content">Markdown</label>
+    <textarea id="content" placeholder="Capture a thought…" spellcheck="false"></textarea>
+    <p id="status" role="status"></p>
+    <footer><button id="save" type="button">Save and Return</button><button id="cancel" type="button">Keep Draft and Return</button></footer>
+    <small id="shortcut">Ctrl+Enter saves. Escape keeps the draft and returns.</small>
+  </main>
+  <script src="capture.js"></script>
+</body>
+</html>
