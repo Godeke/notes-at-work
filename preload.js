@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  openAiStatus: () => ipcRenderer.invoke('openai-status'),
+  openAiSaveKey: (key) => ipcRenderer.invoke('openai-save-key', key),
+  openAiRemoveKey: () => ipcRenderer.invoke('openai-remove-key'),
+  openAiGenerate: (payload) => ipcRenderer.invoke('openai-generate', payload),
+  openAiCancel: () => ipcRenderer.invoke('openai-cancel'),
   listNotes: () => ipcRenderer.invoke('list-notes'),
   readNote: (p) => ipcRenderer.invoke('read-note', p),
   listNoteHistory: (p) => ipcRenderer.invoke('list-note-history', p),

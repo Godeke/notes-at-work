@@ -10,11 +10,29 @@ import { syntaxHighlighting } from '@codemirror/language';
 import { classHighlighter } from '@lezer/highlight';
 import mermaid from '../node_modules/mermaid/dist/mermaid.esm.min.mjs';
 import { createSecondaryWorkspace } from './secondaryWorkspace.js';
+import { openAiDialog } from './openAiDialog.js';
 
 // Renderer script (browser-only). Runs under contextIsolation with preload exposing window.api.
 // Open DevTools (Ctrl+Shift+I) if the debug bar doesn't update.
 
 window.addEventListener('DOMContentLoaded', () => {
+  function askOpenAi() {
+    if (!currentPath || editorEl.disabled) return;
+    openAiDialog({ api: window.api,
+      snapshot: { path: currentPath, collection: currentCollectionKey, text: editorEl.value,
+        start: editorEl.selectionStart, end: editorEl.selectionEnd },
+      insert: (source, position, response) => {
+        if (currentPath !== source.path || currentCollectionKey !== source.collection || editorEl.value !== source.text || editorEl.disabled) {
+          throw new Error('The note has changed. Copy the response or reopen Ask OpenAI before inserting.');
+        }
+        const text = `\n\n${response}\n\n`;
+        codeMirrorView.dispatch({ changes: { from: position, insert: text },
+          selection: { anchor: position + text.length }, scrollIntoView: true, userEvent: 'input' });
+        editorEl.focus();
+      }
+    });
+  }
+  document.getElementById('askOpenAiBtn').addEventListener('click', askOpenAi);
   const {
     buildPreviewLineAnchors: collectPreviewLineAnchors,
     getBottomVisiblePreviewSourceLine: getBottomVisiblePreviewSourceLineForRoot,
@@ -4156,7 +4174,12 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
   
+  let pendingRename = null;
+
   async function performRename(currentTitle, newTitle) {
+    if (pendingRename) return;
+    let finishRename;
+    pendingRename = new Promise(resolve => { finishRename = resolve; });
     try {
       log(`Renaming note from "${currentTitle}" to "${newTitle}"`);
       
@@ -4187,6 +4210,9 @@ window.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       log('Rename error: ' + e.message);
       alert('Failed to rename note: ' + e.message);
+    } finally {
+      pendingRename = null;
+      finishRename();
     }
   }
 
@@ -4835,6 +4861,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
   if (window.api && window.api.onNotesStateChanged) {
     window.api.onNotesStateChanged(async (data) => {
+      // A rename removes the old path before its reply can select the new one.
+      // Refresh only after that transition, so watcher events cannot cancel it.
+      if (pendingRename) {
+        const collection = currentCollectionKey;
+        await pendingRename;
+        if (collection !== currentCollectionKey) return;
+      }
       const reason = data && data.reason ? data.reason : 'unknown';
       if (reason === 'search-index-updated') {
         if (isGlobalSearchModalOpen()) void runGlobalSearch({ background: true });
@@ -5635,6 +5668,13 @@ window.addEventListener('DOMContentLoaded', () => {
         shortcut: 'Ctrl+F',
         when: () => editorAvailable,
         run: () => openFindBar('find')
+      },
+      {
+        id: 'ask-openai', title: 'Ask OpenAI', explanation: 'Command',
+        snippet: 'Send selected text or the whole note with a prompt, then optionally insert the response.',
+        keywords: ['ai', 'prompt', 'summarize', 'openai'],
+        when: () => Boolean(currentPath) && !editorEl.disabled,
+        run: askOpenAi
       },
       {
         id: 'copy-note-markdown',

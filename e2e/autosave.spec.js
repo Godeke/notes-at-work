@@ -669,6 +669,37 @@ test('rename-note updates the file path and note metadata', async ({ page, appCo
   expect(slugs).not.toContain('deploy-scratchpad');
 });
 
+test('renaming a new note keeps it selected and most recent during file notifications', async ({ page, electronApp }) => {
+  await page.keyboard.press('Control+N');
+  await page.locator('#newNoteInput').fill('Nightfraid');
+  await page.locator('#newNoteConfirmBtn').click();
+  await expect(page.locator('#noteTitle')).toHaveText('Nightfraid');
+
+  // Deliver removal before the rename reply, as a filesystem watcher can do.
+  await electronApp.evaluate(({ BrowserWindow }, servicePath) => {
+    const NotesService = process.mainModule.require(servicePath);
+    const originalRename = NotesService.prototype.renameNote;
+    NotesService.prototype.renameNote = async function (relPath, title) {
+      const result = await originalRename.call(this, relPath, title);
+      BrowserWindow.getAllWindows()[0].webContents.send('notes-state-changed', {
+        reason: 'note-removed', relPath
+      });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return result;
+    };
+    BrowserWindow.getAllWindows()[0].webContents.send('menu-command', 'rename-note');
+  }, path.join(__dirname, '..', 'src', 'notesService.js'));
+  await expect(page.locator('#renameModal')).toBeVisible();
+  await page.locator('#renameInput').fill('Nightfraid: Ghost Ship');
+  await page.locator('#renameConfirmBtn').click();
+  await expect(page.locator('#noteTitle')).toHaveText('Nightfraid: Ghost Ship');
+  await expect(page.locator('#noteList .note-open-btn.selected')).toHaveText('Nightfraid: Ghost Ship');
+  await expect(page.locator('#noteList .note-open-btn:not(.pinned)').first()).toHaveText('Nightfraid: Ghost Ship');
+  await page.evaluate(() => window.__loadNotesForTest());
+  await expect(page.locator('#noteList .note-open-btn.selected')).toHaveText('Nightfraid: Ghost Ship');
+  await expect(page.locator('#noteList .note-open-btn:not(.pinned)').first()).toHaveText('Nightfraid: Ghost Ship');
+});
+
 test('ui autosave updates the note and index in a fresh test collection', async ({ page, createNote, readCollectionNote }, testInfo) => {
   const created = await createNote('Cluster Checklist', '# Cluster Checklist\n\n- [ ] Verify ingress\n');
 

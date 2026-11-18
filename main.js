@@ -18,6 +18,15 @@ const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
 const fs = require('fs');
+const { OpenAiService } = require('./src/openAiService');
+let openAiService;
+function getOpenAiService() {
+  if (!openAiService) openAiService = new OpenAiService({
+    keyPath: path.join(app.getPath('userData'), 'openai-key.enc'),
+    safeStorage: require('electron').safeStorage
+  });
+  return openAiService;
+}
 
 let win;
 let captureWindow;
@@ -53,6 +62,12 @@ function getWritableAppRoot() {
     return __dirname;
   }
 }
+
+ipcMain.handle('openai-status', () => getOpenAiService().status());
+ipcMain.handle('openai-save-key', (_, key) => getOpenAiService().saveKey(key));
+ipcMain.handle('openai-remove-key', () => getOpenAiService().removeKey());
+ipcMain.handle('openai-generate', (_, payload) => getOpenAiService().generate(payload));
+ipcMain.handle('openai-cancel', () => getOpenAiService().cancel());
 
 function getLogFilePath() {
   return path.join(getWritableAppRoot(), 'logs', 'app.log');
