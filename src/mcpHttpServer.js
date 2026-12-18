@@ -49,6 +49,7 @@ function createMcpHttpServer(options = {}) {
   const host = options.host || DEFAULT_HOST;
   const requestedPort = Number(options.port || process.env.NOTES_AT_WORK_MCP_PORT || DEFAULT_PORT);
   const serviceProvider = options.serviceProvider;
+  const trackRequest = options.trackRequest || (request => request);
   const authToken = options.authToken || crypto.randomBytes(32).toString('hex');
   const rateLimitMax = Number(options.rateLimitMax || 120);
   const rateLimitWindowMs = Number(options.rateLimitWindowMs || 60_000);
@@ -180,7 +181,7 @@ function createMcpHttpServer(options = {}) {
         const body = await readRequestBody(req);
         const message = JSON.parse(body);
         const mcpServer = new NotesMcpServer({ service: serviceProvider() });
-        const response = await mcpServer.handleRequest(message);
+        const response = await trackRequest(mcpServer.handleRequest(message));
         if (response) {
           session.res.write(`event: message\ndata: ${JSON.stringify(response)}\n\n`);
         }
@@ -192,7 +193,7 @@ function createMcpHttpServer(options = {}) {
         const body = await readRequestBody(req);
         const message = JSON.parse(body);
         const mcpServer = new NotesMcpServer({ service: serviceProvider() });
-        const response = await mcpServer.handleRequest(message);
+        const response = await trackRequest(mcpServer.handleRequest(message));
         if (!response) {
           res.writeHead(202);
           res.end();

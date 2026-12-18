@@ -4347,8 +4347,12 @@ window.addEventListener('DOMContentLoaded', () => {
     clearPendingAutosaveTimer();
     try {
       const collection = await window.api.getCurrentCollection();
-      const saved = await performSave({ statusText: 'Saved', saveReason: 'navigation' });
-      if (!saved.ok || currentPath !== notePath) return;
+      // A rejected move should not rewrite a clean note or its metadata.
+      if (dirty || inFlightSaveRequest || saveConflictState || pendingExternalChange) {
+        const saved = await performSave({ statusText: 'Saved', saveReason: 'navigation' });
+        if (!saved.ok) return;
+      }
+      if (currentPath !== notePath) return;
       editorEl.disabled = true;
       setAutosaveStatus('Moving note...');
       const result = await window.api.moveNoteToCollection(notePath, destinationCollection, collection.path, currentNoteFreshness);
@@ -4892,7 +4896,7 @@ window.addEventListener('DOMContentLoaded', () => {
         });
       }
 
-      const canRefreshOpenNote = !dirty && !saveConflictState;
+      const canRefreshOpenNote = !movingNote && !dirty && !saveConflictState;
       const shouldRefreshOpenNote =
         canRefreshOpenNote &&
         (

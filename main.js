@@ -3,6 +3,8 @@ const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeF
 const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
 const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
 const path = require('path');
+const { spawn } = require('child_process');
+const { collectionKey, tryLock, claimWindow, followLauncher, withConfigLock } = require('./src/collectionLock');
 const NotesService = require('./src/notesService');
 const { openDailyNote } = require('./src/dailyNoteManager');
 const { buildNoteClipboard } = require('./src/noteClipboard');
@@ -50,7 +52,7 @@ const ipcMain = {
       if (!isTrustedIpcEvent(event, win)) {
         throw new Error(`Blocked untrusted IPC sender for ${channel}`);
       }
-      return handler(event, ...args);
+      return trackCollectionWork(handler(event, ...args));
     });
   }
 };
@@ -257,6 +259,11 @@ ipcMain.handle('clipboard-action', async (event, action) => {
 
 let notesService;
 const configManager = new ConfigManager(process.env.NOTES_AT_WORK_CONFIG_PATH || null);
+const requestedCollection = process.env.NOTES_AT_WORK_OPEN_COLLECTION;
+delete process.env.NOTES_AT_WORK_OPEN_COLLECTION;
+let activeLock;
+const retiringCollections = new Map();
+let switchingCollection = false;
 let watcher; // chokidar watcher for external changes
 const recentInternalSaves = new Map(); // path -> timestamp to filter our own saves
 let autosaveQueue = Promise.resolve();
@@ -335,7 +342,8 @@ function emitMcpStatusChanged() {
 function ensureMcpHttpServer() {
   if (!mcpHttpServer) {
     mcpHttpServer = createMcpHttpServer({
-      serviceProvider: () => notesService
+      serviceProvider: () => notesService,
+      trackRequest: trackCollectionWork
     });
   }
   return mcpHttpServer;
@@ -528,7 +536,7 @@ async function runAutosaveWorker(relPath, bodyContent, saveOptions = {}) {
   }
 
   if (result && result.ok === true && notesService.settings.enable_search_enrichment !== false) {
-    notesService.enqueueSearchEnrichmentByRelPath(relPath, 'update').catch((error) => {
+    trackCollectionWork(notesService.enqueueSearchEnrichmentByRelPath(relPath, 'update')).catch((error) => {
       console.warn(`MAIN: Autosave enrichment enqueue failed for ${relPath}:`, error);
     });
   }
@@ -541,35 +549,132 @@ async function runAutosaveWorker(relPath, bodyContent, saveOptions = {}) {
 console.log('MAIN: Main process starting up');
 console.log('MAIN: Log file path:', getLogFilePath());
 
-async function createWindow() {
-  console.log('MAIN: createWindow called');
-  
-  // Load configuration
-  await configManager.loadConfig();
-  
-  // Initialize with current collection or default
-  const currentCollection = configManager.getCurrentCollection();
-  if (currentCollection) {
-    console.log('MAIN: Using collection:', currentCollection);
-    try {
-      const validation = await configManager.validateCollection(currentCollection);
-      if (validation.valid) {
-        const collectionPaths = configManager.getCollectionPaths(currentCollection);
-        notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
-      } else {
-        console.warn('MAIN: Current collection invalid:', validation.error);
-        notesService = await initializeDefaultCollection();
-      }
-    } catch (error) {
-      console.error('MAIN: Error with current collection:', error);
-      notesService = await initializeDefaultCollection();
-    }
-  } else {
-    console.log('MAIN: No current collection, using default');
-    notesService = await initializeDefaultCollection();
+// A switch can finish while watcher callbacks or IPC writes are still running.
+// Keep the old locks until those requests and their background writes finish.
+function trackCollectionWork(operation) {
+  const pending = activeLock?.pending;
+  if (pending && operation?.then) {
+    pending.add(operation);
+    const done = () => pending.delete(operation);
+    operation.then(done, done);
   }
-  
+  return operation;
+}
+
+function retireCollection(lock, service) {
+  const drained = Promise.allSettled([...lock.pending])
+    .then(() => Promise.allSettled([service.searchEnrichmentManager.flush(), service.pdfAttachmentIndex?.running]))
+    .finally(() => {
+      lock.release();
+      retiringCollections.delete(lock.key);
+    });
+  retiringCollections.set(lock.key, drained);
+}
+
+// A collection can also be selected through its data folder or notes folder.
+async function lockCollection(folder, { initialize = null, moving = false } = {}) {
+  const key = await collectionKey(folder);
+  // A quick switch back must wait for this window's last saves to drain.
+  await retiringCollections.get(key);
+  const lock = { key, pending: new Set() };
+  const acquire = moving ? tryLock : id => claimWindow(id, () => {
+    if (retiringCollections.has(key)) return false;
+    focusMainWindow();
+  });
+  const releaseRoot = await acquire(key);
+  if (!releaseRoot) return null;
+  try {
+    if (initialize) await initialize(folder);
+    const notesKey = await collectionKey(configManager.getCollectionPaths(folder).notes_directory);
+    const releaseNotes = notesKey !== key ? await acquire(notesKey) : null;
+    if (notesKey !== key && !releaseNotes) {
+      releaseRoot();
+      return null;
+    }
+    lock.release = () => {
+      if (releaseNotes) releaseNotes();
+      releaseRoot();
+    };
+    return lock;
+  } catch (error) {
+    releaseRoot();
+    throw error;
+  }
+}
+
+function focusMainWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createCollectionService(folder) {
+  return new NotesService({
+    ...configManager.getCollectionPaths(folder),
+    enable_search_enrichment: true,
+    enable_search_semantics: true,
+    enable_pdf_search: true
+  });
+}
+
+async function rememberCollection(folder) {
+  await withConfigLock(configManager.configPath, async () => {
+    const latest = new ConfigManager(configManager.configPath);
+    await latest.loadConfig();
+    latest.config.currentCollection = folder;
+    latest.addToRecentCollections(folder);
+    await latest.saveConfig();
+    configManager.config = latest.config;
+  });
+}
+
+async function refreshRecentCollections() {
+  await withConfigLock(configManager.configPath, async () => {
+    const latest = new ConfigManager(configManager.configPath);
+    await latest.loadConfig();
+    const recent = latest.getRecentCollections();
+    if (JSON.stringify(recent) !== JSON.stringify(configManager.getRecentCollections())) {
+      configManager.config.recentCollections = recent;
+      createMenu();
+    }
+  });
+}
+
+async function initializeFolder(folder) {
+  await configManager.initializeCollection(folder);
+}
+
+async function createWindow() {
+  const launcher = 'launcher:' + configManager.configPath;
+  if (!requestedCollection && !await claimWindow(launcher, focusMainWindow)) return false;
+
+  await withConfigLock(configManager.configPath, () => configManager.loadConfig());
+  let folder = requestedCollection || configManager.getCurrentCollection();
+  const validation = folder && await configManager.validateCollection(folder);
+  let initialize = validation?.isEmpty ? initializeFolder : null;
+  if (!validation?.valid) {
+    if (requestedCollection) throw new Error(validation.error);
+    folder = app.isPackaged ? path.join(app.getPath('userData'), 'default-collection') : process.cwd();
+    await fs.promises.mkdir(folder, { recursive: true });
+    initialize = app.isPackaged ? initializeFolder
+      : root => fs.promises.mkdir(path.join(root, 'data', 'notes'), { recursive: true });
+  }
+
+  activeLock = await lockCollection(folder, { initialize });
+  if (!activeLock) return false;
+  notesService = createCollectionService(folder);
   await notesService.initialize({ deferHealthCheck: true });
+  if (requestedCollection || folder !== configManager.getCurrentCollection()) await rememberCollection(folder);
+
+  // Concurrent Chromium processes cannot share the same localStorage database.
+  const preferences = createSecureWebPreferences(path.join(__dirname, 'preload.js'));
+  if (requestedCollection) {
+    let slot = 1;
+    while (!await tryLock('session:' + localSessionDataPath + ':' + slot)) slot++;
+    preferences.partition = 'persist:collection-window-' + slot;
+    void followLauncher(launcher, focusMainWindow, registerCaptureShortcut);
+  }
   console.log('MAIN: NotesService initialized');
   
   // DIAGNOSTIC: Check what IndexManager loaded
@@ -586,7 +691,10 @@ async function createWindow() {
     height: 800,
     icon: appIconPath,
     spellcheck: false,
-    webPreferences: createSecureWebPreferences(path.join(__dirname, 'preload.js'))
+    webPreferences: preferences
+  });
+  win.on('focus', () => {
+    refreshRecentCollections().catch(error => console.warn('Failed to refresh collections:', error.message));
   });
   win.on('closed', () => {
     if (captureWindow && !captureWindow.isDestroyed()) captureWindow.destroy();
@@ -648,49 +756,8 @@ async function createWindow() {
     });
   });
 
-  // set up file watcher for external changes
   setupWatcher();
-}
-
-async function initializeDefaultCollection() {
-  const defaultPath = process.cwd();
-  const packagedDefaultCollectionPath = path.join(app.getPath('userData'), 'default-collection');
-  console.log('MAIN: Initializing default collection. cwd:', defaultPath, 'default collection:', packagedDefaultCollectionPath);
-  
-  try {
-    if (app.isPackaged) {
-      await configManager.initializeCollection(packagedDefaultCollectionPath);
-      await configManager.setCurrentCollection(packagedDefaultCollectionPath);
-      return new NotesService({ ...configManager.getCollectionPaths(packagedDefaultCollectionPath), enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
-    }
-
-    // Check if this is the original project structure (has data/notes already)
-    const originalNotesPath = path.join(defaultPath, 'data', 'notes');
-    const fs = require('fs').promises;
-    
-    try {
-      await fs.access(originalNotesPath);
-      // Original structure exists, use original paths
-      console.log('MAIN: Using original project structure');
-      return new NotesService({
-        notes_directory: originalNotesPath,
-        indexes_directory: path.join(defaultPath, 'data', 'indexes'),
-        attachments_directory: path.join(defaultPath, 'data', 'attachments'),
-        enable_search_enrichment: true,
-        enable_search_semantics: true, enable_pdf_search: true
-      });
-    } catch (accessError) {
-      // Original structure doesn't exist, treat as a new collection
-      console.log('MAIN: Treating as new collection');
-      await configManager.setCurrentCollection(defaultPath);
-      const collectionPaths = configManager.getCollectionPaths(defaultPath);
-      return new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
-    }
-  } catch (error) {
-    console.error('MAIN: Failed to initialize default collection:', error);
-    // Fallback to original behavior
-    return new NotesService({ enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
-  }
+  return true;
 }
 
 function createMenu() {
@@ -724,7 +791,12 @@ function createMenu() {
         {
           label: 'Open Collection...',
           accelerator: 'CmdOrCtrl+O',
-          click: openCollectionDialog
+          click: () => openCollectionDialog()
+        },
+        {
+          label: 'Open Collection in New Window...',
+          id: 'open-collection-new-window',
+          click: () => openCollectionDialog(true)
         },
         {
           label: 'Import Logseq Notes...',
@@ -978,7 +1050,7 @@ function createMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-async function openCollectionDialog() {
+async function openCollectionDialog(newWindow = false) {
   const result = await dialog.showOpenDialog(win, {
     title: 'Open Notes Collection',
     properties: ['openDirectory'],
@@ -987,7 +1059,17 @@ async function openCollectionDialog() {
 
   if (!result.canceled && result.filePaths.length > 0) {
     const selectedPath = result.filePaths[0];
-    await openCollection(selectedPath);
+    if (!newWindow) return openCollection(selectedPath);
+    const validation = await configManager.validateCollection(selectedPath);
+    if (!validation.valid) return dialog.showErrorBox('Invalid Collection', validation.error);
+    if (validation.isEmpty && !await confirmInitialization(validation)) return;
+    const child = spawn(process.execPath, app.isPackaged ? [] : [app.getAppPath()], {
+      env: { ...process.env, NOTES_AT_WORK_OPEN_COLLECTION: selectedPath },
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.once('error', error => dialog.showErrorBox('Error Opening Collection', error.message));
+    child.unref();
   }
 }
 
@@ -1002,94 +1084,58 @@ async function newCollectionDialog() {
     return;
   }
 
-  const selectedPath = result.filePaths[0];
-
-  try {
-    const validation = await configManager.validateCollection(selectedPath);
-
-    if (!validation.valid) {
-      await dialog.showErrorBox(
-        'Invalid New Collection Folder',
-        `Cannot create collection here: ${validation.error}`
-      );
-      return;
-    }
-
-    if (!validation.isEmpty) {
-      await dialog.showErrorBox(
-        'Folder Not Empty',
-        'New Collection requires an empty folder. Use Open Collection... for an existing notes folder.'
-      );
-      return;
-    }
-
-    await configManager.initializeCollection(selectedPath);
-    await openCollection(selectedPath);
-  } catch (error) {
-    console.error('MAIN: Error creating new collection:', error);
-    await dialog.showErrorBox(
-      'Error Creating Collection',
-      `Failed to create collection: ${error.message}`
-    );
-  }
+  await openCollection(result.filePaths[0], true);
 }
 
-async function openCollection(collectionPath) {
-  await autosaveQueue;
-  if (notesService && win && !win.isDestroyed()) {
-    const flush = await win.webContents.executeJavaScript('window.__flushDirtyEditorBeforeClose ? window.__flushDirtyEditorBeforeClose() : Promise.resolve({ ok: true })', true);
-    if (!flush || !flush.ok) throw new Error('Resolve unsaved note conflicts before switching collections.');
-  }
+async function confirmInitialization(validation) {
+  const response = await dialog.showMessageBox(win, {
+    type: 'question',
+    title: 'Collection Status',
+    message: validation.message,
+    buttons: ['Initialize Collection', 'Cancel'],
+    defaultId: 0
+  });
+  return response.response === 0;
+}
+
+async function openCollection(collectionPath, creating = false) {
+  if (switchingCollection) return false;
+  switchingCollection = true;
+  let candidateLock;
+  let next;
   try {
-    console.log('MAIN: Opening collection:', collectionPath);
-    
-    // Validate the collection
     const validation = await configManager.validateCollection(collectionPath);
-    if (!validation.valid) {
-      await dialog.showErrorBox(
-        'Invalid Collection', 
-        `Cannot open collection: ${validation.error}`
-      );
-      return;
+    if (!validation.valid) throw new Error(validation.error);
+    if (creating && !validation.isEmpty) throw new Error('New Collection requires an empty folder. Use Open Collection... for an existing notes folder.');
+    if (validation.isEmpty && !creating && !await confirmInitialization(validation)) return false;
+
+    const key = await collectionKey(collectionPath);
+    const same = key === activeLock.key;
+    if (!same) {
+      candidateLock = await lockCollection(collectionPath, { initialize: validation.isEmpty ? initializeFolder : null });
+      if (!candidateLock) return false;
     }
+    next = same ? notesService : createCollectionService(collectionPath);
+    if (!same) await next.initialize({ deferHealthCheck: true });
+    await indexHealthPromise;
+    await autosaveQueue;
+    const flush = await win.webContents.executeJavaScript('window.__flushDirtyEditorBeforeClose ? window.__flushDirtyEditorBeforeClose() : Promise.resolve({ ok: true })', true);
+    if (!flush?.ok) throw new Error('Resolve unsaved note conflicts before switching collections.');
 
-    // Only interrupt collection loading when initialization needs confirmation.
-    if (validation.isEmpty) {
-      const response = await dialog.showMessageBox(win, {
-        type: 'question',
-        title: 'Collection Status',
-        message: validation.message,
-        buttons: ['Initialize Collection', 'Cancel'],
-        defaultId: 0
-      });
-
-      if (response.response !== 0) {
-        return; // User cancelled initialization
-      }
-    }
-
-    // Initialize if needed
-    if (validation.isEmpty) {
-      await configManager.initializeCollection(collectionPath);
-    }
-
-    // Set as current collection
-    await configManager.setCurrentCollection(collectionPath);
-
-    // Stop current watcher
-    if (watcher) {
-      await watcher.close();
+    await rememberCollection(collectionPath);
+    if (!same) {
+      if (watcher) await watcher.close();
       watcher = null;
-    }
-    if (autosaveWorkerRunner) {
-      await autosaveWorkerRunner.close();
+      await autosaveQueue;
+      if (autosaveWorkerRunner) await autosaveWorkerRunner.close();
       autosaveWorkerRunner = null;
+      const previous = notesService;
+      const previousLock = activeLock;
+      notesService = next;
+      activeLock = candidateLock;
+      candidateLock = null;
+      retireCollection(previousLock, previous);
     }
-
-    // Create new NotesService with the collection paths
-    const collectionPaths = configManager.getCollectionPaths(collectionPath);
-    notesService = new NotesService({ ...collectionPaths, enable_search_enrichment: true, enable_search_semantics: true, enable_pdf_search: true });
-    await notesService.initialize({ deferHealthCheck: true });
 
     // Update menu to reflect new recent collections
     createMenu();
@@ -1118,7 +1164,7 @@ async function openCollection(collectionPath) {
       console.error('MAIN: Deferred collection health check failed:', healthError);
     });
 
-    console.log('MAIN: Collection switched successfully');
+    return true;
 
   } catch (error) {
     console.error('MAIN: Error opening collection:', error);
@@ -1126,6 +1172,12 @@ async function openCollection(collectionPath) {
       'Error Opening Collection', 
       `Failed to open collection: ${error.message}`
     );
+    setupWatcher();
+    return false;
+  } finally {
+    if (candidateLock && next) retireCollection(candidateLock, next);
+    else if (candidateLock) candidateLock.release();
+    switchingCollection = false;
   }
 }
 
@@ -1140,12 +1192,11 @@ app.whenReady().then(async () => {
     console.error('MAIN: Error setting up user data path:', error);
   }
   
-  await createWindow();
-  try {
-    captureShortcutRegistered = globalShortcut.register(captureShortcut, () => {
-      openCaptureWindow().catch(error => console.error('Quick capture failed:', error.message));
-    });
-  } catch (error) { console.warn('Quick capture shortcut unavailable:', error.message); }
+  if (!await createWindow()) return app.quit();
+  if (!requestedCollection) registerCaptureShortcut();
+}).catch(error => {
+  dialog.showErrorBox('Error Opening Collection', error.message);
+  app.quit();
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
@@ -1168,6 +1219,14 @@ app.on('before-quit', () => {
     });
   }
 });
+
+function registerCaptureShortcut() {
+  try {
+    captureShortcutRegistered = globalShortcut.register(captureShortcut, () => {
+      openCaptureWindow().catch(error => console.error('Quick capture failed:', error.message));
+    });
+  } catch (error) { console.warn('Quick capture shortcut unavailable:', error.message); }
+}
 
 async function openCaptureWindow() {
   if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) {
@@ -1432,14 +1491,15 @@ ipcMain.handle('move-note-to-collection', async (e, relPath, destinationCollecti
     if (!known) throw new Error('Choose a known collection from the Collection menu');
     const validation = await configManager.validateCollection(known);
     if (!validation.valid || validation.isEmpty) throw new Error('Open and initialize the destination collection first');
-    const target = new NotesService(configManager.getCollectionPaths(known));
-    if (watcher) {
-      await watcher.close();
-      watcher = null;
-    }
+    const destinationLock = await lockCollection(known, { moving: true });
+    if (!destinationLock) throw new Error('Close the destination collection before moving a note into it.');
     try {
+      const target = new NotesService(configManager.getCollectionPaths(known));
+      if (watcher) await watcher.close();
+      watcher = null;
       return await moveNoteToCollection(source, target, relPath, freshness);
     } finally {
+      destinationLock.release();
       setupWatcher();
     }
   });
@@ -1510,7 +1570,7 @@ function setupWatcher() {
   });
   watcher.on('unlink', async (filePath) => {
     if (!filePath.endsWith('.md')) return;
-    await notesService.handleExternalFileChange(filePath, 'unlink');
+    await trackCollectionWork(watchedService.handleExternalFileChange(filePath, 'unlink'));
     emitNotesStateChanged('note-removed', toRel(filePath));
   });
 }
@@ -1554,7 +1614,7 @@ async function importLogseqNotesDialog() {
       watcher = null;
     }
 
-    const report = await notesService.importLogseqNotes(sourcePath);
+    const report = await trackCollectionWork(notesService.importLogseqNotes(sourcePath));
     setupWatcher();
     emitNotesStateChanged('logseq-import');
     if (win && !win.isDestroyed()) {
@@ -1577,7 +1637,7 @@ async function importLogseqNotesDialog() {
 
 async function handleFileAddOrChange(filePath, changeType, channel) {
   try {
-    const result = await notesService.handleExternalFileChange(filePath, changeType);
+    const result = await trackCollectionWork(notesService.handleExternalFileChange(filePath, changeType));
     if (result.updated && win && !win.isDestroyed()) {
       emitNotesStateChanged(channel, toNoteRel(filePath));
     }
@@ -1790,7 +1850,7 @@ ipcMain.handle('resolve-attachment-media', async (e, relPath) => {
 // Collection management handlers
 ipcMain.handle('get-current-collection', async () => {
   return {
-    path: configManager.getCurrentCollection(),
+    path: getCollectionRoot(),
     recent: configManager.getRecentCollections()
   };
 });
@@ -1800,8 +1860,7 @@ ipcMain.handle('get-index-health', async () => {
 });
 
 ipcMain.handle('open-collection', async (e, collectionPath) => {
-  await openCollection(collectionPath);
-  return { success: true };
+  return { success: await openCollection(collectionPath) };
 });
 
 ipcMain.handle('validate-collection', async (e, collectionPath) => {
