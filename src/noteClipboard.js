@@ -4,7 +4,8 @@ const { assessMarkdownRender } = require('../renderer/renderSecurity');
 function buildNoteClipboard(markdown) {
   if (typeof markdown !== 'string') throw new Error('Note content must be text');
   const parser = new MarkdownIt({ html: false, linkify: true, typographer: true });
-  const assessment = assessMarkdownRender(markdown, source => parser.parse(source, {}));
+  const env = {};
+  const assessment = assessMarkdownRender(markdown, source => parser.parse(source, env));
   if (!assessment.allowed) throw new Error(assessment.reasons.join('. '));
   const fence = parser.renderer.rules.fence;
   parser.renderer.rules.fence = (tokens, index, options, env, renderer) => {
@@ -20,7 +21,7 @@ function buildNoteClipboard(markdown) {
   }
   // Plain-text recipients retain editable Markdown. No preview UI or local
   // file URL rewriting is included in the portable HTML fragment.
-  return { html: parser.render(markdown), text: markdown };
+  return { html: parser.renderer.render(assessment.tokens, parser.options, env), text: markdown };
 }
 
 module.exports = { buildNoteClipboard };
