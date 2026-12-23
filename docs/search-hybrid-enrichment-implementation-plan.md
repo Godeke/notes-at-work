@@ -17,7 +17,7 @@ Implement this in phases, with each phase preserving a working and testable sear
 
 Rules for execution:
 
-- do not block Phase 1 on enrichment or embeddings
+- do not block Phase 1 on enrichment
 - keep base search behavior rebuildable from Markdown files
 - prefer additive indexes over destructive migration
 - keep new behavior behind internal feature flags until tests pass
@@ -40,7 +40,6 @@ Remaining active work:
 
 - small Phase 1 polish such as matched-term highlighting in the UI
 - Phase 2 polish and relevance review
-- Phase 3 optional semantic retrieval
 - Phase 4 storage abstraction and measurement
 
 ## Phase 1: Deterministic Search Foundation
@@ -252,7 +251,7 @@ Covered behaviors:
 
 ## Status
 
-Not started.
+Implemented with stem and synonym matching. Embedding-based similarity was dropped.
 
 ## Objective
 
@@ -262,7 +261,7 @@ Improve recall for long-form prose notes by indexing chunks for semantic retriev
 
 - chunk long notes
 - store chunk metadata
-- optionally attach embeddings
+- match chunks by stem and synonym
 - merge semantic candidates into the existing ranker
 - gate semantic retrieval by query mode
 
