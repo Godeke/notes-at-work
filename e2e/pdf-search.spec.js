@@ -1,4 +1,4 @@
-const { test, expect } = require('./fixtures');
+const { test, expect, appArgs } = require('./fixtures');
 const { pdfFixture } = require('../tests/helpers/pdfFixture');
 const fs = require('fs').promises;
 const path = require('path');
@@ -72,7 +72,7 @@ test('PDF and image OCR attachment search survive a full process restart', async
   await fs.writeFile(path.join(attachmentDirectory, 'scanned.pdf'), scannedPdfFixture(canvas.toBuffer('image/jpeg'), 1200, 220));
   const launch = () => electron.launch({
     ...(process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? { executablePath: process.env.NOTES_AT_WORK_TEST_EXECUTABLE } : {}),
-    args: process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? [] : [path.join(__dirname, '..')],
+    args: appArgs(appContext),
     env: { ...process.env, APPDATA: appContext.appDataRoot, LOCALAPPDATA: appContext.appDataRoot,
       NOTES_AT_WORK_CONFIG_PATH: appContext.configPath, NOTES_AT_WORK_CAPTURE_SHORTCUT: 'Control+Alt+Shift+F12' }
   });

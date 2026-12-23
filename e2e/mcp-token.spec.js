@@ -1,12 +1,12 @@
 const path = require('path');
 const { _electron: electron } = require('playwright');
-const { test, expect } = require('./fixtures');
+const { test, expect, appArgs } = require('./fixtures');
 
 async function launch(appContext) {
   const executablePath = process.env.NOTES_AT_WORK_TEST_EXECUTABLE;
   const app = await electron.launch({
     ...(executablePath ? { executablePath } : {}),
-    args: executablePath ? [] : [path.join(__dirname, '..')],
+    args: appArgs(appContext),
     env: {
       ...process.env,
       APPDATA: appContext.appDataRoot,

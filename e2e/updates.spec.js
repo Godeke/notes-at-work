@@ -2,7 +2,7 @@ const fs = require('fs').promises;
 const http = require('http');
 const path = require('path');
 const { _electron: electron } = require('playwright');
-const { test, expect } = require('./fixtures');
+const { test, expect, appArgs } = require('./fixtures');
 
 const LABEL = 'Check for Updates at Startup';
 
@@ -19,7 +19,7 @@ test('offers new versions, remembers a skipped one and can be turned off', async
   const launch = async (response) => {
     const app = await electron.launch({
       ...(executablePath ? { executablePath } : {}),
-      args: executablePath ? [] : [path.join(__dirname, '..')],
+      args: appArgs(appContext),
       env: {
         ...process.env,
         APPDATA: appContext.appDataRoot,

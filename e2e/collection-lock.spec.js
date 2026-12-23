@@ -2,13 +2,13 @@ const fs = require('fs').promises;
 const path = require('path');
 const { spawn } = require('child_process');
 const { _electron: electron } = require('playwright');
-const { test, expect } = require('./fixtures');
+const { test, expect, appArgs } = require('./fixtures');
 
 function launchOptions(context) {
   const executablePath = process.env.NOTES_AT_WORK_TEST_EXECUTABLE || require('electron');
   return {
     executablePath,
-    args: process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? [] : [path.join(__dirname, '..')],
+    args: appArgs(context),
     env: {
       ...process.env,
       APPDATA: context.appDataRoot,
