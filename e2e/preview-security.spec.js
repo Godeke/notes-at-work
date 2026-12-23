@@ -51,6 +51,7 @@ const heavyNotes = {
   brackets: '['.repeat(60000),
   emphasis: '*a **b '.repeat(30000),
   backticks: Array.from({ length: 900 }, (_, index) => `${'`'.repeat(index + 1)}a`).join(' '),
+  fences: Array(200).fill('```js\nconst a = 1;\n```').join('\n\n'),
   quotes: `${'>'.repeat(5000)}a`,
   prose: 'word '.repeat(190000),
   diagram: `\`\`\`mermaid\ngraph TD;\n${Array.from({ length: 700 }, (_, index) => `N${index}-->N${(index * 7 + 3) % 700};`).join('\n')}\n\`\`\``,

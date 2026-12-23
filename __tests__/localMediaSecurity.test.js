@@ -31,6 +31,7 @@ describe('local attachment media security', () => {
     'data/attachments/%2e%2e/%2e%2e/outside.png',
     'data/attachments/..%5c..%5coutside.png',
     'data/notes/note.png',
+    'data/attachments-other/image.png',
     'C:\\Users\\person\\secret.png',
     '/C:/Users/person/secret.png',
     '\\\\server\\share\\image.png',
