@@ -50,7 +50,7 @@ function createMcpHttpServer(options = {}) {
   const requestedPort = Number(options.port || process.env.NOTES_AT_WORK_MCP_PORT || DEFAULT_PORT);
   const serviceProvider = options.serviceProvider;
   const trackRequest = options.trackRequest || (request => request);
-  const authToken = options.authToken || crypto.randomBytes(32).toString('hex');
+  let authToken = options.authToken || crypto.randomBytes(32).toString('hex');
   const rateLimitMax = Number(options.rateLimitMax || 120);
   const rateLimitWindowMs = Number(options.rateLimitWindowMs || 60_000);
   const maxSessions = Number(options.maxSessions || 16);
@@ -213,6 +213,18 @@ function createMcpHttpServer(options = {}) {
     }
   });
 
+  const endSessions = () => {
+    sessions.forEach((session) => {
+      try {
+        clearTimeout(session.idleTimer);
+        session.res.end();
+      } catch {
+        // Ignore closed SSE sockets.
+      }
+    });
+    sessions.clear();
+  };
+
   const listen = (port) => new Promise((resolve, reject) => {
     server = createRequestServer();
     server.once('error', reject);
@@ -228,6 +240,12 @@ function createMcpHttpServer(options = {}) {
     getAuthToken() {
       return authToken;
     },
+    // Clients connected with the previous token are disconnected.
+    setAuthToken(token) {
+      if (!token) throw new Error('An auth token is required');
+      authToken = token;
+      endSessions();
+    },
     async start() {
       if (server && server.listening) return getStatus();
       try {
@@ -240,15 +258,7 @@ function createMcpHttpServer(options = {}) {
       }
     },
     async stop() {
-      sessions.forEach((session) => {
-        try {
-          clearTimeout(session.idleTimer);
-          session.res.end();
-        } catch {
-          // Ignore closed SSE sockets.
-        }
-      });
-      sessions.clear();
+      endSessions();
       requestCounts.clear();
 
       if (!server || !server.listening) {

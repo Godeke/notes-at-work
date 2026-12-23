@@ -357,6 +357,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const mcpConfigFeedback = document.getElementById('mcpConfigFeedback');
   const mcpConfigCopyBtn = document.getElementById('mcpConfigCopyBtn');
   const mcpConfigCloseBtn = document.getElementById('mcpConfigCloseBtn');
+  const mcpConfigNewTokenBtn = document.getElementById('mcpConfigNewTokenBtn');
   const historyModal = document.getElementById('historyModal');
   const historyModalSubtitle = document.getElementById('historyModalSubtitle');
   const historyListEl = document.getElementById('historyList');
@@ -4059,6 +4060,22 @@ window.addEventListener('DOMContentLoaded', () => {
     };
   }
 
+  if (mcpConfigNewTokenBtn) {
+    mcpConfigNewTokenBtn.onclick = async () => {
+      if (!window.confirm('Replace the MCP token? Clients using the current token stop working until you give them the new configuration.')) return;
+      mcpConfigNewTokenBtn.disabled = true;
+      try {
+        openMcpConfigModal(await window.api.resetMcpToken());
+        if (mcpConfigFeedback) mcpConfigFeedback.textContent = 'New token created. Update your MCP clients.';
+      } catch (error) {
+        log('MCP token error: ' + error.message);
+        if (mcpConfigFeedback) mcpConfigFeedback.textContent = 'Could not replace the token';
+      } finally {
+        mcpConfigNewTokenBtn.disabled = false;
+      }
+    };
+  }
+
   if (mcpConfigCloseBtn) {
     mcpConfigCloseBtn.onclick = () => closeMcpConfigModal();
   }
@@ -5655,7 +5672,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
           if (nextStatus && nextStatus.running) {
             setAutosaveStatus('MCP server running', { allowConflictOverride: true });
-            log(`MCP server running: ${nextStatus.sseUrl || nextStatus.mcpUrl || nextStatus.url}`);
+            log(`MCP server running: ${nextStatus.url}`); // The other URLs can contain the token.
             openMcpConfigModal(nextStatus);
           } else {
             setAutosaveStatus('MCP server stopped', { allowConflictOverride: true });

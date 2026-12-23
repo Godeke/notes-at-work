@@ -170,6 +170,23 @@ describe('mcpHttpServer', () => {
     await first.body.cancel();
   });
 
+  test('replacing the token rejects the old one and ends open sessions', async () => {
+    const started = await server.start();
+    const oldToken = server.getAuthToken();
+    const request = token => fetch(started.mcpUrl, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: {} })
+    });
+    const stream = await fetch(`${started.sseUrl}?token=${oldToken}`);
+
+    server.setAuthToken('replacement-token');
+
+    await stream.text(); // Resolves only when the server closes the stream.
+    expect((await request(oldToken)).status).toBe(401);
+    expect((await request('replacement-token')).status).toBe(200);
+  });
+
   test('stop closes the listener and clears URLs', async () => {
     await server.start();
     const stopped = await server.stop();

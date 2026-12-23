@@ -16,6 +16,7 @@ const ConfigManager = require('./src/configManager');
 const { moveNoteToCollection } = require('./src/noteCollectionMover');
 const { AutosaveWorkerRunner } = require('./src/autosaveWorkerRunner');
 const { createMcpHttpServer } = require('./src/mcpHttpServer');
+const { McpTokenStore } = require('./src/mcpTokenStore');
 const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
@@ -271,6 +272,7 @@ let autosaveWorkerRunner = null;
 let windowCloseSaveInProgress = false;
 let indexHealthPromise = null;
 let mcpHttpServer = null;
+let mcpTokenStore = null;
 let indexHealthState = {
   phase: 'idle',
   busy: false,
@@ -339,12 +341,25 @@ function emitMcpStatusChanged() {
   }
 }
 
-function ensureMcpHttpServer() {
+function getMcpTokenStore() {
+  if (!mcpTokenStore) mcpTokenStore = new McpTokenStore({
+    tokenPath: path.join(app.getPath('userData'), 'mcp-token.enc'),
+    safeStorage: require('electron').safeStorage
+  });
+  return mcpTokenStore;
+}
+
+async function ensureMcpHttpServer() {
+  const authToken = await getMcpTokenStore().getToken();
   if (!mcpHttpServer) {
     mcpHttpServer = createMcpHttpServer({
       serviceProvider: () => notesService,
-      trackRequest: trackCollectionWork
+      trackRequest: trackCollectionWork,
+      authToken
     });
+  } else if (mcpHttpServer.getAuthToken() !== authToken) {
+    // Another window replaced the token since this server was created.
+    mcpHttpServer.setAuthToken(authToken);
   }
   return mcpHttpServer;
 }
@@ -374,8 +389,16 @@ function getMcpServerStatus() {
 }
 
 async function startMcpServer() {
-  const status = await ensureMcpHttpServer().start();
+  const status = await (await ensureMcpHttpServer()).start();
   console.log('MAIN: MCP server running:', status.sseUrl || status.mcpUrl);
+  emitMcpStatusChanged();
+  return getMcpServerStatus();
+}
+
+async function resetMcpToken() {
+  const authToken = await getMcpTokenStore().resetToken();
+  if (mcpHttpServer) mcpHttpServer.setAuthToken(authToken);
+  console.log('MAIN: MCP token replaced');
   emitMcpStatusChanged();
   return getMcpServerStatus();
 }
@@ -1672,6 +1695,10 @@ ipcMain.handle('start-mcp-server', async () => {
 
 ipcMain.handle('stop-mcp-server', async () => {
   return await stopMcpServer();
+});
+
+ipcMain.handle('reset-mcp-token', async () => {
+  return await resetMcpToken();
 });
 
 ipcMain.handle('link-stats', async () => {
