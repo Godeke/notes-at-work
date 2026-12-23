@@ -38,5 +38,7 @@ describe('Electron security invariants', () => {
     expect(csp).toContain("base-uri 'none'");
     expect(csp).toContain("frame-src 'none'");
     expect(csp).toContain("connect-src 'self'");
+    expect(csp).toMatch(/img-src data: notes-media:;/);
+    expect(csp).not.toMatch(/file:/);
   });
 });

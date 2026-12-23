@@ -11,14 +11,18 @@
     mermaidSourceChars: 100_000
   });
 
-  function assessMarkdownRender(markdown, limits = DEFAULT_RENDER_LIMITS) {
+  // Counts the blocks the Markdown parser finds, so every way of writing a
+  // fence (``` or ~~~, indented, in a quote or list) falls under the limits.
+  function assessMarkdownRender(markdown, parse, limits = DEFAULT_RENDER_LIMITS) {
     const source = String(markdown || '');
-    const fencedBlocks = Array.from(source.matchAll(/^```([^\n]*)\n([\s\S]*?)^```\s*$/gm));
-    const mermaidBlocks = fencedBlocks.filter(match => match[1].trim().toLowerCase() === 'mermaid');
-    const codeChars = fencedBlocks.reduce((sum, match) => sum + match[2].length, 0);
-    const largestMermaid = mermaidBlocks.reduce((max, match) => Math.max(max, match[2].length), 0);
     const reasons = [];
-    if (source.length > limits.markdownChars) reasons.push('Markdown is too large to preview safely');
+    const tooLarge = source.length > limits.markdownChars;
+    if (tooLarge) reasons.push('Markdown is too large to preview safely');
+    const tokens = tooLarge ? [] : parse(source);
+    const fencedBlocks = tokens.filter(token => token.type === 'fence');
+    const mermaidBlocks = fencedBlocks.filter(token => /^mermaid(\s|$)/i.test(token.info.trim()));
+    const codeChars = fencedBlocks.reduce((sum, token) => sum + token.content.length, 0);
+    const largestMermaid = mermaidBlocks.reduce((max, token) => Math.max(max, token.content.length), 0);
     if (fencedBlocks.length > limits.codeBlocks) reasons.push('Too many fenced code blocks');
     if (codeChars > limits.codeChars) reasons.push('Fenced code content is too large');
     if (mermaidBlocks.length > limits.mermaidDiagrams) reasons.push('Too many Mermaid diagrams');
@@ -26,6 +30,7 @@
     return {
       allowed: reasons.length === 0,
       reasons,
+      tokens,
       markdownChars: source.length,
       codeBlockCount: fencedBlocks.length,
       codeChars,

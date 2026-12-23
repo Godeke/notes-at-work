@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut, net } = require('electron');
+const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut, net, protocol } = require('electron');
 const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeFileSecurity');
-const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
+const { MEDIA_SCHEME, createMediaRequestHandler, resolveNoteMedia } = require('./src/localMediaSecurity');
 const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -294,6 +294,8 @@ try {
 } catch (error) {
   console.error('MAIN: Failed to set sessionData path:', error);
 }
+
+protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true } }]);
 
 function getCollectionRoot() {
   return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
@@ -779,6 +781,8 @@ async function createWindow() {
     spellcheck: false,
     webPreferences: preferences
   });
+  // Extra collection windows use their own session, so register it per window.
+  win.webContents.session.protocol.handle(MEDIA_SCHEME, createMediaRequestHandler(getCollectionRoot));
   win.on('focus', () => {
     refreshRecentCollections().catch(error => console.warn('Failed to refresh collections:', error.message));
   });
@@ -1942,7 +1946,7 @@ ipcMain.handle('resolve-attachment-media', async (e, relPath) => {
   try {
     return {
       ok: true,
-      url: resolveAttachmentMediaPath(getCollectionRoot(), relPath).fileUrl
+      url: resolveNoteMedia(getCollectionRoot(), relPath).mediaUrl
     };
   } catch (error) {
     return { ok: false, error: error.message || 'blocked-local-media' };

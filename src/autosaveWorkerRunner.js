@@ -40,8 +40,7 @@ class AutosaveWorkerRunner {
     };
     worker.on('error', rejectPending);
     worker.on('exit', (code) => {
-      if (code !== 0) rejectPending(new Error(`Autosave worker exited with code ${code}`));
-      else if (this.worker === worker) this.worker = null;
+      rejectPending(new Error(`Autosave worker exited with code ${code}`));
     });
     this.worker = worker;
     return worker;
