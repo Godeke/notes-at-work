@@ -2,6 +2,7 @@ const { analyzeQuery } = require('./searchQueryAnalyzer');
 const { parseSearchFilters, matchesSearchFilters } = require('./searchFilters');
 const SearchRanker = require('./searchRanker');
 const SearchSemanticRetriever = require('./searchSemanticRetriever');
+const { SearchSynonyms } = require('./searchSynonyms');
 const { boundedLevenshtein } = require('./searchTextUtils');
 
 class SearchManager {
@@ -12,6 +13,7 @@ class SearchManager {
     this.semanticRetriever = new SearchSemanticRetriever({
       enabled: !!options.enableSemanticSearch
     });
+    this.synonyms = new SearchSynonyms({ filePath: options.synonymsPath });
     this.fuzzyBucketCache = null;
     this.fuzzyBucketVersion = null;
     this.postingLookupCache = null;
@@ -26,6 +28,8 @@ class SearchManager {
     const parsed = parseSearchFilters(query);
     const analysis = analyzeQuery(parsed.text);
     if (!analysis.raw && !parsed.filters.length) return { titleMatches: [], contentMatches: [], results: [] };
+
+    if (this.semanticRetriever.isEnabled()) await this.synonyms.refresh();
 
     const candidateInfo = analysis.raw ? this.getCandidateInfo(analysis)
       : new Map(this.getSearchableNotePaths().map(notePath => [notePath, {}]));
@@ -244,7 +248,7 @@ class SearchManager {
     const postings = this.indexManager.searchPostings || {};
     const fuzzyBuckets = this.ensureFuzzyBucketCache();
     const postingLookups = this.ensurePostingLookupCache();
-    const semanticCandidates = this.semanticRetriever.retrieve(analysis, this.indexManager);
+    const semanticCandidates = this.semanticRetriever.retrieve(analysis, this.indexManager, this.synonyms.lookup);
     const candidates = new Map();
 
     const markCandidate = (candidatePath, meta = {}) => {

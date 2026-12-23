@@ -30,6 +30,5 @@ describe('searchChunkBuilder', () => {
     expect(chunks[0].text).toContain('release plan tracks launch timing');
     expect(chunks[1].heading).toBe('Risks');
     expect(chunks[1].text).toContain('customer outage');
-    expect(chunks[1].semanticTerms).toEqual(expect.arrayContaining(['timeline', 'schedule', 'milestone']));
   });
 });

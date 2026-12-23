@@ -50,9 +50,8 @@ Additional Phase 2 work now implemented:
 
 Remaining limitations:
 
-- there is still no semantic retrieval for long-form notes
 - there is no matched-term highlighting in the UI yet
-- stemming, synonym expansion, and concept-level recall are still future work
+- concept-level recall beyond the synonym groups is still future work
 
 ## Observed Note Shapes
 
@@ -438,7 +437,6 @@ Useful outputs:
 - generated keywords
 - canonical concepts or aliases
 - section summaries for long notes
-- optional chunk embeddings
 
 ### For operational notes
 
@@ -493,7 +491,7 @@ Example:
 
 ## Optional Semantic Retrieval
 
-Semantic retrieval is useful mainly for longer prose notes where wording varies.
+Semantic retrieval is useful mainly for longer prose notes where wording varies. It matches note sections by word stem and synonym. Embedding-based similarity was considered and dropped: daily use has not shown a need for it, and it would require a bundled model or sending note text to an outside service.
 
 It is not the right primary tool for:
 
@@ -503,7 +501,7 @@ It is not the right primary tool for:
 
 ### Recommended semantic unit
 
-Embed chunks, not whole notes.
+Match chunks, not whole notes.
 
 Chunk by:
 
@@ -524,8 +522,7 @@ Example:
     "path": "data/notes/text-chef.md",
     "chunkId": "text-chef#purpose",
     "heading": "Purpose",
-    "text": "Text Chef is intended to be a lightweight alternative...",
-    "embedding": []
+    "text": "Text Chef is intended to be a lightweight alternative..."
   }
 ]
 ```
@@ -534,11 +531,9 @@ Example:
 
 Run semantic retrieval only when:
 
-- the query is natural-language or mixed
+- the query is not exact-ish, such as a command, path, or identifier
 - semantic features are enabled
-- the collection has enrichment coverage for enough notes
-
-Do not run semantic retrieval for obviously exact-ish queries unless explicitly requested by the user.
+- the note is prose or mixed
 
 ## Snippets and Result Explanations
 
@@ -697,7 +692,7 @@ Remaining polish:
 ### Phase 3: Semantic Retrieval
 
 - chunk long notes
-- add optional embeddings
+- match chunks by stem and synonym
 - merge semantic candidates into ranking for prose-focused queries
 - measure quality and latency impact
 

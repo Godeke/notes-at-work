@@ -37,8 +37,7 @@ describe('searchHybridRanking', () => {
             noteType: 'prose',
             chunkId: 'release-plan#1',
             heading: 'Timeline',
-            text: 'The release timeline depends on customer communication.',
-            semanticTerms: ['release', 'timeline', 'customer', 'communication', 'rollout', 'schedule']
+            text: 'The release timeline depends on customer communication.'
           }
         ]
       }
@@ -112,8 +111,7 @@ describe('searchHybridRanking', () => {
             noteType: 'prose',
             chunkId: 'release-plan#1',
             heading: 'Timeline',
-            text: 'A rollout schedule for production work.',
-            semanticTerms: ['rollout', 'schedule', 'release', 'timeline', 'deployment']
+            text: 'A rollout schedule for production work.'
           }
         ]
       }

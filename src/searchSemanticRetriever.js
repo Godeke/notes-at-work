@@ -1,4 +1,9 @@
-const { buildSemanticTerms, expandSemanticTerms } = require('./searchSemanticUtils');
+const { porterStem } = require('./porterStemmer');
+const { BUILT_IN_LOOKUP } = require('./searchSynonyms');
+const { normalizeTextToTerms } = require('./searchTextUtils');
+
+const STEM_MATCH_SCORE = 6;
+const SYNONYM_MATCH_SCORE = 4;
 
 class SearchSemanticRetriever {
   constructor(options = {}) {
@@ -10,6 +15,7 @@ class SearchSemanticRetriever {
     }, options);
     this.chunkCache = null;
     this.chunkCacheVersion = null;
+    this.chunkStems = new WeakMap();
   }
 
   isEnabled() {
@@ -19,7 +25,7 @@ class SearchSemanticRetriever {
   shouldRetrieve(analysis, indexManager) {
     if (!this.isEnabled()) return false;
     if (!analysis || !analysis.raw || analysis.isExactish) return false;
-    if ((analysis.normalizedTerms || []).length < 2) return false;
+    if ((analysis.normalizedTerms || []).length === 0) return false;
 
     const chunkCount = Object.values(indexManager.searchChunks || {})
       .reduce((total, chunks) => total + (Array.isArray(chunks) ? chunks.length : 0), 0);
@@ -39,14 +45,24 @@ class SearchSemanticRetriever {
     return this.chunkCache;
   }
 
-  retrieve(analysis, indexManager) {
+  // Stems come from the stored chunk text, so a change to the stemmer or the
+  // synonyms never requires an index rebuild.
+  getChunkStems(chunk) {
+    let stems = this.chunkStems.get(chunk);
+    if (!stems) {
+      const terms = normalizeTextToTerms(`${chunk.heading || ''}\n${chunk.text || ''}`);
+      stems = new Set(terms.map(porterStem));
+      this.chunkStems.set(chunk, stems);
+    }
+    return stems;
+  }
+
+  retrieve(analysis, indexManager, synonymLookup = BUILT_IN_LOOKUP) {
     if (!this.shouldRetrieve(analysis, indexManager)) return new Map();
 
-    const queryTerms = analysis.normalizedTerms || [];
-    const querySemanticTerms = new Set(buildSemanticTerms(analysis.raw));
-    const perTermConcepts = new Map();
-    queryTerms.forEach((term) => {
-      perTermConcepts.set(term, new Set(expandSemanticTerms([term])));
+    const queryTerms = (analysis.normalizedTerms || []).map(term => {
+      const stem = porterStem(term);
+      return { term, stem, synonyms: Array.from(synonymLookup.get(stem) || []) };
     });
 
     const byPath = new Map();
@@ -54,17 +70,18 @@ class SearchSemanticRetriever {
       if (!chunk || !chunk.path) return;
       if (!this.options.proseNoteTypes.has(chunk.noteType || 'mixed')) return;
 
-      const chunkTerms = new Set(chunk.semanticTerms || []);
-      const matchedTerms = queryTerms.filter((term) => {
-        const concepts = perTermConcepts.get(term) || new Set([term]);
-        if (chunkTerms.has(term)) return true;
-        return Array.from(concepts).some(concept => chunkTerms.has(concept));
-      });
+      const chunkStems = this.getChunkStems(chunk);
+      let score = 0;
+      for (const { stem, synonyms } of queryTerms) {
+        if (chunkStems.has(stem)) {
+          score += STEM_MATCH_SCORE;
+        } else if (synonyms.some(synonym => chunkStems.has(synonym))) {
+          score += SYNONYM_MATCH_SCORE;
+        } else {
+          return;
+        }
+      }
 
-      if (matchedTerms.length !== queryTerms.length) return;
-
-      const overlap = Array.from(querySemanticTerms).filter(term => chunkTerms.has(term)).length;
-      const score = matchedTerms.length * 6 + overlap / Math.max(chunkTerms.size, 8);
       const current = byPath.get(chunk.path);
       if (!current || score > current.score) {
         byPath.set(chunk.path, {
@@ -72,7 +89,7 @@ class SearchSemanticRetriever {
           chunkId: chunk.chunkId,
           heading: chunk.heading || '',
           text: chunk.text || '',
-          matchedTerms
+          matchedTerms: queryTerms.map(({ term }) => term)
         });
       }
     });
