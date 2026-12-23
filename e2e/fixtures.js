@@ -76,6 +76,13 @@ async function createTestCollection() {
   };
 }
 
+// Electron ignores APPDATA on Windows, so without this switch the app would
+// write its logs and MCP token to the real user's profile.
+function appArgs(appContext) {
+  const entry = process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? [] : [path.join(__dirname, '..')];
+  return [...entry, `--user-data-dir=${path.join(appContext.appDataRoot, 'profile')}`];
+}
+
 async function createNoteViaApi(page, appContext, title, content = '') {
   const created = await page.evaluate(({ title: nextTitle, content: nextContent }) => {
     return window.api.createNote(nextTitle, nextContent);
@@ -105,7 +112,7 @@ const test = base.extend({
   electronApp: async ({ appContext }, use) => {
     const app = await electron.launch({
       ...(process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? { executablePath: process.env.NOTES_AT_WORK_TEST_EXECUTABLE } : {}),
-      args: process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? [] : [path.join(__dirname, '..')],
+      args: appArgs(appContext),
       env: {
         ...process.env,
         APPDATA: appContext.appDataRoot,
@@ -148,6 +155,7 @@ const test = base.extend({
 });
 
 module.exports = {
+  appArgs,
   test,
   expect,
   createNoteViaApi,

@@ -78,4 +78,6 @@ npm install
 npm run dist
 ```
 
+The packaged app asks GitHub for the latest release when it starts and offers to open the download page if there is a newer version. It does not download or install anything itself. Turn this off with **Help > Check for Updates at Startup**, or check at any time with **Help > Check for Updates...**.
+
 Installer output is written to `./dist`. Packaged builds create their default writable collection under the app's Electron `userData` directory instead of the installation folder.

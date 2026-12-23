@@ -1,4 +1,4 @@
-const { test, expect } = require('./fixtures');
+const { test, expect, appArgs } = require('./fixtures');
 const path = require('path');
 const { _electron: electron } = require('playwright');
 const fs = require('fs').promises;
@@ -85,7 +85,8 @@ test('second note edits save independently and survive workspace reload', async 
 test('last note and selection survive a complete process restart', async ({ appContext }) => {
   test.setTimeout(45000);
   const launch = () => electron.launch({
-    args: [path.join(__dirname, '..')],
+    ...(process.env.NOTES_AT_WORK_TEST_EXECUTABLE ? { executablePath: process.env.NOTES_AT_WORK_TEST_EXECUTABLE } : {}),
+    args: appArgs(appContext),
     env: { ...process.env, APPDATA: appContext.appDataRoot, LOCALAPPDATA: appContext.appDataRoot, NOTES_AT_WORK_CONFIG_PATH: appContext.configPath,
       NOTES_AT_WORK_CAPTURE_SHORTCUT: 'Control+Alt+Shift+F12' }
   });

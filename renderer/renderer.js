@@ -3856,6 +3856,7 @@ window.addEventListener('DOMContentLoaded', () => {
         ['Deleted Notes — Ctrl+Shift+Backspace', 'Browse and restore recently deleted notes. Clean Up Old removes entries outside the 30-day retention period.'],
         ['Diagnostics — Ctrl+R', 'Inspect collection and index health, check consistency, and rebuild indexes when needed.'],
         ['Toggle Debug Log — Ctrl+D / Developer Tools', 'Use the Help menu to show troubleshooting information.'],
+        ['Check for Updates', 'Use the Help menu to look for a newer version on GitHub. The app also checks when it starts; turn that off with Help > Check for Updates at Startup. Checks send no note content.'],
         ['Start / Stop MCP Server', 'Enable or stop the local connection for an external AI client. Starting it shows the client configuration to copy.']
       ]]
     ];

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut, net } = require('electron');
 const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeFileSecurity');
 const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
 const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
@@ -17,6 +17,7 @@ const { moveNoteToCollection } = require('./src/noteCollectionMover');
 const { AutosaveWorkerRunner } = require('./src/autosaveWorkerRunner');
 const { createMcpHttpServer } = require('./src/mcpHttpServer');
 const { McpTokenStore } = require('./src/mcpTokenStore');
+const { checkForUpdate } = require('./src/updateChecker');
 const chokidar = require('chokidar');
 const hljs = require('highlight.js/lib/common');
 
@@ -641,15 +642,77 @@ function createCollectionService(folder) {
   });
 }
 
-async function rememberCollection(folder) {
+async function updateConfig(change) {
   await withConfigLock(configManager.configPath, async () => {
     const latest = new ConfigManager(configManager.configPath);
     await latest.loadConfig();
-    latest.config.currentCollection = folder;
-    latest.addToRecentCollections(folder);
+    change(latest);
     await latest.saveConfig();
     configManager.config = latest.config;
   });
+}
+
+async function rememberCollection(folder) {
+  await updateConfig((latest) => {
+    latest.config.currentCollection = folder;
+    latest.addToRecentCollections(folder);
+  });
+}
+
+// Automatic checks stay quiet unless there is a new version to offer.
+async function runUpdateCheck({ automatic = false } = {}) {
+  let update;
+  try {
+    update = await checkForUpdate({
+      currentVersion: app.getVersion(),
+      fetchImpl: (url, options) => net.fetch(url, options),
+      url: process.env.NOTES_AT_WORK_UPDATE_URL || undefined
+    });
+  } catch (error) {
+    console.warn('MAIN: Update check failed:', error.message);
+    if (!automatic) await showUpdateMessage({
+      type: 'warning',
+      message: 'Could not check for updates',
+      detail: error.message
+    });
+    return;
+  }
+
+  if (!update) {
+    if (!automatic) await showUpdateMessage({
+      type: 'info',
+      message: `NotesAtWork ${app.getVersion()} is up to date`
+    });
+    return;
+  }
+  if (automatic && configManager.config.skippedUpdateVersion === update.version) return;
+
+  const { response } = await showUpdateMessage({
+    type: 'info',
+    message: `NotesAtWork ${update.version} is available`,
+    detail: `You have ${app.getVersion()}. Close all NotesAtWork windows before you run the new installer.`,
+    buttons: ['Open Download Page', 'Later', 'Skip This Version'],
+    defaultId: 0,
+    cancelId: 1
+  });
+  if (response === 0) await shell.openExternal(update.pageUrl);
+  if (response === 2) await updateConfig(latest => { latest.config.skippedUpdateVersion = update.version; });
+}
+
+async function showUpdateMessage(options) {
+  if (!win || win.isDestroyed()) return { response: options.cancelId ?? 0 };
+  return dialog.showMessageBox(win, { title: 'NotesAtWork Updates', noLink: true, ...options });
+}
+
+function reportUpdateError(error) {
+  console.error('MAIN: Update action failed:', error.message);
+}
+
+function startAutomaticUpdateCheck() {
+  // Development runs would always look out of date or unreleased.
+  if (!app.isPackaged && !process.env.NOTES_AT_WORK_UPDATE_URL) return;
+  if (configManager.config.checkForUpdates === false) return;
+  runUpdateCheck({ automatic: true }).catch(reportUpdateError);
 }
 
 async function refreshRecentCollections() {
@@ -1037,6 +1100,17 @@ function createMenu() {
           label: 'Diagnostics',
           accelerator: 'CmdOrCtrl+R',
           click: () => win && !win.isDestroyed() && win.webContents.send('menu-command', 'open-diagnostics')
+        },
+        { type: 'separator' },
+        {
+          label: 'Check for Updates...',
+          click: () => runUpdateCheck().catch(reportUpdateError)
+        },
+        {
+          label: 'Check for Updates at Startup',
+          type: 'checkbox',
+          checked: configManager.config.checkForUpdates !== false,
+          click: item => updateConfig(latest => { latest.config.checkForUpdates = item.checked; }).catch(reportUpdateError)
         }
       ]
     }
@@ -1216,7 +1290,10 @@ app.whenReady().then(async () => {
   }
   
   if (!await createWindow()) return app.quit();
-  if (!requestedCollection) registerCaptureShortcut();
+  if (!requestedCollection) {
+    registerCaptureShortcut();
+    win.webContents.once('did-finish-load', startAutomaticUpdateCheck);
+  }
 }).catch(error => {
   dialog.showErrorBox('Error Opening Collection', error.message);
   app.quit();
