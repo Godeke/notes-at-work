@@ -68,6 +68,17 @@ describe('local attachment media security', () => {
 
     afterEach(() => fs.rm(base, { recursive: true, force: true }));
 
+    test('rejects oversized files and directories with image extensions', async () => {
+      const dir = path.join(base, 'collection', 'data', 'attachments', 'note');
+      await fs.mkdir(path.join(dir, 'folder.png'));
+      const large = path.join(dir, 'large.png');
+      await fs.writeFile(large, '');
+      await fs.truncate(large, 10 * 1024 * 1024 + 1);
+      for (const name of ['large.png', 'folder.png']) {
+        expect((await handle({ url: 'notes-media://attachments/note/' + name })).status).toBe(404);
+      }
+    });
+
     test('serves an attachment image', async () => {
       const response = await handle({ url: 'notes-media://attachments/note/my%20photo.png' });
       expect(response.status).toBe(200);

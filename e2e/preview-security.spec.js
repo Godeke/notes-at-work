@@ -47,6 +47,15 @@ test('the preview loads attachment images and nothing else', async ({ page, appC
   expect(loaded).toBe(false);
 });
 
+test('inserting an image preserves literal percent escapes in its filename', async ({ page, createNote }) => {
+  await createNote('Literal Percent', 'Image');
+  await page.evaluate(() => window.api.uiOpenNote('literal-percent'));
+  await page.locator('#filePicker').setInputFiles({ name: 'chart%20final.png', mimeType: 'image/png', buffer: PNG });
+  const image = page.locator('#preview img');
+  await expect(image).toHaveAttribute('src', 'notes-media://attachments/literal-percent/chart%2520final.png');
+  await expect.poll(() => image.evaluate(img => img.naturalWidth)).toBe(1);
+});
+
 const heavyNotes = {
   brackets: '['.repeat(60000),
   emphasis: '*a **b '.repeat(30000),

@@ -11,6 +11,13 @@
     mermaidSourceChars: 100_000
   });
 
+  // Encode raw filesystem names once, including literal percent signs and Markdown delimiters.
+  function encodeImagePath(relativePath) {
+    return relativePath.split('/').map(segment =>
+      encodeURIComponent(segment).replace(/\(/g, '%28').replace(/\)/g, '%29')
+    ).join('/');
+  }
+
   // Counts the blocks the Markdown parser finds, so every way of writing a
   // fence (``` or ~~~, indented, in a quote or list) falls under the limits.
   function assessMarkdownRender(markdown, parse, limits = DEFAULT_RENDER_LIMITS) {
@@ -66,5 +73,5 @@
       .finally(() => clearTimeout(timer));
   }
 
-  return { DEFAULT_RENDER_LIMITS, assessMarkdownRender, createLatestRenderScheduler, withTimeout };
+  return { encodeImagePath, DEFAULT_RENDER_LIMITS, assessMarkdownRender, createLatestRenderScheduler, withTimeout };
 });

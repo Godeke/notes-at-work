@@ -4,6 +4,7 @@ const { resolvePathWithinRoot } = require('./nativeFileSecurity');
 
 // The page's content security policy allows images only from this scheme and
 // data URLs, so a note can't make the app load any other local or network file.
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MEDIA_SCHEME = 'notes-media';
 const MEDIA_HOST = 'attachments';
 const ATTACHMENTS_PREFIX = 'data/attachments/';
@@ -69,7 +70,23 @@ async function readAttachmentMedia(collectionRoot, mediaUrl) {
   resolvePathWithinRoot(attachmentsRoot, path.relative(attachmentsRoot, realPath));
   const contentType = IMAGE_MEDIA_TYPES[path.extname(realPath).toLowerCase()];
   if (!contentType) throw new Error('Local media must use a supported image extension');
-  return { body: await fs.readFile(realPath), contentType };
+  const file = await fs.open(realPath, 'r');
+  try {
+    const stat = await file.stat();
+    const { size } = stat;
+    if (!stat.isFile() || size > MAX_IMAGE_BYTES) throw new Error('Invalid attachment or image too large');
+    // Bound the read even if a sync client grows the file after stat.
+    const body = Buffer.alloc(size);
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await file.read(body, offset, size - offset, offset);
+      if (!bytesRead) throw new Error('Attachment changed while reading');
+      offset += bytesRead;
+    }
+    return { body, contentType };
+  } finally {
+    await file.close();
+  }
 }
 
 function createMediaRequestHandler(getCollectionRoot) {

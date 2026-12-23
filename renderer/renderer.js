@@ -48,7 +48,7 @@ window.addEventListener('DOMContentLoaded', () => {
     resolveFindStepFocusElement
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
-  const { assessMarkdownRender, createLatestRenderScheduler, withTimeout } = window.renderSecurity || {};
+  const { encodeImagePath, assessMarkdownRender, createLatestRenderScheduler, withTimeout } = window.renderSecurity || {};
 
   if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !isPreviewSourceLineVisible || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement || !assessMarkdownRender || !createLatestRenderScheduler || !withTimeout) {
     console.error('RENDERER: Preview sync helpers are unavailable');
@@ -4481,7 +4481,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (res && res.error) { log('Attachment error: ' + res.error); return; }
     const relPath = res.path;
   const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-  const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+  const snippet = isImage ? `![${file.name}](${encodeImagePath(relPath)})` : `[${file.name}](${relPath})`;
   // Append markdown reference at end
   editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
         await renderPreview();
@@ -4659,7 +4659,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     const relPath = res.path;
     const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-    const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+    const snippet = isImage ? `![${file.name}](${encodeImagePath(relPath)})` : `[${file.name}](${relPath})`;
     editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
     await renderPreview();
     updateGlobalDirty(true);
