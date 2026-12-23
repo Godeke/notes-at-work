@@ -50,9 +50,9 @@ Additional Phase 2 work now implemented:
 
 Remaining limitations:
 
-- there is still no semantic retrieval for long-form notes
+- semantic retrieval covers stemming and synonyms only; embedding-based similarity is not implemented
 - there is no matched-term highlighting in the UI yet
-- stemming, synonym expansion, and concept-level recall are still future work
+- concept-level recall beyond the synonym groups is still future work
 
 ## Observed Note Shapes
 

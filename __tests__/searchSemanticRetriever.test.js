@@ -14,8 +14,7 @@ describe('searchSemanticRetriever', () => {
               noteType: 'prose',
               chunkId: 'release-plan#1',
               heading: 'Timeline',
-              text: 'The release timeline depends on customer communication.',
-              semanticTerms: ['release', 'timeline', 'customer', 'communication', 'rollout', 'schedule']
+              text: 'The release timeline depends on customer communication.'
             }
           ]
         }
@@ -42,8 +41,7 @@ describe('searchSemanticRetriever', () => {
               noteType: 'mixed',
               chunkId: 'command#1',
               heading: '',
-              text: 'Deployment target org notes.',
-              semanticTerms: ['deployment', 'target', 'org']
+              text: 'Deployment target org notes.'
             }
           ]
         }

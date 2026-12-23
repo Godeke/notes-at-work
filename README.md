@@ -30,6 +30,16 @@ npm install
 npm test
 ```
 
+Search matches word forms (`planning` finds `planned`) and common synonyms (`absent` finds `missing`) in prose notes. To add words your team uses, create `data/synonyms.txt` in the collection folder with one group per line:
+
+```text
+# Single words only, separated by commas
+ticket, case, issue
+prod, production, live
+```
+
+The app and the MCP server read the file at the next search, so edits need no restart or index rebuild.
+
 How to rebuild indexes manually:
 
 ```powershell

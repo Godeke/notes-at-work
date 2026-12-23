@@ -1,6 +1,7 @@
 const FileManager = require('./fileManager');
 const IndexManager = require('./indexManager');
 const SearchManager = require('./searchManager');
+const { SYNONYMS_FILE_NAME } = require('./searchSynonyms');
 const PdfAttachmentIndex = require('./pdfAttachmentIndex');
 const { parseSearchFilters, matchesSearchFilters } = require('./searchFilters');
 const { SearchEnrichmentManager } = require('./searchEnrichmentManager');
@@ -67,7 +68,8 @@ class NotesService {
     });
     
     this.searchManager = new SearchManager(this.indexManager, this.fileManager, {
-      enableSemanticSearch: this.settings.enable_search_semantics !== false
+      enableSemanticSearch: this.settings.enable_search_semantics !== false,
+      synonymsPath: path.join(path.dirname(this.settings.indexes_directory), SYNONYMS_FILE_NAME)
     });
     this.searchEnrichmentManager = new SearchEnrichmentManager({
       indexManager: this.indexManager,

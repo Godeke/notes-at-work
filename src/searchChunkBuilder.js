@@ -1,5 +1,3 @@
-const { buildSemanticTerms } = require('./searchSemanticUtils');
-
 function cleanChunkText(text) {
   return String(text || '')
     .replace(/```[\s\S]*?```/g, ' ')
@@ -79,7 +77,6 @@ function buildSearchChunks({ slug, path, title, content, noteType }) {
         chunkId: `${slug || 'note'}#${index + 1}`,
         heading: chunk.heading || '',
         text: chunkText,
-        semanticTerms: buildSemanticTerms(`${chunk.heading || ''}\n${chunkText}`),
         embedding: null
       };
     })

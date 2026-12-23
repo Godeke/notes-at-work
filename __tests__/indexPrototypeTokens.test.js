@@ -2,7 +2,7 @@ const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
 const IndexManager = require('../src/indexManager');
-const { expandSemanticTerms } = require('../src/searchSemanticUtils');
+const { buildSynonymLookup } = require('../src/searchSynonyms');
 
 describe('Index tokens matching inherited object properties', () => {
   let base;
@@ -59,9 +59,9 @@ describe('Index tokens matching inherited object properties', () => {
     expect(manager.searchByContent('constructor')).toEqual([]);
   });
 
-  test('treats prototype property names as ordinary semantic terms', () => {
-    expect(expandSemanticTerms(['constructor', '__proto__'])).toEqual(
-      expect.arrayContaining(['constructor', '__proto__'])
-    );
+  test('treats prototype property names as ordinary synonym terms', () => {
+    expect(buildSynonymLookup().get('constructor')).toBeUndefined();
+    const lookup = buildSynonymLookup([['constructor', 'builder']]);
+    expect(Array.from(lookup.get('constructor'))).toEqual(['builder']);
   });
 });
