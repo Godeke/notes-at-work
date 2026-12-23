@@ -3233,7 +3233,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (protectsCurrentBuffer) {
       if (options.focusEditor && !editorEl.disabled) {
         requestAnimationFrame(() => {
-          if (currentPath === relPath && !editorEl.disabled) {
+          if (currentPath === relPath && !editorEl.disabled && newNoteModal?.style.display !== 'block') {
             window.focus();
             editorEl.focus({ preventScroll: true });
           }
@@ -3338,7 +3338,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
       if (options.focusEditor && isEditable) {
         requestAnimationFrame(() => {
-          if (currentPath === relPath && !editorEl.disabled) {
+          if (currentPath === relPath && !editorEl.disabled && newNoteModal?.style.display !== 'block') {
             window.focus();
             editorEl.focus({ preventScroll: true });
             const selectionStart = editorEl.selectionStart;
@@ -3635,10 +3635,8 @@ window.addEventListener('DOMContentLoaded', () => {
     newNoteCancelBtn.disabled = false;
     newNoteModal.style.display = 'block';
 
-    setTimeout(() => {
-      newNoteInput.focus();
-      newNoteInput.select();
-    }, 100);
+    newNoteInput.focus();
+    newNoteInput.select();
 
     const hideNewNoteModal = () => {
       newNoteModal.style.display = 'none';
