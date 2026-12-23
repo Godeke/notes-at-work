@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('api', {
   getMcpStatus: () => ipcRenderer.invoke('get-mcp-status'),
   startMcpServer: () => ipcRenderer.invoke('start-mcp-server'),
   stopMcpServer: () => ipcRenderer.invoke('stop-mcp-server'),
+  resetMcpToken: () => ipcRenderer.invoke('reset-mcp-token'),
   attachFile: (notePath, fileName, base64Data) => ipcRenderer.invoke('attach-file', notePath, fileName, base64Data),
   listAttachments: (notePath) => ipcRenderer.invoke('list-attachments', notePath),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
