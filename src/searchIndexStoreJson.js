@@ -41,8 +41,8 @@ class SearchIndexStoreJson extends SearchIndexStore {
       this.indexesDirectory,
       `.tmp-${filename}-${process.pid || 'pid'}-${Date.now()}-${Math.random().toString(16).slice(2)}`
     );
-    await fs.writeFile(tempPath, nextContent, 'utf8');
     try {
+      await fs.writeFile(tempPath, nextContent, 'utf8');
       for (let attempt = 0; attempt < 5; attempt += 1) {
         try {
           await fs.rename(tempPath, filePath);

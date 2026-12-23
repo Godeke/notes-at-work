@@ -60,9 +60,8 @@ class FileManager {
     const suffix = `${process.pid || 'pid'}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tmp = path.join(dir, `.tmp-${suffix}`);
 
-    await fs.writeFile(tmp, content, 'utf8');
-
     try {
+      await fs.writeFile(tmp, content, 'utf8');
       try {
         await fs.rename(tmp, filepath);
         return;

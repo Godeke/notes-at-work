@@ -1,6 +1,6 @@
-const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut, net } = require('electron');
+const { app, BrowserWindow, ipcMain: electronIpcMain, shell, Menu, dialog, clipboard, globalShortcut, net, protocol } = require('electron');
 const { classifyNativeOpenPath, resolvePathWithinRoot } = require('./src/nativeFileSecurity');
-const { resolveAttachmentMediaPath } = require('./src/localMediaSecurity');
+const { MEDIA_SCHEME, createMediaRequestHandler, resolveNoteMedia } = require('./src/localMediaSecurity');
 const { createSecureWebPreferences, isTrustedIpcEvent } = require('./src/electronSecurity');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -294,6 +294,8 @@ try {
 } catch (error) {
   console.error('MAIN: Failed to set sessionData path:', error);
 }
+
+protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true } }]);
 
 function getCollectionRoot() {
   return notesService && notesService.collectionRoot ? notesService.collectionRoot : process.cwd();
@@ -779,6 +781,8 @@ async function createWindow() {
     spellcheck: false,
     webPreferences: preferences
   });
+  // Extra collection windows use their own session, so register it per window.
+  win.webContents.session.protocol.handle(MEDIA_SCHEME, createMediaRequestHandler(getCollectionRoot));
   win.on('focus', () => {
     refreshRecentCollections().catch(error => console.warn('Failed to refresh collections:', error.message));
   });
@@ -1323,12 +1327,12 @@ app.on('before-quit', () => {
 function registerCaptureShortcut() {
   try {
     captureShortcutRegistered = globalShortcut.register(captureShortcut, () => {
-      openCaptureWindow().catch(error => console.error('Quick capture failed:', error.message));
+      openCaptureWindow({ globalShortcut: true }).catch(error => console.error('Quick capture failed:', error.message));
     });
   } catch (error) { console.warn('Quick capture shortcut unavailable:', error.message); }
 }
 
-async function openCaptureWindow() {
+async function openCaptureWindow({ globalShortcut = false } = {}) {
   if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) {
     captureWindow.focus();
     return true;
@@ -1339,6 +1343,15 @@ async function openCaptureWindow() {
     captureService = notesService;
     try { capturePreviousHandle = await getForegroundWindow(); }
     catch (error) { capturePreviousHandle = null; console.warn('Capture focus snapshot unavailable:', error.message); }
+    // On a global shortcut Electron may still report the main window as focused
+    // after Windows has switched to another application.
+    if (globalShortcut && capturePreviousHandle) {
+      capturePreviousWindow = BrowserWindow.getAllWindows().find(candidate => {
+        const handle = candidate.getNativeWindowHandle();
+        const value = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE();
+        return value.toString() === capturePreviousHandle;
+      }) || null;
+    }
     if (captureService !== notesService) throw new Error('Collection changed while opening capture. Try again.');
     if (!captureWindow || captureWindow.isDestroyed()) {
       captureWindow = new BrowserWindow({
@@ -1942,7 +1955,7 @@ ipcMain.handle('resolve-attachment-media', async (e, relPath) => {
   try {
     return {
       ok: true,
-      url: resolveAttachmentMediaPath(getCollectionRoot(), relPath).fileUrl
+      url: resolveNoteMedia(getCollectionRoot(), relPath).mediaUrl
     };
   } catch (error) {
     return { ok: false, error: error.message || 'blocked-local-media' };

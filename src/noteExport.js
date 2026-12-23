@@ -9,13 +9,13 @@ const MAX_EMBEDDED_BYTES = 25 * 1024 * 1024;
 
 async function buildNoteExport({ content, title, collectionRoot, notePath }) {
   if (typeof content !== 'string') throw new Error('Note content must be text');
-  const assessment = assessMarkdownRender(content);
-  if (!assessment.allowed) throw new Error(assessment.reasons.join('. '));
   const parser = new MarkdownIt({ html: false, linkify: true, typographer: true });
+  const assessment = assessMarkdownRender(content, source => parser.parse(source, {}));
+  if (!assessment.allowed) throw new Error(assessment.reasons.join('. '));
   const escape = parser.utils.escapeHtml;
   const warnings = new Set();
   const root = await fs.realpath(collectionRoot);
-  const tokens = parser.parse(content, {});
+  const { tokens } = assessment;
   let embeddedBytes = 0;
   const images = new Map();
   const headings = new Map();

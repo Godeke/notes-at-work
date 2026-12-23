@@ -1207,6 +1207,7 @@ test('ctrl+n selects the new note and places it at the top of the unpinned sideb
 test('new note dialog buttons activate with Enter when focused', async ({ page }) => {
   await page.keyboard.press('Control+N');
   await expect(page.locator('#newNoteModal')).toBeVisible();
+  await expect(page.locator('#newNoteInput')).toBeFocused();
   await page.locator('#newNoteInput').fill('Keyboard Button Note');
 
   await page.keyboard.press('Tab');
@@ -1219,6 +1220,7 @@ test('new note dialog buttons activate with Enter when focused', async ({ page }
 
   await page.keyboard.press('Control+N');
   await expect(page.locator('#newNoteModal')).toBeVisible();
+  await expect(page.locator('#newNoteInput')).toBeFocused();
   await page.locator('#newNoteInput').fill('Cancelled Keyboard Note');
   await page.keyboard.press('Tab');
   await expect(page.locator('#newNoteCancelBtn')).toBeFocused();

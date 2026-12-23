@@ -1,9 +1,13 @@
+const MarkdownIt = require('markdown-it');
 const {
   DEFAULT_RENDER_LIMITS,
-  assessMarkdownRender,
+  assessMarkdownRender: assess,
   createLatestRenderScheduler,
   withTimeout
 } = require('../renderer/renderSecurity');
+
+const parser = new MarkdownIt({ html: false, linkify: true, typographer: true });
+const assessMarkdownRender = (markdown) => assess(markdown, source => parser.parse(source, {}));
 
 describe('preview rendering security limits', () => {
   test('allows normal Markdown with code and Mermaid content', () => {
@@ -28,6 +32,24 @@ describe('preview rendering security limits', () => {
     ['Mermaid diagram count', Array(DEFAULT_RENDER_LIMITS.mermaidDiagrams + 1).fill('```mermaid\ngraph TD; A-->B;\n```').join('\n')]
   ])('rejects work exceeding the %s limit', (_label, markdown) => {
     expect(assessMarkdownRender(markdown)).toMatchObject({ allowed: false });
+  });
+
+  const diagrams = (open, close, prefix = '') => Array(DEFAULT_RENDER_LIMITS.mermaidDiagrams + 1)
+    .fill([open, 'graph TD; A-->B;', close].map(line => prefix + line).join('\n')).join('\n\n');
+  test.each([
+    ['tildes', diagrams('~~~mermaid', '~~~')],
+    ['longer fences', diagrams('`````mermaid', '`````')],
+    ['indented fences', diagrams('```mermaid', '```', '  ')],
+    ['quoted fences', diagrams('```mermaid', '```', '> ')],
+    ['extra words after the language', diagrams('```mermaid wide', '```')]
+  ])('counts diagrams written with %s', (_label, markdown) => {
+    expect(assessMarkdownRender(markdown)).toMatchObject({ allowed: false });
+  });
+
+  test('does not parse a note that is already too large', () => {
+    const parse = jest.fn();
+    expect(assess('x'.repeat(DEFAULT_RENDER_LIMITS.markdownChars + 1), parse).allowed).toBe(false);
+    expect(parse).not.toHaveBeenCalled();
   });
 
   test('cancels pending preview work and runs only the latest callback', () => {

@@ -48,7 +48,7 @@ window.addEventListener('DOMContentLoaded', () => {
     resolveFindStepFocusElement
   } = window.findInNote || {};
   const { resolveLinkSuggestPlacement } = window.linkSuggestPosition || {};
-  const { assessMarkdownRender, createLatestRenderScheduler, withTimeout } = window.renderSecurity || {};
+  const { encodeImagePath, assessMarkdownRender, createLatestRenderScheduler, withTimeout } = window.renderSecurity || {};
 
   if (!collectPreviewLineAnchors || !getBottomVisiblePreviewSourceLineForRoot || !matchPreviewAnchorForLine || !matchPreviewHighlightAnchorsForLine || !getVisiblePreviewSourceLine || !isPreviewSourceLineVisible || !createTrackedRevision || !collectFindMatches || !resolveActiveFindIndex || !resolveFindStepFocusElement || !resolveLinkSuggestPlacement || !assessMarkdownRender || !createLatestRenderScheduler || !withTimeout) {
     console.error('RENDERER: Preview sync helpers are unavailable');
@@ -2556,6 +2556,10 @@ window.addEventListener('DOMContentLoaded', () => {
     return aliases[normalized] || normalized;
   }
 
+  function isEmbeddedImage(source) {
+    return /^data:image\//i.test(source);
+  }
+
   function createMdInstance() {
     if (!window.markdownit) return null;
 
@@ -2574,6 +2578,19 @@ window.addEventListener('DOMContentLoaded', () => {
         token.attrSet('data-source-line-end', String(endLine));
       }
     });
+
+    // The browser starts loading an image as soon as it has a src, so note
+    // images carry their address separately until fixAttachmentImages checks it.
+    const renderImage = instance.renderer.rules.image;
+    instance.renderer.rules.image = (tokens, idx, options, env, self) => {
+      const token = tokens[idx];
+      const source = token.attrGet('src') || '';
+      if (!isEmbeddedImage(source)) {
+        token.attrs = token.attrs.filter(([name]) => name !== 'src');
+        token.attrSet('data-note-src', source);
+      }
+      return renderImage(tokens, idx, options, env, self);
+    };
 
     return instance;
   }
@@ -2739,7 +2756,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
     
     const markdown = editorEl.value || '';
-    const renderAssessment = assessMarkdownRender(markdown);
+    const env = {};
+    const renderAssessment = assessMarkdownRender(markdown, source => mdInstance.parse(source, env));
     if (!renderAssessment.allowed) {
       const warning = document.createElement('div');
       warning.className = 'preview-limit-warning';
@@ -2754,7 +2772,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (imageMatches) {
     }
     
-    const html = mdInstance.render(markdown);
+    const html = mdInstance.renderer.render(renderAssessment.tokens, mdInstance.options, env);
     if (!isActivePreviewRender(revision, expectedOpenRevision, renderId)) return;
 
     const stagedPreviewEl = document.createElement('div');
@@ -3195,7 +3213,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   function replaceNonImageAttachmentImage(img) {
     if (!img) return false;
-    const src = img.getAttribute('src');
+    const src = img.dataset.noteSrc;
     if (!isRelativeAttachmentPath(src) || isImageAttachmentPath(src)) return false;
 
     const alt = (img.getAttribute('alt') || '').trim();
@@ -3215,7 +3233,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (protectsCurrentBuffer) {
       if (options.focusEditor && !editorEl.disabled) {
         requestAnimationFrame(() => {
-          if (currentPath === relPath && !editorEl.disabled) {
+          if (currentPath === relPath && !editorEl.disabled && newNoteModal?.style.display !== 'block') {
             window.focus();
             editorEl.focus({ preventScroll: true });
           }
@@ -3320,7 +3338,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
       if (options.focusEditor && isEditable) {
         requestAnimationFrame(() => {
-          if (currentPath === relPath && !editorEl.disabled) {
+          if (currentPath === relPath && !editorEl.disabled && newNoteModal?.style.display !== 'block') {
             window.focus();
             editorEl.focus({ preventScroll: true });
             const selectionStart = editorEl.selectionStart;
@@ -3617,10 +3635,8 @@ window.addEventListener('DOMContentLoaded', () => {
     newNoteCancelBtn.disabled = false;
     newNoteModal.style.display = 'block';
 
-    setTimeout(() => {
-      newNoteInput.focus();
-      newNoteInput.select();
-    }, 100);
+    newNoteInput.focus();
+    newNoteInput.select();
 
     const hideNewNoteModal = () => {
       newNoteModal.style.display = 'none';
@@ -4463,7 +4479,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (res && res.error) { log('Attachment error: ' + res.error); return; }
     const relPath = res.path;
   const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-  const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+  const snippet = isImage ? `![${file.name}](${encodeImagePath(relPath)})` : `[${file.name}](${relPath})`;
   // Append markdown reference at end
   editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
         await renderPreview();
@@ -4641,7 +4657,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     const relPath = res.path;
     const isImage = /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(file.name);
-    const snippet = isImage ? `![${file.name}](${relPath})` : `[${file.name}](${relPath})`;
+    const snippet = isImage ? `![${file.name}](${encodeImagePath(relPath)})` : `[${file.name}](${relPath})`;
     editorEl.value = (editorEl.value.trimEnd() + `\n\n${snippet}\n`).trimStart();
     await renderPreview();
     updateGlobalDirty(true);
@@ -7605,7 +7621,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
 
   async function fixAttachmentImages(rootEl = previewEl){
-    // Convert relative attachment paths to file:// URLs for proper display
+    // Load images from the collection's attachments and block every other address
     trace('fixAttachmentImages: Starting image fix process');
     let images = rootEl.querySelectorAll('img');
     trace(`Images found in preview: ${images.length}`);
@@ -7633,7 +7649,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 const src = m[2];
                 const img = document.createElement('img');
                 img.alt = alt;
-                img.src = src;
+                img.dataset.noteSrc = src;
                 img.style.maxWidth = '100%';
                 img.style.height = 'auto';
                 img.style.display = 'block';
@@ -7656,17 +7672,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
     try {
       for (const img of images) {
-        const src = img.getAttribute('src');
-        if (!src) continue;
+        const src = img.dataset.noteSrc;
+        if (src === undefined) continue; // Embedded data, already loaded.
 
         if (replaceNonImageAttachmentImage(img)) {
           continue;
         }
-
-        const isLocalPath = src.startsWith('data/attachments/') ||
-          /^[A-Za-z]:\\|^[A-Za-z]:\//.test(src) ||
-          src.startsWith('file:');
-        if (!isLocalPath) continue;
 
         const resolved = await window.api.resolveAttachmentMedia(src);
         if (resolved?.ok && resolved.url) {
@@ -7674,8 +7685,11 @@ window.addEventListener('DOMContentLoaded', () => {
         } else {
           const blocked = document.createElement('span');
           blocked.className = 'blocked-local-media';
-          blocked.textContent = `[Blocked local image: ${img.alt || src}]`;
-          blocked.title = resolved?.error || 'Local image is outside collection attachments';
+          const remote = /^https?:/i.test(src);
+          blocked.textContent = `[Blocked ${remote ? 'remote' : 'local'} image: ${img.alt || src}]`;
+          blocked.title = remote
+            ? 'Notes show only images stored in the collection attachments'
+            : resolved?.error || 'Local image is outside collection attachments';
           img.replaceWith(blocked);
         }
       }

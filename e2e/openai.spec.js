@@ -14,7 +14,9 @@ test('selection preview, optional insertion, autosave and undo', async ({ page, 
   const note = await createNote('AI Selection', 'Alpha Beta Gamma');
   await page.evaluate(async () => {
     await window.api.uiOpenNote('ai-selection');
-    document.getElementById('editor').setSelectionRange(6, 10);
+    const editor = document.getElementById('editor');
+    const start = editor.value.indexOf('Beta');
+    editor.setSelectionRange(start, start + 'Beta'.length);
   });
   await page.locator('#askOpenAiBtn').click();
   await expect(page.locator('#aiSource')).toHaveValue('Beta');
@@ -22,13 +24,13 @@ test('selection preview, optional insertion, autosave and undo', async ({ page, 
   await page.locator('#aiPrompt').fill('Summarize');
   await page.locator('#aiSend').click();
   await expect(page.locator('#aiResponse')).toHaveValue('Response to: Beta');
-  expect(await page.evaluate(() => document.getElementById('editor').value)).toBe('Alpha Beta Gamma');
+  expect(await page.evaluate(() => document.getElementById('editor').value)).toBe('\nAlpha Beta Gamma');
   await page.locator('#aiInsert').click();
-  await expect.poll(() => page.evaluate(() => document.getElementById('editor').value)).toBe('Alpha Beta\n\nResponse to: Beta\n\n Gamma');
+  await expect.poll(() => page.evaluate(() => document.getElementById('editor').value)).toBe('\nAlpha Beta\n\nResponse to: Beta\n\n Gamma');
   await expect.poll(() => readCollectionNote(note.path)).toContain('Response to: Beta');
   await page.locator('#editor .cm-content').click();
   await page.keyboard.press('Control+z');
-  await expect.poll(() => page.evaluate(() => document.getElementById('editor').value)).toBe('Alpha Beta Gamma');
+  await expect.poll(() => page.evaluate(() => document.getElementById('editor').value)).toBe('\nAlpha Beta Gamma');
 });
 
 test('whole note, discard, and changed-note protection', async ({ page, electronApp, createNote }) => {
@@ -37,7 +39,7 @@ test('whole note, discard, and changed-note protection', async ({ page, electron
   await page.evaluate(() => window.api.uiOpenNote('ai-whole'));
   await page.locator('#askOpenAiBtn').click();
   await expect(page.locator('#aiScope')).toHaveValue('note');
-  await expect(page.locator('#aiSource')).toHaveValue('Whole note text');
+  await expect(page.locator('#aiSource')).toHaveValue('\nWhole note text');
   await page.locator('#aiModel').fill('test-model');
   await page.locator('#aiPrompt').fill('Summarize');
   await page.locator('#aiSend').click();

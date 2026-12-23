@@ -26,3 +26,14 @@ test('supports empty notes and rejects oversized rendering before copying', () =
   expect(() => buildNoteClipboard('x'.repeat(1_000_001))).toThrow('too large');
   expect(() => buildNoteClipboard(null)).toThrow('must be text');
 });
+
+test('renders the assessed tokens without parsing twice', () => {
+  const parse = jest.spyOn(require('markdown-it').prototype, 'parse');
+  try {
+    const copied = buildNoteClipboard('[example][id]\n\n[id]: https://example.com');
+    expect(copied.html).toContain('href="https://example.com"');
+    expect(parse).toHaveBeenCalledTimes(1);
+  } finally {
+    parse.mockRestore();
+  }
+});
