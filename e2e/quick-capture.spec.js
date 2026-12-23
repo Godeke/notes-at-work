@@ -2,8 +2,37 @@ const { test, expect } = require('./fixtures');
 const fs = require('fs').promises;
 const path = require('path');
 const { _electron: electron } = require('playwright');
+const { getForegroundWindow } = require('../src/foregroundWindow');
 const { promisify } = require('util');
 const execFile = promisify(require('child_process').execFile);
+
+// Windows may reject foreground requests from the background test runner.
+// Click only inside the test window, then restore the original pointer position.
+async function activateTestWindow(handle) {
+  const script = `$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition '
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public class TestWindow {
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+}'
+$target = [IntPtr]::new([long]${handle})
+$point = [System.Drawing.Point]::new(80, 80)
+if (![TestWindow]::ClientToScreen($target, [ref]$point)) { throw 'Test window unavailable' }
+$original = [System.Windows.Forms.Cursor]::Position
+try {
+  [System.Windows.Forms.Cursor]::Position = $point
+  $hit = [TestWindow]::WindowFromPoint([System.Windows.Forms.Cursor]::Position)
+  if ([TestWindow]::GetAncestor($hit, 2) -ne $target) { throw 'Test window obscured' }
+  [TestWindow]::mouse_event(6, 0, 0, 0, [UIntPtr]::Zero)
+} finally { [System.Windows.Forms.Cursor]::Position = $original }`;
+  await execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 10000 });
+}
 
 async function sendCaptureShortcut() {
   const script = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CaptureKeys { [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra); }';
@@ -115,11 +144,18 @@ app.on('window-all-closed', () => app.quit());`, 'utf8');
     await previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
     await expect.poll(() => previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(true);
     let capture;
+    let nativeHandle;
     if (nativeShortcut) {
       expect(await electronApp.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+F12'))).toBe(true);
-      const nativeHandle = await previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE().toString());
-      expect(await require('../src/foregroundWindow').restoreForegroundWindow(nativeHandle)).toBe(true);
-      expect(await require('../src/foregroundWindow').getForegroundWindow()).toBe(nativeHandle);
+      nativeHandle = await previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE().toString());
+      // Electron can report focus while another process owns the Windows foreground.
+      await previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setAlwaysOnTop(true));
+      try {
+        await activateTestWindow(nativeHandle);
+      } finally {
+        await previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setAlwaysOnTop(false));
+      }
+      await expect.poll(() => getForegroundWindow()).toBe(nativeHandle);
       await sendCaptureShortcut();
       await expect.poll(() => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(window => window.webContents.getURL().endsWith('/capture.html') && window.isVisible()))).toBe(true);
       capture = electronApp.windows().find(window => window.url().endsWith('/capture.html'));
@@ -128,7 +164,9 @@ app.on('window-all-closed', () => app.quit());`, 'utf8');
     await expect(capture.locator('#content')).toBeFocused();
     await capture.locator('#content').fill('From another application');
     await capture.locator('#save').click();
+    await waitForCaptureHidden(electronApp);
     await expect.poll(() => previous.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(true);
+    if (nativeShortcut) await expect.poll(() => getForegroundWindow()).toBe(nativeHandle);
   } finally { await previous.close(); }
 });
 }

@@ -1327,12 +1327,12 @@ app.on('before-quit', () => {
 function registerCaptureShortcut() {
   try {
     captureShortcutRegistered = globalShortcut.register(captureShortcut, () => {
-      openCaptureWindow().catch(error => console.error('Quick capture failed:', error.message));
+      openCaptureWindow({ globalShortcut: true }).catch(error => console.error('Quick capture failed:', error.message));
     });
   } catch (error) { console.warn('Quick capture shortcut unavailable:', error.message); }
 }
 
-async function openCaptureWindow() {
+async function openCaptureWindow({ globalShortcut = false } = {}) {
   if (captureWindow && !captureWindow.isDestroyed() && captureWindow.isVisible()) {
     captureWindow.focus();
     return true;
@@ -1343,6 +1343,15 @@ async function openCaptureWindow() {
     captureService = notesService;
     try { capturePreviousHandle = await getForegroundWindow(); }
     catch (error) { capturePreviousHandle = null; console.warn('Capture focus snapshot unavailable:', error.message); }
+    // On a global shortcut Electron may still report the main window as focused
+    // after Windows has switched to another application.
+    if (globalShortcut && capturePreviousHandle) {
+      capturePreviousWindow = BrowserWindow.getAllWindows().find(candidate => {
+        const handle = candidate.getNativeWindowHandle();
+        const value = handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE();
+        return value.toString() === capturePreviousHandle;
+      }) || null;
+    }
     if (captureService !== notesService) throw new Error('Collection changed while opening capture. Try again.');
     if (!captureWindow || captureWindow.isDestroyed()) {
       captureWindow = new BrowserWindow({
